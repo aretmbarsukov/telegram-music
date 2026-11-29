@@ -224,6 +224,7 @@ test('serves downloaded audio locally with Range support and flags it in the pla
     const full = await app.inject({ method: 'GET', url: `/api/tracks/${localVideo}/audio-stream?initData=${encodeURIComponent(initData)}` });
     assert.equal(full.statusCode, 200, full.body);
     assert.equal(full.headers['content-type'], 'audio/mp4');
+    assert.equal(full.headers['x-luna-local-audio'], '1');
     assert.equal(full.headers['content-length'], '10');
     assert.equal(full.headers['accept-ranges'], 'bytes');
     assert.deepEqual([...full.rawPayload], [...bytes]);

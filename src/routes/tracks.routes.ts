@@ -39,6 +39,7 @@ export function registerTrackRoutes(app: FastifyInstance): void {
       const range = typeof request.headers.range === 'string' ? request.headers.range : undefined;
       const local = createLocalAudioStream(localAudio, range);
       for (const [name, value] of Object.entries(local.headers)) reply.header(name, value);
+      reply.header('X-Luna-Local-Audio', '1');
       if (local.statusCode === 416) return reply.code(416).send();
       reply.code(local.statusCode);
       return local.stream ? reply.send(local.stream) : reply.send();

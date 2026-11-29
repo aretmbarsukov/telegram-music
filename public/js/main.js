@@ -1494,7 +1494,7 @@ function loadQueueIndex(index) {
   updateMediaSession();
   lastRecordedTrackId = null;
   autoplayRequested = true;
-  playbackMessage = apiReady ? "" : "Завантажуємо офіційний YouTube плеєр…";
+  playbackMessage = (directAudioMode && nativeAudio) || apiReady ? "" : "Завантажуємо офіційний YouTube плеєр…";
   render();
   showView("player");
   if (directAudioMode && nativeAudio) {
@@ -2168,6 +2168,7 @@ function loadYouTubeIframeApi() {
   playerApiTimer = setTimeout(failYouTubeApi, 15000);
   document.head.append(script);
 }
+if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => undefined);
 loadYouTubeIframeApi();
 function formatTime(seconds) {
   const s = Math.floor(seconds);

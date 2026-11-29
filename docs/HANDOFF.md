@@ -66,6 +66,14 @@ Owner confirmed they want all three planned items, done sequentially:
 - Cache bumped: `main.js?v=10`, `app.css?v=8`. Regression assertions added in `player-ui.test.js`.
 - Checks: `npm test` 67/67, lint, typecheck, build pass. Visual verification in the live public demo (browser) pending deploy.
 
+## Instant play and offline audio — 2026-11-29 (stage 3 of 3)
+
+- `playTrack()` no longer shows the "Завантажуємо офіційний YouTube плеєр…" message when native audio is available, so pressing Play starts immediately.
+- `GET /api/tracks/:id/audio-stream` marks locally downloaded audio with `X-Luna-Local-Audio: 1`. `public/sw.js` caches only those full (200) responses under a query-free key, and serves offline requests — including Range requests — from the cache. Provider streams and YouTube IFrame content are never cached for offline use.
+- The Mini App (`public/js/main.js`) now registers `/sw.js` too; the standalone PWA already did. Cache buster `main.js?v=11`; service worker shell cache bumped to v2.
+- Checks: `npm test` 67/67, lint, typecheck, build pass; integration test asserts the local-audio header. Browser verification of offline Range serving pending deploy.
+- Limitation: only tracks the user explicitly downloaded in Telegram can play offline. Browser autoplay policy still requires a user gesture for the first Play.
+
 ## External audio provider — 2026-11-20
 
 - Added opt-in `AUDIO_STREAM_PROVIDER_URL` configuration and `src/audio-provider.ts` with a 2-hour in-memory cache.

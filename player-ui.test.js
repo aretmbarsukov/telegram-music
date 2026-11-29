@@ -49,6 +49,7 @@ test('player renderer only addresses elements present in the served HTML', async
   assert.match(source, /window\.addEventListener\("pagehide", pausePlaybackOnHidden\)/);
   assert.match(source, /telegram\?\.onEvent\?\.\("deactivated", pausePlaybackOnHidden\)/);
   assert.match(source, /telegram\?\.isActive === false/);
+  assert.match(source, /navigator\.serviceWorker\.register\("\/sw\.js"\)/);
   assert.match(source, /class="playlist-action-bar"/);
   assert.match(source, /data-download-playlist=/);
   assert.match(source, /data-bg-listen=/);
@@ -61,7 +62,7 @@ test('player renderer only addresses elements present in the served HTML', async
   assert.match(publicHtml, /href="css\/tokens\.css\?v=7"/);
   assert.match(publicHtml, /href="css\/app\.css\?v=8"/);
   assert.match(publicHtml, /src="i18n\.js\?v=7"/);
-  assert.match(publicHtml, /src="\/js\/main\.js\?v=10"/);
+  assert.match(publicHtml, /src="\/js\/main\.js\?v=11"/);
   assert.match(publicHtml, /src="\/js\/seek-bar\.js\?v=7"/);
   assert.match(telegramBridge, /webApp\.ready/);
   assert.match(telegramBridge, /webApp\.expand/);
