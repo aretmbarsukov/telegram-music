@@ -985,6 +985,33 @@ select {
   margin-top: 16px;
 }
 
+.playlist-action-bar {
+  position: fixed;
+  left: 50%;
+  bottom: calc(104px + env(safe-area-inset-bottom, 0px));
+  transform: translateX(-50%);
+  z-index: 30;
+  display: flex;
+  gap: 6px;
+  width: calc(100% - 24px);
+  max-width: 760px;
+  padding: 8px;
+  overflow-x: auto;
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-lg);
+  background: var(--glass);
+  backdrop-filter: blur(18px);
+  scrollbar-width: none;
+}
+.playlist-action-bar::-webkit-scrollbar { display: none; }
+.playlist-action-bar button {
+  flex: 0 0 auto;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 8px 12px;
+  font-size: 16px;
+}
+
 .secondary {
   min-height: 42px;
   padding: 10px 13px;

@@ -59,6 +59,13 @@ Owner confirmed they want all three planned items, done sequentially:
 - No real bot token was available, so the full `/web` → install → play flow needs owner verification in Telegram. Smoke-test the deployed `/web.html` in a normal browser (it should show the message asking to open `/web` in the bot, with no console errors).
 - Offline audio caching is **not** in this stage; the service worker only caches the app shell.
 
+## Playlist bottom action bar — 2026-11-29 (stage 2 of 3)
+
+- All playlist actions were moved out of the hero into a fixed, horizontally scrollable `.playlist-action-bar` rendered by `renderDetail()` in `public/js/main.js`: play, shuffle, background listen (🎧), download tracks (⬇️), add track, sync, rename, delete. Buttons carry `title` labels for accessibility and keep their existing `data-*` handlers.
+- The bar sits above the existing bottom player dock (`bottom: calc(104px + env(safe-area-inset-bottom))`) and is hidden with the playlist view.
+- Cache bumped: `main.js?v=10`, `app.css?v=8`. Regression assertions added in `player-ui.test.js`.
+- Checks: `npm test` 67/67, lint, typecheck, build pass. Visual verification in the live public demo (browser) pending deploy.
+
 ## External audio provider — 2026-11-20
 
 - Added opt-in `AUDIO_STREAM_PROVIDER_URL` configuration and `src/audio-provider.ts` with a 2-hour in-memory cache.
