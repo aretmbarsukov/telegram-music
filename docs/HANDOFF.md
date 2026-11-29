@@ -25,6 +25,12 @@
 3. **Operational limits.** Files are shared by video ID across users; no per-user quota or retention/cleanup of old audio files exists. `AUDIO_MAX_TRACK_MB=25` and the download timeout bound each track. Job state is in-memory only (lost on restart). Confirm the owner accepts storing downloaded media and its licensing/ToS implications.
 4. **Docs/config follow-up:** `.env.example`, `README.md`, and `NEXT_AGENT_PROMPT.md` were updated in this commit; re-check them if behavior changes. Old handoff entries below still describe the earlier iframe-only design and are historical.
 
+## Background playback stop fix — 2026-11-29
+
+- The owner reported that audio kept playing after hiding/closing the Telegram Mini App. `visibilitychange`/`pagehide` only paused the YouTube IFrame; the new native `<audio>` path was not stopped.
+- Added `pausePlaybackOnHidden()` in `public/js/main.js`: clears `nativeAudioPlayIntent`, pauses `nativeAudio`, updates Media Session state, and pauses the IFrame. It is called on `document.hidden` and on `pagehide`.
+- Bumped the main.js cache buster to `?v=8` in `public/index.html` and added regression assertions in `player-ui.test.js`. `npm test` 64/64, lint, typecheck and build pass. Live Telegram behavior still needs owner verification.
+
 ## External audio provider — 2026-11-20
 
 - Added opt-in `AUDIO_STREAM_PROVIDER_URL` configuration and `src/audio-provider.ts` with a 2-hour in-memory cache.

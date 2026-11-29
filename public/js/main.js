@@ -2173,12 +2173,18 @@ function formatTime(seconds) {
   const s = Math.floor(seconds);
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
 }
-document.addEventListener("visibilitychange", () => {
-  if (document.hidden && ytPlayer && apiReady) ytPlayer.pauseVideo();
-});
-window.addEventListener("pagehide", () => {
+function pausePlaybackOnHidden() {
+  if (directAudioMode && nativeAudio) {
+    nativeAudioPlayIntent = false;
+    nativeAudio.pause();
+    updateMediaSession();
+  }
   if (ytPlayer && apiReady) ytPlayer.pauseVideo();
+}
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) pausePlaybackOnHidden();
 });
+window.addEventListener("pagehide", pausePlaybackOnHidden);
 document.addEventListener("error", (event) => {
   if (!(event.target instanceof HTMLImageElement)) return;
   const cover = event.target.closest(".track-cover, .mini-cover");
