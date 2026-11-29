@@ -111,6 +111,13 @@ test('/web sends a magic link that opens the standalone player', async () => {
   assert.match(keyboard.inline_keyboard[0]![0]!.url ?? '', /\/web\.html#tk=signed-web-token$/);
 });
 
+test('/web reports a clear error when a link cannot be created', async () => {
+  const { bot, calls } = setup({ createWebToken: () => { throw new Error('no token'); } });
+  await handle(bot, messageUpdate('/web'));
+  const message = calls.filter(call => call.method === 'sendMessage').at(-1)!;
+  assert.match(String(message.payload.text), /Не вдалося створити посилання/);
+});
+
 test('replies to /vibe with a personal selection and a Mini App button', async () => {
   const { bot, calls } = setup();
   await handle(bot, messageUpdate('/vibe'));

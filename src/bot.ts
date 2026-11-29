@@ -133,18 +133,26 @@ export function createMusicBot(token: string, dependencies: BotDependencies = {}
   bot.command('help', ctx => ctx.reply('Команди: /app — відкрити застосунок; /web — легкий плеєр для ПК і телефона (можна встановити як додаток); /playlists — список плейлистів і кнопки «Слухати все» та «Завантажити .m3u»; /vibe — персональна добірка на основі улюблених треків; /sync — синхронізувати YouTube-плейлисти; /add — додати музику; /settings — інтервал і сповіщення.', { reply_markup: appKeyboard() }));
   bot.command('app', ctx => ctx.reply('Відкрий музичну бібліотеку:', { reply_markup: appKeyboard() }));
   bot.command('web', async ctx => {
-    if (!ctx.from) return;
-    const token = issueWebToken({
-      telegramId: BigInt(ctx.from.id),
-      username: ctx.from.username ?? null,
-      firstName: ctx.from.first_name,
-      lastName: ctx.from.last_name ?? null,
-      languageCode: ctx.from.language_code ?? null,
-    });
-    const url = `${appOrigin.replace(/\/$/, '')}/web.html#tk=${encodeURIComponent(token)}`;
-    await ctx.reply('Легкий плеєр для ПК і телефона. Відкрий посилання і за потреби натисни «Встановити додаток», щоб додати його на робочий стіл або головний екран.', {
-      reply_markup: new InlineKeyboard().url('Відкрити легкий плеєр', url),
-    });
+    if (!ctx.from) {
+      await ctx.reply('Надішли /web у приватному чаті з ботом.');
+      return;
+    }
+    try {
+      const token = issueWebToken({
+        telegramId: BigInt(ctx.from.id),
+        username: ctx.from.username ?? null,
+        firstName: ctx.from.first_name,
+        lastName: ctx.from.last_name ?? null,
+        languageCode: ctx.from.language_code ?? null,
+      });
+      const url = `${appOrigin.replace(/\/$/, '')}/web.html#tk=${encodeURIComponent(token)}`;
+      await ctx.reply('Легкий плеєр для ПК і телефона. Відкрий посилання і за потреби натисни «Встановити додаток», щоб додати його на робочий стіл або головний екран.', {
+        reply_markup: new InlineKeyboard().url('Відкрити легкий плеєр', url),
+      });
+    } catch (error) {
+      console.warn('Could not create a web player link:', error instanceof Error ? error.message : String(error));
+      await ctx.reply('Не вдалося створити посилання на легкий плеєр. Спробуй ще раз; якщо не допоможе — користуйся /app.');
+    }
   });
   bot.command('playlists', ctx => sendPlaylistList(ctx));
   bot.command('vibe', ctx => sendVibe(ctx));
