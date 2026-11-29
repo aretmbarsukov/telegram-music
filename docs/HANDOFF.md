@@ -38,6 +38,27 @@
 - Checks: `npm test` 64/64, lint, typecheck, build pass. Owner must re-verify inside Telegram after the new deploy; this cannot be tested locally without real `initData`.
 - If the Mini App still shows the old build, fully close it (swipe it away) and relaunch from the bot menu. The next workaround would be adding a cache-busting query parameter to the bot's Mini App URLs.
 
+## Standalone PWA player + magic link — 2026-11-29 (stage 1 of 3)
+
+Owner confirmed they want all three planned items, done sequentially:
+1. **Done in this stage:** lightweight web player outside Telegram, with playlists + Vibe, launched from a bot magic link; installable as a PWA on PC and phone.
+2. Next: bottom action bar in the playlist detail view (listen in TG, background, download, etc.).
+3. Next: instant Play and offline caching in the Telegram player.
+
+### Implemented
+
+- `src/auth.ts`: `createWebToken()` / `validateWebToken()` — HMAC-signed, 30-day identity token. `authenticate()` now accepts `Authorization: Bearer <token>` and `?webToken=` on routes that already allow query auth (audio streams). Telegram `tma` auth is unchanged.
+- `src/bot.ts`: `/web` command sends an `InlineKeyboard.url` button with `APP_ORIGIN/web.html#tk=<token>`. The token lives in the URL fragment so it is not sent in HTTP requests; the page moves it to localStorage and strips the hash.
+- `public/web.html`, `public/js/web-player.js`, `public/css/web-player.css`: standalone player. Shows playlists, playlist tracks, a Vibe button and a compact bottom player. Uses only Bearer-auth API calls, never YouTube iframe. The audio element streams from `/api/tracks/:id/audio-stream?webToken=...`.
+- `public/manifest.webmanifest`, `public/icon-192.png`, `public/icon-512.png`, `public/sw.js`: installable PWA (standalone window on desktop, add-to-home-screen on phones), cache-first shell, install button driven by `beforeinstallprompt` with manual instructions when the browser does not fire it.
+- `src/server.ts`: `web.html`, `sw.js`, `manifest.webmanifest` and `js/*` are served `no-store`.
+- Tests: web token round-trip/expiry/tampering in `src/auth.test.ts`, `/web` button in `src/bot.test.ts`, Bearer/query auth integration in `src/integration.test.ts`. `npm test` **67/67**, lint, typecheck, build pass.
+
+### Not yet verified
+
+- No real bot token was available, so the full `/web` → install → play flow needs owner verification in Telegram. Smoke-test the deployed `/web.html` in a normal browser (it should show the message asking to open `/web` in the bot, with no console errors).
+- Offline audio caching is **not** in this stage; the service worker only caches the app shell.
+
 ## External audio provider — 2026-11-20
 
 - Added opt-in `AUDIO_STREAM_PROVIDER_URL` configuration and `src/audio-provider.ts` with a 2-hour in-memory cache.

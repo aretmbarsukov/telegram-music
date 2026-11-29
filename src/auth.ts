@@ -49,16 +49,59 @@ export function validateInitData(initData: string, botToken: string, nowSeconds 
   };
 }
 
+export function createWebToken(identity: TelegramIdentity, ttlSeconds = 30 * 24 * 3600, secret = telegramBotToken): string {
+  if (!secret) throw new AuthError('Telegram authentication is not configured', 503);
+  const payload = {
+    v: 1,
+    tg: identity.telegramId.toString(),
+    u: identity.username,
+    f: identity.firstName,
+    l: identity.lastName,
+    lc: identity.languageCode,
+    exp: Math.floor(Date.now() / 1000) + ttlSeconds,
+  };
+  const body = Buffer.from(JSON.stringify(payload)).toString('base64url');
+  const signature = createHmac('sha256', `webapp:${secret}`).update(body).digest('base64url');
+  return `${body}.${signature}`;
+}
+
+export function validateWebToken(token: string, nowSeconds = Math.floor(Date.now() / 1000), secret = telegramBotToken): TelegramIdentity {
+  if (token.length > 2048) throw new AuthError('Web token is too large');
+  const [body, signature] = token.split('.');
+  if (!body || !signature || !secret) throw new AuthError('Malformed web token');
+  const expected = createHmac('sha256', `webapp:${secret}`).update(body).digest();
+  const actual = Buffer.from(signature, 'base64url');
+  if (actual.length !== expected.length || !timingSafeEqual(actual, expected)) throw new AuthError('Invalid web token signature');
+  let payload: Record<string, unknown>;
+  try { payload = JSON.parse(Buffer.from(body, 'base64url').toString('utf8')) as Record<string, unknown>; } catch { throw new AuthError('Invalid web token payload'); }
+  if (payload.v !== 1 || typeof payload.exp !== 'number' || payload.exp <= nowSeconds) throw new AuthError('Web token has expired');
+  if (typeof payload.tg !== 'string' || !/^\d{1,20}$/.test(payload.tg)) throw new AuthError('Invalid web token user');
+  const text = (value: unknown, max: number) => typeof value === 'string' ? value.slice(0, max) : null;
+  return {
+    telegramId: BigInt(payload.tg),
+    username: text(payload.u, 64),
+    firstName: text(payload.f, 128) ?? 'Web listener',
+    lastName: text(payload.l, 128),
+    languageCode: text(payload.lc, 8),
+  };
+}
+
 export function authenticate(request: FastifyRequest, options: { allowQueryInitData?: boolean } = {}): TelegramIdentity {
   const header = request.headers.authorization;
+  if (typeof header === 'string' && header.startsWith('Bearer ')) {
+    return validateWebToken(header.slice(7).trim());
+  }
   let initData = typeof header === 'string' && header.startsWith('tma ')
     ? header.slice(4)
     : undefined;
-  if (!initData && options.allowQueryInitData) {
+  if (options.allowQueryInitData) {
     const url = new URL(request.raw.url ?? '/', 'http://localhost');
+    const webTokens = url.searchParams.getAll('webToken');
+    if (webTokens.length > 1) throw new AuthError('Malformed web token');
+    if (webTokens[0]) return validateWebToken(webTokens[0]);
     const queryValues = url.searchParams.getAll('initData');
     if (queryValues.length > 1) throw new AuthError('Malformed Telegram initData');
-    initData = queryValues[0];
+    initData = initData ?? queryValues[0];
   }
   if (initData) {
     if (!telegramBotToken) throw new AuthError('Telegram authentication is not configured', 503);

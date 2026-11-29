@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHmac } from 'node:crypto';
-import { AuthError, validateInitData } from './auth.js';
+import { AuthError, createWebToken, validateInitData, validateWebToken } from './auth.js';
 import { authenticate } from './auth.js';
 import { config } from './config.js';
 import type { FastifyRequest } from 'fastify';
@@ -33,6 +33,27 @@ test('rejects expired Telegram initData', () => {
   const token = 'test-only-token'; const now = 1_800_000_000;
   const data = sign({ auth_date: String(now - 86_401), user: JSON.stringify({ id: 12, first_name: 'Ada' }) }, token);
   assert.throws(() => validateInitData(data, token, now), /expired/);
+});
+
+test('web tokens round-trip identity, expire, and reject tampering', () => {
+  const secret = 'web-token-test-secret';
+  const identity = {
+    telegramId: 424242n,
+    username: 'listener',
+    firstName: 'Mira',
+    lastName: null,
+    languageCode: 'uk',
+  };
+  const token = createWebToken(identity, 60, secret);
+  const parsed = validateWebToken(token, Math.floor(Date.now() / 1000), secret);
+  assert.equal(parsed.telegramId, identity.telegramId);
+  assert.equal(parsed.firstName, 'Mira');
+  assert.equal(parsed.languageCode, 'uk');
+
+  const expired = createWebToken(identity, -10, secret);
+  assert.throws(() => validateWebToken(expired, Math.floor(Date.now() / 1000), secret), /expired/);
+  assert.throws(() => validateWebToken(`${token.slice(0, -2)}xx`, Math.floor(Date.now() / 1000), secret), AuthError);
+  assert.throws(() => validateWebToken(token, Math.floor(Date.now() / 1000), 'other-secret'), AuthError);
 });
 
 test('local development identity requires the explicit toggle and never works in production', () => {

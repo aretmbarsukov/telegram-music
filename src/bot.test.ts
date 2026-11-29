@@ -16,7 +16,10 @@ const playlist = {
   ],
 };
 
-function setup(overrides: { startDownload?: (userId: string, playlistId: string, videoIds: string[]) => import('./audio-store.js').DownloadJobHandle } = {}) {
+function setup(overrides: {
+  startDownload?: (userId: string, playlistId: string, videoIds: string[]) => import('./audio-store.js').DownloadJobHandle;
+  createWebToken?: (identity: import('./auth.js').TelegramIdentity) => string;
+} = {}) {
   const calls: { method: string; payload: Record<string, unknown> }[] = [];
   const state = { interval: 30, notificationsEnabled: true, settingsWrites: 0, playlistOwner: ownerId, sourceUpdates: [] as unknown[] };
   const db = {
@@ -66,6 +69,7 @@ function setup(overrides: { startDownload?: (userId: string, playlistId: string,
     sync: async () => ({ added: 2, removed: 0, reordered: false, unavailable: 0, total: 2, syncedAt: new Date(), addedTracks: [{ videoId: 'AAAA0000001', title: 'New One' }, { videoId: 'BBBB0000002', title: 'New Two' }] }),
     notify: async (_database, sourceId, tracks) => { notifications.push({ sourceId, tracks }); },
     ...(overrides.startDownload ? { startDownload: overrides.startDownload } : {}),
+    ...(overrides.createWebToken ? { createWebToken: overrides.createWebToken } : {}),
   });
   bot.api.config.use((async (_previous: unknown, method: string, payload: unknown) => {
     calls.push({ method, payload: payload as Record<string, unknown> });
@@ -96,6 +100,15 @@ test('registers users and replies to start, help, app, and add with an HTTPS Min
   const keyboard = calls[0]!.payload.reply_markup as { inline_keyboard: { text: string; web_app?: { url: string } }[][] };
   assert.equal(keyboard.inline_keyboard[0]![0]!.text, 'Відкрити музичний застосунок');
   assert.equal(keyboard.inline_keyboard[0]![0]!.web_app?.url, 'https://music.example.test');
+});
+
+test('/web sends a magic link that opens the standalone player', async () => {
+  const { bot, calls } = setup({ createWebToken: () => 'signed-web-token' });
+  await handle(bot, messageUpdate('/web'));
+  const message = calls.filter(call => call.method === 'sendMessage').at(-1)!;
+  const keyboard = message.payload.reply_markup as { inline_keyboard: { text: string; url?: string }[][] };
+  assert.equal(keyboard.inline_keyboard[0]![0]!.text, 'Відкрити легкий плеєр');
+  assert.match(keyboard.inline_keyboard[0]![0]!.url ?? '', /\/web\.html#tk=signed-web-token$/);
 });
 
 test('replies to /vibe with a personal selection and a Mini App button', async () => {

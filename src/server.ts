@@ -56,7 +56,13 @@ export async function createApp(options: { telegramBot?: Bot; runBackgroundSync?
     index: ['index.html'],
     setHeaders(reply, filePath) {
       const publicPath = relative(publicRoot, filePath).replace(/\\/g, '/');
-      if (publicPath === 'index.html' || publicPath.startsWith('js/')) {
+      if (
+        publicPath === 'index.html' ||
+        publicPath === 'web.html' ||
+        publicPath === 'sw.js' ||
+        publicPath === 'manifest.webmanifest' ||
+        publicPath.startsWith('js/')
+      ) {
         reply.header('Cache-Control', 'no-store, no-cache, must-revalidate');
       }
     },

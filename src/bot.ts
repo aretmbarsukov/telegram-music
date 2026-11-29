@@ -3,6 +3,8 @@ import type { Context } from 'grammy';
 import type { UserFromGetMe } from 'grammy/types';
 import type { PrismaClient } from './generated/prisma/client.js';
 import { config, telegramBotToken } from './config.js';
+import { createWebToken } from './auth.js';
+import type { TelegramIdentity } from './auth.js';
 import { getDatabase, closeDatabase } from './database.js';
 import { syncYouTubeSource } from './sync.js';
 import { notifyAddedTracks } from './telegram-notifications.js';
@@ -25,6 +27,7 @@ export interface BotDependencies {
   sync?: SyncFn;
   notify?: (db: PrismaClient, sourceId: string, tracks: { videoId: string; title: string }[]) => Promise<void>;
   startDownload?: (userId: string, playlistId: string, videoIds: string[]) => DownloadJobHandle;
+  createWebToken?: (identity: TelegramIdentity) => string;
   botInfo?: UserFromGetMe;
 }
 
@@ -40,6 +43,7 @@ export function createMusicBot(token: string, dependencies: BotDependencies = {}
   const syncSource = dependencies.sync ?? syncYouTubeSource;
   const notify = dependencies.notify ?? notifyAddedTracks;
   const startDownload = dependencies.startDownload ?? startPlaylistDownload;
+  const issueWebToken = dependencies.createWebToken ?? createWebToken;
 
   async function ensureUser(from: TelegramUser) {
     const db = dbFor();
@@ -126,8 +130,22 @@ export function createMusicBot(token: string, dependencies: BotDependencies = {}
     if (ctx.from) await ensureUser(ctx.from);
     await ctx.reply(`Привіт${ctx.from?.first_name ? `, ${ctx.from.first_name}` : ''}! Твоя музика чекає на тебе.`, { reply_markup: appKeyboard() });
   });
-  bot.command('help', ctx => ctx.reply('Команди: /app — відкрити застосунок; /playlists — список плейлистів і кнопки «Слухати все» та «Завантажити .m3u»; /vibe — персональна добірка на основі улюблених треків; /sync — синхронізувати YouTube-плейлисти; /add — додати музику; /settings — інтервал і сповіщення.', { reply_markup: appKeyboard() }));
+  bot.command('help', ctx => ctx.reply('Команди: /app — відкрити застосунок; /web — легкий плеєр для ПК і телефона (можна встановити як додаток); /playlists — список плейлистів і кнопки «Слухати все» та «Завантажити .m3u»; /vibe — персональна добірка на основі улюблених треків; /sync — синхронізувати YouTube-плейлисти; /add — додати музику; /settings — інтервал і сповіщення.', { reply_markup: appKeyboard() }));
   bot.command('app', ctx => ctx.reply('Відкрий музичну бібліотеку:', { reply_markup: appKeyboard() }));
+  bot.command('web', async ctx => {
+    if (!ctx.from) return;
+    const token = issueWebToken({
+      telegramId: BigInt(ctx.from.id),
+      username: ctx.from.username ?? null,
+      firstName: ctx.from.first_name,
+      lastName: ctx.from.last_name ?? null,
+      languageCode: ctx.from.language_code ?? null,
+    });
+    const url = `${appOrigin.replace(/\/$/, '')}/web.html#tk=${encodeURIComponent(token)}`;
+    await ctx.reply('Легкий плеєр для ПК і телефона. Відкрий посилання і за потреби натисни «Встановити додаток», щоб додати його на робочий стіл або головний екран.', {
+      reply_markup: new InlineKeyboard().url('Відкрити легкий плеєр', url),
+    });
+  });
   bot.command('playlists', ctx => sendPlaylistList(ctx));
   bot.command('vibe', ctx => sendVibe(ctx));
   bot.callbackQuery('vibe:refresh', async ctx => {

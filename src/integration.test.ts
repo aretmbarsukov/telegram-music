@@ -116,6 +116,28 @@ after(async () => {
   if (pg) await pg.close();
 });
 
+test('web magic-link token authenticates the API and the audio stream query', async () => {
+  const { telegramBotToken } = await import('./config.js');
+  const { createWebToken } = await import('./auth.js');
+  const token = createWebToken({
+    telegramId: BigInt(100000001),
+    username: 'web_listener',
+    firstName: 'Web listener',
+    lastName: null,
+    languageCode: 'uk',
+  }, 60, telegramBotToken ?? botToken);
+
+  const me = await app.inject({ method: 'GET', url: '/api/me', headers: { authorization: `Bearer ${token}` } });
+  assert.equal(me.statusCode, 200, me.body);
+  assert.equal(me.json().telegramId, '100000001');
+
+  const playlists = await app.inject({ method: 'GET', url: '/api/playlists', headers: { authorization: `Bearer ${token}` } });
+  assert.equal(playlists.statusCode, 200, playlists.body);
+
+  const badAudio = await app.inject({ method: 'GET', url: `/api/tracks/${videoA}/audio-stream?webToken=tampered` });
+  assert.equal(badAudio.statusCode, 401);
+});
+
 test('audio stream accepts signed initData in query and preserves Range forwarding', async () => {
   const invalid = await app.inject({ method: 'GET', url: `/api/tracks/${videoA}/audio-stream?initData=invalid` });
   assert.equal(invalid.statusCode, 401);
