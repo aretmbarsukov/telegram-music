@@ -8,7 +8,7 @@ import type { Bot } from 'grammy';
 
 import { config, telegramBotToken } from './config.js';
 import { closeDatabase } from './database.js';
-import { telegramWebhookPath } from './telegram-webhook.js';
+import { buildWebhookUrl } from './telegram-webhook.js';
 import { createMusicBot, configureMenuButton } from './bot.js';
 import { startSyncWorker } from './worker.js';
 import { registerAuthRoutes } from './routes/auth.routes.js';
@@ -114,9 +114,13 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     await app.listen({ port: config.PORT, host: config.HOST });
     if (bot && config.TELEGRAM_WEBHOOK_URL && config.TELEGRAM_WEBHOOK_SECRET) {
       await configureMenuButton(bot);
-      const url = `${config.TELEGRAM_WEBHOOK_URL.replace(/\/$/, '')}${telegramWebhookPath}`;
+      const url = buildWebhookUrl(config.TELEGRAM_WEBHOOK_URL);
       await bot.api.setWebhook(url, { secret_token: config.TELEGRAM_WEBHOOK_SECRET });
-      app.log.info(`Telegram webhook registered at ${url}`);
+      const info = await bot.api.getWebhookInfo();
+      app.log.info(
+        { url: info.url, pending: info.pending_update_count, lastError: info.last_error_message },
+        `Telegram webhook registered at ${url}`
+      );
     }
     const shutdown = () => { void app.close(); };
     process.once('SIGINT', shutdown);

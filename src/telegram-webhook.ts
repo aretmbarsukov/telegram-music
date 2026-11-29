@@ -5,6 +5,10 @@ import type { FastifyInstance } from 'fastify';
 
 export const telegramWebhookPath = '/telegram/webhook';
 
+export function buildWebhookUrl(base: string): string {
+  return `${base.replace(/\/+$/, '').replace(/\/telegram\/webhook$/, '')}${telegramWebhookPath}`;
+}
+
 function matchesSecret(expectedSecret: string, supplied: string | string[] | undefined): boolean {
   if (typeof supplied !== 'string') return false;
   const expected = Buffer.from(expectedSecret);

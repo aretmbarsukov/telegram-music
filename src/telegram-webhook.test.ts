@@ -1,7 +1,14 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import Fastify from 'fastify';
-import { registerTelegramWebhook, telegramWebhookPath } from './telegram-webhook.js';
+import { buildWebhookUrl, registerTelegramWebhook, telegramWebhookPath } from './telegram-webhook.js';
+
+test('builds a single webhook path from base or full URLs', () => {
+  assert.equal(buildWebhookUrl('https://example.com'), 'https://example.com/telegram/webhook');
+  assert.equal(buildWebhookUrl('https://example.com/'), 'https://example.com/telegram/webhook');
+  assert.equal(buildWebhookUrl('https://example.com/telegram/webhook'), 'https://example.com/telegram/webhook');
+  assert.equal(buildWebhookUrl('https://example.com/telegram/webhook/'), 'https://example.com/telegram/webhook');
+});
 
 test('protects webhook updates with the Telegram secret token header', async () => {
   const app = Fastify();
