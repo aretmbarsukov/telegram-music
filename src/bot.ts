@@ -296,6 +296,7 @@ export async function configureMenuButton(bot: Bot, appOrigin = config.APP_ORIGI
     { command: 'start', description: 'Почати роботу' },
     { command: 'help', description: 'Довідка та команди' },
     { command: 'app', description: 'Відкрити музичний застосунок' },
+    { command: 'web', description: 'Легкий плеєр для ПК і телефона' },
     { command: 'playlists', description: 'Мої плейлисти' },
     { command: 'vibe', description: 'Мій вайб — персональна добірка' },
     { command: 'sync', description: 'Синхронізувати плейлисти' },

@@ -126,6 +126,9 @@ test('replies to /vibe with a personal selection and a Mini App button', async (
 test('configures Telegram chat menu as the HTTPS Mini App', async () => {
   const { bot, calls } = setup();
   await configureMenuButton(bot, 'https://music.example.test');
+  const commands = calls.find(entry => entry.method === 'setMyCommands');
+  assert.ok(commands);
+  assert.ok((commands.payload.commands as { command: string }[]).some(item => item.command === 'web'));
   const call = calls.find(entry => entry.method === 'setChatMenuButton');
   assert.ok(call);
   const button = call.payload.menu_button as { type: string; text: string; web_app: { url: string } };
