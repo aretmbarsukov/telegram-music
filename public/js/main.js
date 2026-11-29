@@ -141,8 +141,14 @@ function initializeNativeAudio() {
   nativeAudio.addEventListener("canplay", () => {
     if (nativeAudioPlayIntent && nativeAudio?.paused && !nativeAudio.error) playNativeAudio();
   });
-  nativeAudio.addEventListener("play", () => updateNativeMediaSessionState("playing"));
-  nativeAudio.addEventListener("pause", () => updateNativeMediaSessionState("paused"));
+  nativeAudio.addEventListener("play", () => {
+    updateNativeMediaSessionState("playing");
+    renderPlayer();
+  });
+  nativeAudio.addEventListener("pause", () => {
+    updateNativeMediaSessionState("paused");
+    renderPlayer();
+  });
   nativeAudio.addEventListener("error", () => reportNativeAudioError());
 }
 initializeNativeAudio();
@@ -734,11 +740,16 @@ function renderDetail() {
       UNAVAILABLE: "Недоступний",
     }[p.syncStatus] || "Ще не синхронізувався";
   $("#playlist-detail").innerHTML =
-    `<div class="playlist-hero">${cover(p)}<div><div class="eyebrow">${p.sourceId ? "YOUTUBE · СИНХРОНІЗОВАНИЙ" : "ТВОЯ ДОБІРКА"}</div><h1>${esc(p.name)}</h1><p>${tracks.length} трек${tracks.length === 1 ? "" : "и"} · Створено ${new Date(p.created).toLocaleDateString("uk-UA")}</p>${p.sourceId ? `<p>Синхронізація: <b class="sync-state ${esc(p.syncStatus || "")}">${syncLabel}</b> · Остання: ${p.lastSync ? new Date(p.lastSync).toLocaleString("uk-UA") : "ще не виконувалась"}</p>` : ""}${metadataNote ? `<p>${metadataNote}</p>` : ""}<div class="playlist-actions"><button class="primary" data-playlist-play="${esc(p.id)}" ${tracks.length ? "" : "disabled"}>▶ Слухати</button><button class="secondary" data-playlist-shuffle="${esc(p.id)}" ${tracks.length ? "" : "disabled"}>⤨ Перемішати</button>${backgroundUrl ? `<button class="secondary" data-bg-listen="${esc(backgroundUrl)}" title="Відкриє офіційний YouTube Music або YouTube. Фонове відтворення із заблокованим екраном забезпечує застосунок YouTube (потрібен YouTube Premium).">🎧 Слухати у фоні</button>` : ""}<button class="secondary" data-add-to="${esc(p.id)}">＋ Додати трек</button>${p.sourceId ? `<button class="secondary" data-sync="${esc(p.id)}" ${p.syncStatus === "RUNNING" ? "disabled" : ""}>${p.syncStatus === "RUNNING" ? "Синхронізуємо…" : "⟳ Синхронізувати"}</button>` : ""}<button class="secondary" data-rename="${esc(p.id)}">Перейменувати</button><button class="secondary" data-delete="${esc(p.id)}">Видалити</button></div></div></div><div class="track-list">${trackRows(tracks, tracks, p.itemIds || null) || empty("У цьому плейлисті ще немає композицій. Додай трек за посиланням YouTube.")}</div>`;
+    `<div class="playlist-hero">${cover(p)}<div><div class="eyebrow">${p.sourceId ? "YOUTUBE · СИНХРОНІЗОВАНИЙ" : "ТВОЯ ДОБІРКА"}</div><h1>${esc(p.name)}</h1><p>${tracks.length} трек${tracks.length === 1 ? "" : "и"} · Створено ${new Date(p.created).toLocaleDateString("uk-UA")}</p>${p.sourceId ? `<p>Синхронізація: <b class="sync-state ${esc(p.syncStatus || "")}">${syncLabel}</b> · Остання: ${p.lastSync ? new Date(p.lastSync).toLocaleString("uk-UA") : "ще не виконувалась"}</p>` : ""}${metadataNote ? `<p>${metadataNote}</p>` : ""}<div class="playlist-actions"><button class="primary" data-playlist-play="${esc(p.id)}" ${tracks.length ? "" : "disabled"}>▶ Слухати</button><button class="secondary" data-playlist-shuffle="${esc(p.id)}" ${tracks.length ? "" : "disabled"}>⤨ Перемішати</button>${backgroundUrl ? `<button class="secondary" data-bg-listen="${esc(backgroundUrl)}" title="Відкриє офіційний YouTube Music або YouTube. Фонове відтворення із заблокованим екраном забезпечує застосунок YouTube (потрібен YouTube Premium).">🎧 Слухати у фоні</button>` : ""}<button class="secondary" data-download-playlist="${esc(p.id)}" ${tracks.length ? "" : "disabled"}>⬇️ Завантажити треки</button><button class="secondary" data-add-to="${esc(p.id)}">＋ Додати трек</button>${p.sourceId ? `<button class="secondary" data-sync="${esc(p.id)}" ${p.syncStatus === "RUNNING" ? "disabled" : ""}>${p.syncStatus === "RUNNING" ? "Синхронізуємо…" : "⟳ Синхронізувати"}</button>` : ""}<button class="secondary" data-rename="${esc(p.id)}">Перейменувати</button><button class="secondary" data-delete="${esc(p.id)}">Видалити</button></div></div></div><div class="track-list">${trackRows(tracks, tracks, p.itemIds || null) || empty("У цьому плейлисті ще немає композицій. Додай трек за посиланням YouTube.")}</div>`;
 }
 function renderVolumeControls() {
-  const available = Boolean(apiReady && ytPlayer),
-    muted = available ? ytPlayer.isMuted() : null;
+  const nativeMode = Boolean(directAudioMode && nativeAudio),
+    available = nativeMode || Boolean(apiReady && ytPlayer),
+    muted = nativeMode
+      ? nativeAudio.muted
+      : apiReady && ytPlayer
+        ? ytPlayer.isMuted()
+        : null;
   $$("[data-player-action=volume]").forEach((button) => {
     const compact = button.id === "volume-toggle";
     button.textContent = !available
@@ -766,10 +777,13 @@ function renderPlayer() {
     isFav = currentId && state.favorites.includes(currentId);
   const stageToggle = $("[data-player-action=toggle]"),
     isPlaying = Boolean(
-      apiReady && ytPlayer && ytPlayer.getPlayerState() === 1,
+      (directAudioMode && nativeAudio && !nativeAudio.paused) ||
+        (apiReady && ytPlayer && ytPlayer.getPlayerState() === 1),
     );
   if (stageToggle)
     stageToggle.textContent = isPlaying ? "Ⅱ Призупинити" : "▶ Відтворити";
+  const miniToggle = $("#player-toggle");
+  if (miniToggle) miniToggle.textContent = isPlaying ? "Ⅱ" : "▶";
   if (t) {
     $("#now-playing .now-meta").innerHTML =
       "<b>" +
@@ -1370,6 +1384,12 @@ function addCurrentToPlaylist() {
 }
 function runPlayerAction(action) {
   if (action === "volume") {
+    if (directAudioMode && nativeAudio) {
+      nativeAudio.muted = !nativeAudio.muted;
+      playbackMessage = nativeAudio.muted ? "Звук вимкнено." : "Звук увімкнено.";
+      renderPlayer();
+      return;
+    }
     if (!apiReady || !ytPlayer) {
       playbackMessage =
         "Звук буде доступний після завантаження YouTube-плеєра.";
@@ -1548,9 +1568,15 @@ function step(dir, reason = "manual") {
     notify("Черга порожня");
     return;
   }
-  if (dir < 0 && ytPlayer && apiReady && ytPlayer.getCurrentTime() > 3) {
-    ytPlayer.seekTo(0, true);
-    return;
+  if (dir < 0) {
+    if (directAudioMode && nativeAudio && nativeAudio.currentTime > 3) {
+      nativeAudio.currentTime = 0;
+      return;
+    }
+    if (!directAudioMode && ytPlayer && apiReady && ytPlayer.getCurrentTime() > 3) {
+      ytPlayer.seekTo(0, true);
+      return;
+    }
   }
   const index =
     dir > 0
@@ -1771,6 +1797,69 @@ function renamePlaylist(id) {
     },
   );
 }
+async function downloadPlaylist(id) {
+  const p = state.playlists.find((x) => x.id === id);
+  if (!p || !apiMode) {
+    notify("Завантаження доступне у Telegram-застосунку");
+    return;
+  }
+  const button = document.querySelector(`[data-download-playlist="${id}"]`);
+  if (button) {
+    button.disabled = true;
+    button.textContent = "⬇️ Готую завантаження…";
+  }
+  try {
+    const job = await apiRequest(
+      `/api/playlists/${encodeURIComponent(id)}/download`,
+      { method: "POST" },
+    );
+    notify(`Завантажую ${job.total} треків…`);
+    await pollDownloadJob(job.id, id, button);
+  } catch (error) {
+    if (button) {
+      button.disabled = false;
+      button.textContent = "⬇️ Завантажити треки";
+    }
+    notify(`Не вдалося почати завантаження: ${error.message}`);
+  }
+}
+async function pollDownloadJob(jobId, playlistId, button) {
+  for (let attempt = 0; attempt < 900; attempt++) {
+    await new Promise((resolve) => setTimeout(resolve, 2000));
+    let job;
+    try {
+      job = await apiRequest(`/api/downloads/${encodeURIComponent(jobId)}`);
+    } catch {
+      break;
+    }
+    if (button)
+      button.textContent = `⬇️ ${job.completed + job.skipped}/${job.total}`;
+    if (job.status !== "running") {
+      if (button) {
+        button.disabled = false;
+        button.textContent = "⬇️ Завантажити треки";
+      }
+      notify(
+        job.failed
+          ? `Завантажено ${job.completed}, пропущено ${job.skipped}, помилок ${job.failed}`
+          : `Готово: ${job.completed} нових, ${job.skipped} уже були`,
+      );
+      if (currentPlaylist === playlistId) {
+        try {
+          await loadPlaylistDetail(playlistId);
+          renderDetail();
+        } catch {
+          /* Keep the current view if refresh fails. */
+        }
+      }
+      return;
+    }
+  }
+  if (button) {
+    button.disabled = false;
+    button.textContent = "⬇️ Завантажити треки";
+  }
+}
 async function syncPlaylist(id) {
   const p = state.playlists.find((x) => x.id === id);
   if (!p || !apiMode) return;
@@ -1882,6 +1971,10 @@ document.addEventListener("click", (e) => {
   }
   if (t.dataset.rename) {
     renamePlaylist(t.dataset.rename);
+    return;
+  }
+  if (t.dataset.downloadPlaylist) {
+    downloadPlaylist(t.dataset.downloadPlaylist);
     return;
   }
   if (t.dataset.sync) {

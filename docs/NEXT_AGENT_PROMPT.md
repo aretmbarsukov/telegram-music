@@ -2,6 +2,13 @@
 
 Continue the Telegram Music project in this checkout. Read `AGENTS.md`, `README.md`, `docs/HANDOFF.md`, and this file, then inspect the actual code and current status before changing it. Preserve the browser prototype; its source is in the project root and the served copy is in `public/`.
 
+## Latest state (2026-11-29)
+
+- An opt-in server-side playlist download feature is implemented in the working tree but **not deployed and not live-verified**. Read the first section of `docs/HANDOFF.md` before touching it: it lists the new files, endpoints, env vars, checks, and the remaining work.
+- New files: `src/audio-store.ts`, `src/routes/downloads.routes.ts`, `scripts/ensure-ytdlp.mjs`. New bot/Mini App action: `⬇️ Завантажити треки` / `playlist:download:<id>`. Audio is stored by YouTube video ID under `data/audio` and served with Range support at `/api/tracks/:id/audio-stream`.
+- Local verification on 2026-11-29: `npm test` 64/64, `npm run lint`, `npm run typecheck`, `npm run build` passed. No real Telegram credentials, YouTube key, or live Render deployment were used for this feature.
+- Next move: deploy (push `main` only with the owner's approval), then verify the bot button and Mini App playback in Telegram; resolve audio persistence on ephemeral Render Free storage. The old "no downloads" constraint below is superseded by this opt-in feature.
+
 ## Latest state (2026-11-16)
 
 - Frontend was refactored on 2026-11-17: `public/` is the only source of truth for HTML, JavaScript, CSS, and player helpers. Duplicate root frontend files and `scripts/copy-assets.mjs` were removed; `nav.js` was already absent. Build and tests reference `public/` directly.
@@ -11,11 +18,11 @@ Continue the Telegram Music project in this checkout. Read `AGENTS.md`, `README.
 - Mobile fixes (commit `0eb4d94`): the queue button no longer collapses to 12×2 px, transport/queue/row controls are 40–44 px, the mobile player bar is 152 px tall, mobile `.shell` padding is 240 px so the player view scrolls clear of the bar, and the click-blocking `.player-stage::after` overlay plus `pointer-events: none` were removed so the official YouTube iframe controls work. `minimal.css` is cache-busted as `20261116-7`; `player-ui.test.js` covers the regressions.
 - Latest checks: lint, typecheck, build, and tests (56/56) pass. Browser checks at 390×844 with touch verified mobile navigation, queue, transport, stage controls, playlist actions, and create/add/import modals; desktop at 1296×900 still works. No real Telegram/YouTube credentials were available, so live bot, import, and playback remain unverified.
 - Git `2.56.0` is installed. The checkout was initialized and reset to `origin/main` (`f464bfe`); the feature work was committed as `900c92c`, and the mobile fix as `0eb4d94`, both pushed to `origin/main` on 2026-11-16.
-- Locked-screen playback is only possible through the official YouTube app (YouTube Music link / `watch_videos` link) and requires Premium. Do not add media downloading or extraction.
+- Locked-screen playback is only possible through the official YouTube app (YouTube Music link / `watch_videos` link) and requires Premium. The earlier rule "do not add media downloading or extraction" was changed on 2026-11-29 at the owner's request: an opt-in yt-dlp download path now exists (see the 2026-11-29 section above). The official IFrame remains the fallback.
 
 ## Goal
 
-Deliver a Telegram bot and Mini App for private, user-isolated music libraries backed by PostgreSQL. Support public YouTube playlist import, one-way 30-minute/manual sync, local additions that survive sync, and playback only through the official YouTube iframe. Never scrape/download/extract audio, write to YouTube, bypass ads, or put secrets in browser code.
+Deliver a Telegram bot and Mini App for private, user-isolated music libraries backed by PostgreSQL. Support public YouTube playlist import, one-way 30-minute/manual sync, local additions that survive sync, and playback through the official YouTube iframe by default. Since 2026-11-29, an owner-requested opt-in path can download playlist audio to the server and play it locally; keep it opt-in and keep the IFrame fallback. Never write to YouTube, bypass ads, or put secrets in browser code.
 
 ## Current code
 

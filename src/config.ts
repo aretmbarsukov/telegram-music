@@ -16,6 +16,11 @@ const schema = z.object({
   YOUTUBE_MOCK_MODE: z.enum(['true', 'false']).default('false').transform(value => value === 'true'),
   YOUTUBE_DAILY_QUOTA_LIMIT: z.coerce.number().int().min(1).max(10_000).default(9_000),
   AUDIO_STREAM_PROVIDER_URL: z.string().trim().optional(),
+  AUDIO_STORAGE_DIR: z.string().trim().optional(),
+  AUDIO_MAX_TRACK_MB: z.coerce.number().int().min(1).max(200).default(25),
+  AUDIO_DOWNLOAD_TIMEOUT_MS: z.coerce.number().int().min(10_000).max(900_000).default(180_000),
+  YTDLP_ENABLED: z.enum(['true', 'false']).default('true').transform(value => value === 'true'),
+  YTDLP_BIN: z.string().trim().optional(),
   APP_ORIGIN: z.string().url(),
   DEV_AUTH_USER_ID: z.string().regex(/^\d{1,20}$/).default('100000001'),
 });

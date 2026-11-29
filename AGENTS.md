@@ -1,3 +1,3 @@
 # Project instructions
 
-Read `docs/HANDOFF.md` and `docs/NEXT_AGENT_PROMPT.md` before continuing work. Keep this document factual: never claim an integration works without credentials and a real test. Use only YouTube Data API and the official YouTube IFrame Player API; never download or extract media. Keep secrets out of source control. Update handoff notes after meaningful changes.
+Read `docs/HANDOFF.md` and `docs/NEXT_AGENT_PROMPT.md` before continuing work. Keep this document factual: never claim an integration works without credentials and a real test. Use only YouTube Data API and the official YouTube IFrame Player API for default playback. On 2026-11-29 the owner requested an opt-in server-side playlist download path using yt-dlp; see docs/HANDOFF.md — it is the only exception to the former "never download or extract media" rule, and the IFrame remains the fallback. Keep secrets out of source control. Update handoff notes after meaningful changes.

@@ -15,8 +15,10 @@ import { registerAuthRoutes } from './routes/auth.routes.js';
 import { registerTrackRoutes } from './routes/tracks.routes.js';
 import { registerPlaylistRoutes } from './routes/playlists.routes.js';
 import { registerVibeRoutes } from './routes/vibe.routes.js';
+import { registerDownloadRoutes } from './routes/downloads.routes.js';
 import { registerWebhookRoute } from './routes/webhook.routes.js';
 import { registerErrorHandler } from './routes/error-handler.js';
+import { isAudioStreamAvailable, prepareAudioProvider } from './audio-provider.js';
 
 const contentSecurityPolicy = [
   "default-src 'self'",
@@ -66,11 +68,14 @@ export async function createApp(options: { telegramBot?: Bot; runBackgroundSync?
   registerTrackRoutes(app);
   registerPlaylistRoutes(app);
   registerVibeRoutes(app);
+  registerDownloadRoutes(app);
+
+  prepareAudioProvider();
 
   app.get('/health', async () => ({
     ok: true,
     service: 'telegram-music',
-    audioStreamEnabled: Boolean(config.AUDIO_STREAM_PROVIDER_URL?.trim()),
+    audioStreamEnabled: isAudioStreamAvailable(),
   }));
   app.get('/api/health', async () => ({
     ok: true,
@@ -79,7 +84,7 @@ export async function createApp(options: { telegramBot?: Bot; runBackgroundSync?
     devAuthUserId: config.DEV_AUTH_ENABLED && config.NODE_ENV !== 'production' ? config.DEV_AUTH_USER_ID : null,
     youtubeMockEnabled: config.YOUTUBE_MOCK_MODE,
     audioProviderConfigured: Boolean(config.AUDIO_STREAM_PROVIDER_URL?.trim()),
-    audioStreamEnabled: Boolean(config.AUDIO_STREAM_PROVIDER_URL?.trim()),
+    audioStreamEnabled: isAudioStreamAvailable(),
   }));
 
   if (options.runBackgroundSync) stopBackgroundSync = startSyncWorker({ runImmediately: false });

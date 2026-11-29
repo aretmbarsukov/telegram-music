@@ -1,4 +1,29 @@
-# Handoff — 2026-11-17
+# Handoff — 2026-11-29
+
+## Playlist audio download into the bot — 2026-11-29 (WORK IN PROGRESS)
+
+**Status: code complete and locally verified; not deployed, not live-verified.** Committed locally on `main`; not pushed. This section supersedes the earlier "no media download" constraint in `AGENTS.md`, `README.md`, and `NEXT_AGENT_PROMPT.md` for this opt-in feature only. The official YouTube IFrame remains the default fallback.
+
+### What is already implemented
+
+- `src/audio-store.ts` (new): yt-dlp binary resolution/download (`data/bin/yt-dlp*` or `YTDLP_BIN`), audio download into `AUDIO_STORAGE_DIR` (default `data/audio`), video-ID-keyed files (`.m4a`/`.mp3`/etc.), in-memory download jobs with a global FIFO queue, job cleanup after 1 hour, and `createLocalAudioStream()` with HTTP Range/`416` support.
+- `src/audio-provider.ts`: `AUDIO_STREAM_PROVIDER_URL` still wins; otherwise yt-dlp resolves a direct stream. `isAudioStreamAvailable()` now also checks yt-dlp (tests bypass it via `NODE_ENV=test`). `prepareAudioProvider()` pre-downloads the binary at startup outside tests.
+- `src/config.ts`: new env vars `AUDIO_STORAGE_DIR`, `AUDIO_MAX_TRACK_MB` (default 25), `AUDIO_DOWNLOAD_TIMEOUT_MS` (default 180000), `YTDLP_ENABLED` (default true), `YTDLP_BIN`.
+- `src/routes/tracks.routes.ts`: `/api/tracks/:id/audio-stream` serves a downloaded local file first (Range), then the provider/yt-dlp stream, then the UI falls back to the IFrame. `/prefetch` skips already downloaded tracks.
+- `src/routes/downloads.routes.ts` (new): authenticated `POST /api/playlists/:playlistId/download` (202 + job), `GET /api/playlists/:playlistId/download` (204 when no job), `GET /api/downloads/:jobId`. Jobs are owner-scoped; rate limit 5/hour on POST.
+- `src/routes/playlists.routes.ts`: playlist detail items now include `track.downloaded`.
+- `src/bot.ts`: new `⬇️ Завантажити треки` (`playlist:download:<id>`) button in the playlist card; starts the job, answers the callback immediately, reports the final summary in chat. `startDownload` is injectable for tests.
+- `public/js/main.js`: same download button in the Mini App playlist view, POST + 2s polling with progress, refresh of playlist detail when done. Native audio UI fixes: play/pause re-render, volume control in native mode, seek-back in native mode, mini player toggle state.
+- `scripts/ensure-ytdlp.mjs` (new), `package.json`: `npm run ytdlp`, `npm run setup`; `start` no longer uses Unix `&`, `build` no longer curls/chmods (cross-platform Windows/Linux).
+- `.gitignore`: `data/`, `yt-dlp`, `yt-dlp.exe`. `Dockerfile`: installs `ffmpeg` alongside yt-dlp.
+- Tests: `src/bot.test.ts` (button + download handler), `src/integration.test.ts` (local Range streaming, `downloaded` flag, job isolation). `npm test` **64/64**, `npm run lint`, `npm run typecheck`, `npm run build` all pass locally.
+
+### Not done / next agent must do
+
+1. **Deploy and live-verify.** Nothing is pushed yet for these changes. Pushing `main` triggers the Render deploy (owner's decision). After deploy, check `/health` → `audioStreamEnabled`, then in a real Telegram chat press `⬇️ Завантажити треки`, wait for the summary, and play a track from the Mini App. No bot token/initData/YouTube key was available locally, so live Telegram/YouTube behavior is **unverified**.
+2. **Persistence.** Render Free has an ephemeral filesystem: downloaded audio in `data/audio` is lost on restart/redeploy. Decide with the owner: persistent disk (paid), re-download on demand, or external object storage. Local Docker Compose currently has no volume for `/app/data`; add one if local persistence is needed.
+3. **Operational limits.** Files are shared by video ID across users; no per-user quota or retention/cleanup of old audio files exists. `AUDIO_MAX_TRACK_MB=25` and the download timeout bound each track. Job state is in-memory only (lost on restart). Confirm the owner accepts storing downloaded media and its licensing/ToS implications.
+4. **Docs/config follow-up:** `.env.example`, `README.md`, and `NEXT_AGENT_PROMPT.md` were updated in this commit; re-check them if behavior changes. Old handoff entries below still describe the earlier iframe-only design and are historical.
 
 ## External audio provider — 2026-11-20
 

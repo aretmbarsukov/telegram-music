@@ -3,3 +3,6 @@ dist/
 .env
 src/generated/
 coverage/
+data/
+yt-dlp
+yt-dlp.exe

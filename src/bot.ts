@@ -8,6 +8,8 @@ import { syncYouTubeSource } from './sync.js';
 import { notifyAddedTracks } from './telegram-notifications.js';
 import type { TelegramMessageSender } from './telegram-notifications.js';
 import { backgroundPlaybackUrl, buildM3u, loadPlaylistExport, playlistFileName } from './playlist-export.js';
+import { getPlaylistDownloadJob, startPlaylistDownload } from './audio-store.js';
+import type { DownloadJobHandle } from './audio-store.js';
 import { buildVibe } from './vibe.js';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -22,6 +24,7 @@ export interface BotDependencies {
   appOrigin?: string;
   sync?: SyncFn;
   notify?: (db: PrismaClient, sourceId: string, tracks: { videoId: string; title: string }[]) => Promise<void>;
+  startDownload?: (userId: string, playlistId: string, videoIds: string[]) => DownloadJobHandle;
   botInfo?: UserFromGetMe;
 }
 
@@ -36,6 +39,7 @@ export function createMusicBot(token: string, dependencies: BotDependencies = {}
   const appKeyboard = () => makeAppKeyboard(appOrigin);
   const syncSource = dependencies.sync ?? syncYouTubeSource;
   const notify = dependencies.notify ?? notifyAddedTracks;
+  const startDownload = dependencies.startDownload ?? startPlaylistDownload;
 
   async function ensureUser(from: TelegramUser) {
     const db = dbFor();
@@ -67,6 +71,7 @@ export function createMusicBot(token: string, dependencies: BotDependencies = {}
     if (appOrigin.startsWith('https://')) keyboard.webApp('▶️ Слухати все', listenUrl);
     else keyboard.url('▶️ Слухати все', listenUrl);
     if (backgroundUrl) keyboard.row().url('🎧 Слухати у фоні', backgroundUrl);
+    keyboard.row().text('⬇️ Завантажити треки', `playlist:download:${id}`);
     keyboard.row().text('⬇️ Завантажити .m3u', `playlist:m3u:${id}`);
     if (hasYouTubeSource) keyboard.row().text('🔄 Синхронізувати', `playlist:sync:${id}`);
     keyboard.row().text('⬅️ До плейлистів', 'playlist:list');
@@ -147,7 +152,7 @@ export function createMusicBot(token: string, dependencies: BotDependencies = {}
           videoIds: (await db.playlistItem.findMany({ where: { playlistId: id }, orderBy: { position: 'asc' }, take: 50, select: { track: { select: { youtubeVideoId: true } } } })).map(item => item.track.youtubeVideoId),
         });
     await ctx.reply(
-      `${title}\n${playlist._count.items} треків. ${lastSync}\n\n▶️ «Слухати все» відкриє Mini App і одразу запустить цей плейлист. 🎧 «Слухати у фоні» відкриє офіційний YouTube Music або YouTube — там заблокований екран підтримується застосунком (потрібен YouTube Premium). ⬇️ .m3u містить офіційні посилання YouTube — аудіо не завантажується.`,
+      `${title}\n${playlist._count.items} треків. ${lastSync}\n\n▶️ «Слухати все» відкриє Mini App і одразу запустить цей плейлист. 🎧 «Слухати у фоні» відкриє офіційний YouTube Music або YouTube — там заблокований екран підтримується застосунком (потрібен YouTube Premium). ⬇️ «Завантажити треки» збереже аудіо на сервері бота, щоб плеєр грав стабільно. ⬇️ .m3u — це лише список офіційних посилань YouTube.`,
       { reply_markup: playlistKeyboard(id, Boolean(playlist.youtube), backgroundUrl) },
     );
   });
@@ -165,6 +170,46 @@ export function createMusicBot(token: string, dependencies: BotDependencies = {}
     await ctx.replyWithDocument(new InputFile(Buffer.from(buildM3u(data), 'utf8'), playlistFileName(data.title)), {
       caption: `«${data.title.slice(0, 100)}» · ${data.tracks.length} треків\nM3U містить офіційні посилання YouTube. Аудіо не завантажується; для заблокованого екрана відкрий плейлист у YouTube Music або YouTube (потрібен Premium).`,
       reply_markup: playlistKeyboard(id, data.hasYouTubeSource, backgroundPlaybackUrl({ youtubePlaylistId: data.youtubePlaylistId ?? null, videoIds: data.tracks.map(track => track.videoId) })),
+    });
+  });
+  bot.callbackQuery(/^playlist:download:([\w-]+)$/, async ctx => {
+    if (!ctx.from) return;
+    const id = ctx.match[1]!;
+    const db = dbFor();
+    const user = await db.user.findUnique({ where: { telegramId: BigInt(ctx.from.id) }, select: { id: true } });
+    if (!user) {
+      await ctx.answerCallbackQuery({ text: 'Спочатку надішли /start' });
+      return;
+    }
+    const playlist = await db.playlist.findFirst({
+      where: { id, user: { telegramId: BigInt(ctx.from.id) } },
+      select: {
+        title: true,
+        youtube: { select: { cachedTitle: true } },
+        items: { orderBy: { position: 'asc' }, select: { track: { select: { youtubeVideoId: true } } } },
+      },
+    });
+    if (!playlist) {
+      await ctx.answerCallbackQuery({ text: 'Плейлист не знайдено' });
+      return;
+    }
+    if (!playlist.items.length) {
+      await ctx.answerCallbackQuery({ text: 'У плейлисті немає треків' });
+      return;
+    }
+    const title = playlist.title ?? playlist.youtube?.cachedTitle ?? 'YouTube playlist';
+    const videoIds = playlist.items.map(item => item.track.youtubeVideoId);
+    const alreadyRunning = getPlaylistDownloadJob(id)?.status === 'running';
+    const job = startDownload(user.id, id, videoIds);
+    await ctx.answerCallbackQuery({ text: alreadyRunning ? 'Завантаження вже виконується' : 'Завантажую треки…' });
+    if (!alreadyRunning) {
+      await ctx.reply(`⬇️ Завантажую ${job.total} треків із «${title}». Це може зайняти кілька хвилин — напишу, коли завершу.`);
+    }
+    void job.promise.then(async () => {
+      const summary = job.failed
+        ? `Завантаження «${title}» завершено: ${job.completed} нових, ${job.skipped} уже були, ${job.failed} з помилкою.`
+        : `Готово: «${title}» — ${job.completed} нових треків, ${job.skipped} уже були. Тепер вони грають із сервера бота.`;
+      await ctx.reply(summary, { reply_markup: playlistKeyboard(id, Boolean(playlist.youtube)) }).catch(() => undefined);
     });
   });
   bot.callbackQuery(/^playlist:sync:([\w-]+)$/, async ctx => {

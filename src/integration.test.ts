@@ -1,6 +1,9 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHmac } from 'node:crypto';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { readFile } from 'node:fs/promises';
 import { PGlite } from '@electric-sql/pglite';
 import { PGLiteSocketServer } from '@electric-sql/pglite-socket';
@@ -173,6 +176,96 @@ test('audio stream accepts signed initData in query and preserves Range forwardi
   } finally {
     globalThis.fetch = fetchBeforeTest;
     config.AUDIO_STREAM_PROVIDER_URL = originalProvider;
+  }
+});
+
+test('serves downloaded audio locally with Range support and flags it in the playlist detail', async () => {
+  const { config } = await import('./config.js');
+  const originalStorage = config.AUDIO_STORAGE_DIR;
+  const storage = await mkdtemp(join(tmpdir(), 'telegram-music-audio-'));
+  config.AUDIO_STORAGE_DIR = storage;
+  const headers = { 'x-dev-user-id': '100000001' };
+  try {
+    const bytes = new Uint8Array([0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
+    await writeFile(join(storage, `${localVideo}.m4a`), bytes);
+
+    const created = await app.inject({ method: 'POST', url: '/api/playlists', headers, payload: { name: 'Downloaded audio fixture' } });
+    assert.equal(created.statusCode, 201);
+    const id = created.json().id as string;
+    const added = await app.inject({ method: 'POST', url: `/api/playlists/${id}/tracks`, headers, payload: { videoId: localVideo, title: 'Local audio' } });
+    assert.equal(added.statusCode, 201, added.body);
+
+    const detail = await app.inject({ method: 'GET', url: `/api/playlists/${id}`, headers });
+    assert.equal(detail.json().items[0].track.downloaded, true);
+
+    const initData = telegramInitData(300000004);
+    const full = await app.inject({ method: 'GET', url: `/api/tracks/${localVideo}/audio-stream?initData=${encodeURIComponent(initData)}` });
+    assert.equal(full.statusCode, 200, full.body);
+    assert.equal(full.headers['content-type'], 'audio/mp4');
+    assert.equal(full.headers['content-length'], '10');
+    assert.equal(full.headers['accept-ranges'], 'bytes');
+    assert.deepEqual([...full.rawPayload], [...bytes]);
+
+    const ranged = await app.inject({
+      method: 'GET',
+      url: `/api/tracks/${localVideo}/audio-stream?initData=${encodeURIComponent(initData)}`,
+      headers: { range: 'bytes=2-5' },
+    });
+    assert.equal(ranged.statusCode, 206, ranged.body);
+    assert.equal(ranged.headers['content-range'], 'bytes 2-5/10');
+    assert.equal(ranged.headers['content-length'], '4');
+    assert.deepEqual([...ranged.rawPayload], [2, 3, 4, 5]);
+
+    const unsatisfiable = await app.inject({
+      method: 'GET',
+      url: `/api/tracks/${localVideo}/audio-stream?initData=${encodeURIComponent(initData)}`,
+      headers: { range: 'bytes=20-30' },
+    });
+    assert.equal(unsatisfiable.statusCode, 416);
+    assert.equal(unsatisfiable.headers['content-range'], 'bytes */10');
+  } finally {
+    config.AUDIO_STORAGE_DIR = originalStorage;
+    await rm(storage, { recursive: true, force: true });
+  }
+});
+
+test('download job skips existing files, reports failures, and is scoped to its owner', async () => {
+  const { config } = await import('./config.js');
+  const store = await import('./audio-store.js');
+  const originalStorage = config.AUDIO_STORAGE_DIR;
+  const originalEnabled = config.YTDLP_ENABLED;
+  const storage = await mkdtemp(join(tmpdir(), 'telegram-music-download-'));
+  config.AUDIO_STORAGE_DIR = storage;
+  config.YTDLP_ENABLED = false;
+  const headers = { 'x-dev-user-id': '100000001' };
+  try {
+    await writeFile(join(storage, `${localVideo}.m4a`), new Uint8Array([1, 2, 3]));
+    const created = await app.inject({ method: 'POST', url: '/api/playlists', headers, payload: { name: 'Download job fixture' } });
+    const id = created.json().id as string;
+    await app.inject({ method: 'POST', url: `/api/playlists/${id}/tracks`, headers, payload: { videoId: localVideo, title: 'Already downloaded' } });
+    await app.inject({ method: 'POST', url: `/api/playlists/${id}/tracks`, headers, payload: { videoId: videoA, title: 'Missing audio' } });
+
+    const started = await app.inject({ method: 'POST', url: `/api/playlists/${id}/download`, headers });
+    assert.equal(started.statusCode, 202, started.body);
+    const job = started.json() as { id: string; total: number; status: string };
+    assert.equal(job.total, 2);
+    const handle = store.getDownloadJob(job.id);
+    assert.ok(handle);
+    await handle.promise;
+
+    const finished = await app.inject({ method: 'GET', url: `/api/downloads/${job.id}`, headers });
+    assert.equal(finished.statusCode, 200);
+    assert.deepEqual(
+      { status: finished.json().status, skipped: finished.json().skipped, failed: finished.json().failed },
+      { status: 'done', skipped: 1, failed: 1 },
+    );
+
+    const otherUser = await app.inject({ method: 'GET', url: `/api/downloads/${job.id}`, headers: { authorization: telegramAuth(200000002) } });
+    assert.equal(otherUser.statusCode, 404);
+  } finally {
+    config.AUDIO_STORAGE_DIR = originalStorage;
+    config.YTDLP_ENABLED = originalEnabled;
+    await rm(storage, { recursive: true, force: true });
   }
 });
 

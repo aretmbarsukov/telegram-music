@@ -2,7 +2,8 @@ import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { getDatabase } from '../database.js';
 import { authHook, identity, queryInitDataAuthHook, videoIdSchema } from './shared.js';
-import { AudioProviderError, getAudioProviderUrl, resolveDirectAudio } from '../audio-provider.js';
+import { AudioProviderError, isAudioStreamAvailable, resolveDirectAudio } from '../audio-provider.js';
+import { createLocalAudioStream, findLocalAudio, isTrackDownloaded } from '../audio-store.js';
 
 export function registerTrackRoutes(app: FastifyInstance): void {
   const audioStreamAuthHook = async (request: Parameters<typeof queryInitDataAuthHook>[0], reply: Parameters<typeof queryInitDataAuthHook>[1]) => {
@@ -11,9 +12,10 @@ export function registerTrackRoutes(app: FastifyInstance): void {
   };
 
   app.post('/api/tracks/:id/prefetch', { preHandler: authHook }, async (request, reply) => {
-    if (!getAudioProviderUrl()) return reply.code(204).send();
+    if (!isAudioStreamAvailable()) return reply.code(204).send();
     const params = z.object({ id: videoIdSchema }).safeParse(request.params);
     if (!params.success) return reply.code(400).send({ error: 'Invalid track ID' });
+    if (isTrackDownloaded(params.data.id)) return reply.code(204).send();
     try {
       await resolveDirectAudio(params.data.id);
       return reply.code(204).send();
@@ -32,7 +34,17 @@ export function registerTrackRoutes(app: FastifyInstance): void {
       request.log.warn('Audio stream request has an invalid track ID');
       return reply.code(400).send({ error: 'Invalid track ID' });
     }
-    if (!getAudioProviderUrl()) {
+    const localAudio = findLocalAudio(params.data.id);
+    if (localAudio) {
+      const range = typeof request.headers.range === 'string' ? request.headers.range : undefined;
+      const local = createLocalAudioStream(localAudio, range);
+      for (const [name, value] of Object.entries(local.headers)) reply.header(name, value);
+      if (local.statusCode === 416) return reply.code(416).send();
+      reply.code(local.statusCode);
+      return local.stream ? reply.send(local.stream) : reply.send();
+    }
+
+    if (!isAudioStreamAvailable()) {
       request.log.warn('Audio stream provider is not configured');
       return reply.code(404).send({ error: 'Direct audio provider is not configured' });
     }

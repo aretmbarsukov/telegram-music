@@ -5,6 +5,7 @@ import { parseYouTubeUrl, getPlaylist, getPlaylistItems, getVideo, YouTubeError 
 import { upsertYouTubeMetadata, metadataFailureUpdate } from '../youtube-cache.js';
 import { syncYouTubeSource, SyncBusyError } from '../sync.js';
 import { notifyAddedTracks } from '../telegram-notifications.js';
+import { isTrackDownloaded } from '../audio-store.js';
 import { authHook, identity, idSchema, titleSchema, videoIdSchema } from './shared.js';
 
 export function registerPlaylistRoutes(app: FastifyInstance): void {
@@ -36,7 +37,7 @@ export function registerPlaylistRoutes(app: FastifyInstance): void {
     if (!playlist) return reply.code(404).send({ error: 'Playlist not found' });
     const metadata = await db.youTubeMetadata.findMany({ where: { videoId: { in: playlist.items.map(i => i.track.youtubeVideoId) } } });
     const cacheById = new Map(metadata.map(item => [item.videoId, item]));
-    return { id: playlist.id, name: playlist.title ?? playlist.youtube?.cachedTitle ?? 'YouTube playlist', items: playlist.items.map(i => { const cache = cacheById.get(i.track.youtubeVideoId); return { id: i.id, itemId: i.id, origin: i.origin, position: i.position, track: { id: i.track.youtubeVideoId, title: i.customTitle ?? cache?.title ?? (cache?.status === 'EXPIRED' ? 'YouTube metadata expired' : 'YouTube video'), channel: cache?.channelTitle ?? null, thumbnail: cache?.thumbnailUrl ?? null, duration: cache?.duration ?? null, availability: cache?.status === 'UNAVAILABLE' ? 'UNAVAILABLE' : 'AVAILABLE', metadataStatus: cache?.status ?? 'EXPIRED' } }; }), youtube: playlist.youtube };
+    return { id: playlist.id, name: playlist.title ?? playlist.youtube?.cachedTitle ?? 'YouTube playlist', items: playlist.items.map(i => { const cache = cacheById.get(i.track.youtubeVideoId); return { id: i.id, itemId: i.id, origin: i.origin, position: i.position, track: { id: i.track.youtubeVideoId, title: i.customTitle ?? cache?.title ?? (cache?.status === 'EXPIRED' ? 'YouTube metadata expired' : 'YouTube video'), channel: cache?.channelTitle ?? null, thumbnail: cache?.thumbnailUrl ?? null, duration: cache?.duration ?? null, availability: cache?.status === 'UNAVAILABLE' ? 'UNAVAILABLE' : 'AVAILABLE', metadataStatus: cache?.status ?? 'EXPIRED', downloaded: isTrackDownloaded(i.track.youtubeVideoId) } }; }), youtube: playlist.youtube };
   });
 
   app.patch('/api/playlists/:playlistId', { preHandler: authHook }, async (request, reply) => {
