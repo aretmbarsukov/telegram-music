@@ -31,6 +31,13 @@
 - Added `pausePlaybackOnHidden()` in `public/js/main.js`: clears `nativeAudioPlayIntent`, pauses `nativeAudio`, updates Media Session state, and pauses the IFrame. It is called on `document.hidden` and on `pagehide`.
 - Bumped the main.js cache buster to `?v=8` in `public/index.html` and added regression assertions in `player-ui.test.js`. `npm test` 64/64, lint, typecheck and build pass. Live Telegram behavior still needs owner verification.
 
+## Telegram deactivated workaround — 2026-11-29
+
+- The owner confirmed audio still continued in the background after minimizing the real Telegram Mini App. Official Bot API 8.0 provides `WebApp.isActive` and the `deactivated`/`activated` events, which Telegram fires when a Mini App is minimized — DOM `visibilitychange`/`pagehide` are not reliable there.
+- Added `telegram?.onEvent?.("deactivated", pausePlaybackOnHidden)` and a 1-second guard that pauses native audio when `document.hidden` or `telegram.isActive === false`. Bumped `main.js` cache buster to `?v=9`; regression assertions added in `player-ui.test.js`.
+- Checks: `npm test` 64/64, lint, typecheck, build pass. Owner must re-verify inside Telegram after the new deploy; this cannot be tested locally without real `initData`.
+- If the Mini App still shows the old build, fully close it (swipe it away) and relaunch from the bot menu. The next workaround would be adding a cache-busting query parameter to the bot's Mini App URLs.
+
 ## External audio provider — 2026-11-20
 
 - Added opt-in `AUDIO_STREAM_PROVIDER_URL` configuration and `src/audio-provider.ts` with a 2-hour in-memory cache.

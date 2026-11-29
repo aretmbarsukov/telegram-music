@@ -47,6 +47,8 @@ test('player renderer only addresses elements present in the served HTML', async
   assert.match(hideHandler, /ytPlayer\.pauseVideo\(\)/);
   assert.match(source, /document\.addEventListener\("visibilitychange", \(\) => \{\s*if \(document\.hidden\) pausePlaybackOnHidden\(\);/);
   assert.match(source, /window\.addEventListener\("pagehide", pausePlaybackOnHidden\)/);
+  assert.match(source, /telegram\?\.onEvent\?\.\("deactivated", pausePlaybackOnHidden\)/);
+  assert.match(source, /telegram\?\.isActive === false/);
   assert.match(source, /if \(directAudioMode\) \{\s*ytPlayer\.cueVideoById\(currentId\)/);
   const audioTag = publicHtml.match(/<audio\b[^>]*id="native-audio-player"[^>]*>/)?.[0];
   assert.ok(audioTag);
@@ -56,7 +58,7 @@ test('player renderer only addresses elements present in the served HTML', async
   assert.match(publicHtml, /href="css\/tokens\.css\?v=7"/);
   assert.match(publicHtml, /href="css\/app\.css\?v=7"/);
   assert.match(publicHtml, /src="i18n\.js\?v=7"/);
-  assert.match(publicHtml, /src="\/js\/main\.js\?v=8"/);
+  assert.match(publicHtml, /src="\/js\/main\.js\?v=9"/);
   assert.match(publicHtml, /src="\/js\/seek-bar\.js\?v=7"/);
   assert.match(telegramBridge, /webApp\.ready/);
   assert.match(telegramBridge, /webApp\.expand/);

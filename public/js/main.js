@@ -2185,6 +2185,13 @@ document.addEventListener("visibilitychange", () => {
   if (document.hidden) pausePlaybackOnHidden();
 });
 window.addEventListener("pagehide", pausePlaybackOnHidden);
+// Telegram minimizes Mini Apps without reliably firing DOM visibility events.
+// Bot API 8.0+ exposes isActive/deactivated; poll it as a fallback for older clients.
+telegram?.onEvent?.("deactivated", pausePlaybackOnHidden);
+setInterval(() => {
+  if (nativeAudio && !nativeAudio.paused && (document.hidden || telegram?.isActive === false))
+    pausePlaybackOnHidden();
+}, 1000);
 document.addEventListener("error", (event) => {
   if (!(event.target instanceof HTMLImageElement)) return;
   const cover = event.target.closest(".track-cover, .mini-cover");
