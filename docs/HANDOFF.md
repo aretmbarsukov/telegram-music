@@ -6,14 +6,15 @@
 - Mobile keeps the two-row dock: Mini App at `max-width: 700px` (380px cap, 320px controls, 240px progress) and PWA at `max-width: 520px` (420px cap). Removed the old asymmetric `left/right` overrides at every breakpoint.
 - Visual pass: square 1:1 playlist covers, hidden duplicate cover captions, softer hero, 44px pill buttons, larger section headings, tighter display tracking, and an Apple-style mobile tab bar (translucent blur, 19px icons, 10px labels, accent active state).
 - Added theme-aware hero tokens (`--hero-bg`, `--hero-ink`, `--hero-muted`, `--hero-accent`) so the hero is dark in the PWA/Mini App dark theme instead of a bright white card.
-- The Mini App now mirrors Telegram's theme: `applyTelegramTheme()` sets `data-theme` from `webApp.colorScheme`, updates the `theme-color` meta, and listens for `themeChanged`; outside Telegram it follows `prefers-color-scheme`. The PWA keeps its existing light/dark toggle.
+- The Mini App now mirrors Telegram's light/dark mode but not its palette: `applyTelegramTheme()` sets `data-theme` from `webApp.colorScheme`, updates the `theme-color` meta and Telegram header/background chrome, and listens for `themeChanged`; outside Telegram it follows `prefers-color-scheme`. `theme-boot.js` applies the same choice before the stylesheets to avoid a first-paint flash. The PWA keeps its existing light/dark toggle.
+- Removed every `--tg-theme-*` colour from `tokens.css`; Luna now always paints its own Apple-style palette (`#f5f5f7`/`#ffffff` light, `#000000`/`#1c1c1e` dark, system blue accent), so custom Telegram themes can no longer clash with the UI.
 - Bumped `tokens.css` to `v=9`, `app.css` to `v=13`, `web-player.css` to `v=9`, and the service-worker shell cache to `luna-web-v13`.
 - Verified with the local demo server at 320–1920px: play button center matches the viewport center at every width, no horizontal overflow, light and dark themes. Lint, typecheck, build, and the full `npm test` suite pass (67/67).
 - Removed stale download-feature tests left behind by commit `94563b6` (bot download button + `POST /api/playlists/:id/download`), and dropped the now-unused `startDownload` dependency from the bot. Live Telegram/device verification remains owner-only.
 
 ## Apple-inspired visual refresh — 2026-11-30
 
-- Replaced the Mini App token sheet and both Mini App/PWA stylesheets with a new restrained Apple-inspired system: SF/system typography, neutral light surfaces, system-blue accents, crisp dividers, and translucent playback docks. The PWA keeps its light/dark toggle; Telegram theme variables remain supported in the Mini App.
+- Replaced the Mini App token sheet and both Mini App/PWA stylesheets with a new restrained Apple-inspired system: SF/system typography, neutral light surfaces, system-blue accents, crisp dividers, and translucent playback docks. The PWA keeps its light/dark toggle; the Mini App uses the same palette and only takes light/dark from Telegram (see the 2026-12-01 note above).
 - Updated stylesheet cache versions and the Mini App browser theme color.
 - Visual appearance inside Telegram and on installed devices has not been checked; no tests/build were run for this visual-only refresh.
 
@@ -142,7 +143,7 @@ Owner confirmed they want all three planned items, done sequentially:
 ## CSS modularization — 2026-11-20
 
 - Consolidated the old `public/styles.css`, `public/minimal.css`, `public/clarity.css`, `public/api-states.css`, and `public/nav-fix.css` into `public/css/tokens.css` and `public/css/app.css`.
-- `tokens.css` maps Telegram theme variables to dark fallbacks and defines shared color, spacing, radius, font, shadow, and viewport tokens.
+- `tokens.css` maps Telegram theme variables to dark fallbacks and defines shared color, spacing, radius, font, shadow, and viewport tokens. (Superseded 2026-12-01: the palette is Luna-owned and only light/dark comes from Telegram.)
 - `app.css` provides mobile safe-area spacing, Telegram stable viewport height, search skeletons, image fallbacks, glass player surfaces, full-player transitions, and a 44px tap-target player layout without cascade `!important` rules.
 
 ## Player width and search playback follow-up

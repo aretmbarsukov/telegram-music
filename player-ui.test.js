@@ -61,16 +61,18 @@ test('player renderer only addresses elements present in the served HTML', async
   assert.match(audioTag, /preload="none"/);
   assert.match(audioTag, /playsinline/);
   assert.doesNotMatch(audioTag, /crossorigin/i);
-  assert.match(publicHtml, /href="css\/tokens\.css\?v=9"/);
+  assert.match(publicHtml, /href="css\/tokens\.css\?v=10"/);
   assert.match(publicHtml, /href="css\/app\.css\?v=13"/);
   assert.match(publicHtml, /src="i18n\.js\?v=7"/);
-  assert.match(publicHtml, /src="\/js\/main\.js\?v=17"/);
+  assert.match(publicHtml, /src="\/js\/main\.js\?v=18"/);
   assert.match(publicHtml, /src="\/js\/seek-bar\.js\?v=7"/);
   assert.match(telegramBridge, /webApp\.ready/);
   assert.match(telegramBridge, /webApp\.expand/);
   assert.match(telegramBridge, /disableVerticalSwipes/);
   assert.match(telegramBridge, /applyTelegramTheme/);
   assert.match(telegramBridge, /colorScheme/);
+  assert.match(telegramBridge, /setHeaderColor/);
+  assert.match(publicHtml, /theme-boot\.js/);
   assert.match(source, /applyTelegramTheme\(telegram\)/);
   assert.match(source, /telegram\?\.BackButton|BackButton/);
   assert.match(telegramBridge, /impactOccurred/);
@@ -95,8 +97,8 @@ test('home view includes the translated YouTube music search and playlist-save U
 test('mobile player styles keep tappable controls and a scrollable page', async () => {
   const appCss = await readFile('public/css/app.css', 'utf8');
   const tokens = await readFile('public/css/tokens.css', 'utf8');
-  assert.match(tokens, /--tg-theme-bg-color/);
-  assert.match(tokens, /--tg-theme-text-color/);
+  assert.match(tokens, /--color-bg: #f5f5f7/);
+  assert.doesNotMatch(tokens, /--tg-theme-/);
   assert.match(tokens, /:root\[data-theme="dark"\]/);
   assert.match(tokens, /--hero-bg:/);
   assert.match(appCss, /100dvh/);

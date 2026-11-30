@@ -6,16 +6,24 @@ export function initializeTelegramWebApp(webApp) {
   return webApp;
 }
 
-// Keep the Mini App in the same light/dark mode as Telegram. Outside Telegram
-// (for example the local demo) fall back to the OS preference.
+// Luna owns its palette; Telegram is only used to pick light or dark and to
+// paint the surrounding chrome, never to supply colours.
 export function applyTelegramTheme(webApp) {
   const root = document.documentElement;
   const media = window.matchMedia?.("(prefers-color-scheme: dark)");
   const paint = (scheme) => {
     const selected = scheme === "dark" ? "dark" : "light";
+    const background = selected === "dark" ? "#000000" : "#f5f5f7";
     root.dataset.theme = selected;
     const meta = document.querySelector('meta[name="theme-color"]');
-    if (meta) meta.content = selected === "dark" ? "#000000" : "#f5f5f7";
+    if (meta) meta.content = background;
+    try {
+      webApp?.setHeaderColor?.(background);
+      webApp?.setBackgroundColor?.(background);
+      webApp?.setBottomBarColor?.(background);
+    } catch {
+      /* Older Telegram clients ignore these. */
+    }
   };
   const sync = () => paint(webApp ? webApp.colorScheme : media?.matches ? "dark" : "light");
   sync();
