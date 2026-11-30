@@ -101,9 +101,7 @@ async function openPlaylist(id) {
     playlistsView.hidden = true;
     playlistView.hidden = false;
     $('#playlist-name').textContent = detail.name;
-    $('#playlist-note').textContent = detail.items.some(item => item.track?.downloaded)
-      ? 'Частина треків збережена на сервері — грає без YouTube.'
-      : 'Треки грають через офіційний YouTube-потік або iframe у Telegram.';
+    $('#playlist-note').textContent = 'Обери трек і слухай у веб-плеєрі у фоні.';
     queue = detail.items.map(item => ({
       id: item.track.id,
       title: item.track.title,
@@ -176,29 +174,6 @@ audio.addEventListener('play', () => { $('#play-btn').textContent = 'Ⅱ'; updat
 
 let cachedPlaylists = [];
 function showPlaylistsFromCache() { showPlaylists(cachedPlaylists); }
-
-$('#vibe-btn').addEventListener('click', async () => {
-  try {
-    setStatus('Збираємо вайб…');
-    const vibe = await api('/api/vibe');
-    queue = (vibe.tracks || []).map(track => ({
-      id: track.videoId || track.id,
-      title: track.title || 'YouTube track',
-      channel: track.channelTitle || track.channel || '',
-      thumbnail: track.thumbnail || '',
-    })).filter(track => /^[\w-]{11}$/.test(track.id));
-    queue.slice(0, 3).forEach(prefetchTrack);
-    renderTracks();
-    playlistsView.hidden = true;
-    playlistView.hidden = false;
-    $('#playlist-name').textContent = 'Мій вайб';
-    $('#playlist-note').textContent = vibe.notice || 'Персональна добірка з твоєї бібліотеки.';
-    setStatus('');
-    if (queue.length) playAt(0);
-  } catch (error) {
-    setStatus(`Не вдалося зібрати вайб: ${error.message}`);
-  }
-});
 
 let deferredInstall = null;
 window.addEventListener('beforeinstallprompt', event => {

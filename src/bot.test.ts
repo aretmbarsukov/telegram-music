@@ -109,6 +109,7 @@ test('/web sends a magic link that opens the standalone player', async () => {
   const keyboard = message.payload.reply_markup as { inline_keyboard: { text: string; url?: string }[][] };
   assert.equal(keyboard.inline_keyboard[0]![0]!.text, 'Відкрити легкий плеєр');
   assert.match(keyboard.inline_keyboard[0]![0]!.url ?? '', /\/web\.html#tk=signed-web-token$/);
+  assert.match(String(message.payload.text), /https:\/\/music\.example\.test\/web\.html#tk=signed-web-token/);
 });
 
 test('/web reports a clear error when a link cannot be created', async () => {

@@ -8,6 +8,7 @@
 - The standalone PWA now publishes Media Session metadata and play, pause, previous, next, and seek actions for supported lock screens/headsets. The web audio element uses automatic preload. Existing manifest and install flow still use the bot's `/web` token and the user's playlist API.
 - Cache versions were bumped for the updated web shell/player.
 - No production credentials or deployed service were available, so background lock-screen controls and cold-start timing remain unverified on real devices.
+- The `/web` response now includes the actual magic URL as clickable message text as well as the URL button. The command only issues user-specific links in private chats. The standalone site is intentionally limited to selecting the account's playlists and listening controls; Vibe and editing actions belong to the Telegram app.
 
 ## Playlist controls consolidated in player panel — 2026-11-30
 

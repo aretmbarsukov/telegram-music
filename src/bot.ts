@@ -133,7 +133,7 @@ export function createMusicBot(token: string, dependencies: BotDependencies = {}
   bot.command('help', ctx => ctx.reply('Команди: /app — відкрити застосунок; /web — легкий плеєр для ПК і телефона (можна встановити як додаток); /playlists — список плейлистів і кнопки «Слухати все» та «Завантажити .m3u»; /vibe — персональна добірка на основі улюблених треків; /sync — синхронізувати YouTube-плейлисти; /add — додати музику; /settings — інтервал і сповіщення.', { reply_markup: appKeyboard() }));
   bot.command('app', ctx => ctx.reply('Відкрий музичну бібліотеку:', { reply_markup: appKeyboard() }));
   bot.command('web', async ctx => {
-    if (!ctx.from) {
+    if (!ctx.from || ctx.chat.type !== 'private') {
       await ctx.reply('Надішли /web у приватному чаті з ботом.');
       return;
     }
@@ -146,7 +146,7 @@ export function createMusicBot(token: string, dependencies: BotDependencies = {}
         languageCode: ctx.from.language_code ?? null,
       });
       const url = `${appOrigin.replace(/\/$/, '')}/web.html#tk=${encodeURIComponent(token)}`;
-      await ctx.reply('Легкий плеєр для ПК і телефона. Відкрий посилання і за потреби натисни «Встановити додаток», щоб додати його на робочий стіл або головний екран.', {
+      await ctx.reply(`Легкий плеєр для ПК і телефона. Відкрий посилання нижче. За потреби натисни «Встановити додаток», щоб додати його на робочий стіл або головний екран.\n\n${url}`, {
         reply_markup: new InlineKeyboard().url('Відкрити легкий плеєр', url),
       });
     } catch (error) {
