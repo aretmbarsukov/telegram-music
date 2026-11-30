@@ -1,5 +1,10 @@
 const $ = selector => document.querySelector(selector);
 const audio = $('#audio');
+// Keep the browser's native media session in playback mode where supported.
+// This improves lock-screen/background behavior on browsers that expose AudioSession.
+try {
+  if ('audioSession' in navigator) navigator.audioSession.type = 'playback';
+} catch { /* Older browsers may not expose a writable audio session. */ }
 const status = $('#status');
 const playlistsView = $('#view-playlists');
 const playlistView = $('#view-playlist');
@@ -16,7 +21,6 @@ let repeatMode = 0;
 let playRequestId = 0;
 let sleepTimer = null;
 let toastTimer = null;
-let streamStartTimer = null;
 let youtubePlayer = null;
 let youtubePlayerReady = false;
 let youtubeFallbackActive = false;
@@ -144,11 +148,6 @@ function isPlaying() {
   return youtubeFallbackActive ? youtubeFallbackPlaying : !audio.paused;
 }
 
-function clearStreamFallback() {
-  if (streamStartTimer) clearTimeout(streamStartTimer);
-  streamStartTimer = null;
-}
-
 function stopYouTubeFallback() {
   youtubeFallbackActive = false;
   youtubeFallbackPlaying = false;
@@ -269,7 +268,6 @@ function setPlayingUi(playing) {
 async function playAt(index) {
   if (!queue[index]) return;
   const requestId = ++playRequestId;
-  clearStreamFallback();
   stopYouTubeFallback();
   queueIndex = index;
   const track = queue[index];
@@ -286,13 +284,9 @@ async function playAt(index) {
   renderTracks();
   void prefetchTrack(queue[index + 1]);
   audio.src = `/api/tracks/${encodeURIComponent(track.id)}/audio-stream?webToken=${encodeURIComponent(token)}`;
-  streamStartTimer = setTimeout(() => {
-    if (requestId === playRequestId && audio.paused && audio.readyState < 2) playThroughYouTube(track);
-  }, 2500);
   try {
     await audio.play();
     if (requestId === playRequestId) {
-      clearStreamFallback();
       setStatus('');
     }
   } catch (error) {
@@ -353,7 +347,6 @@ function loadYouTubeApi() {
 
 function playThroughYouTube(track) {
   if (!track || queue[queueIndex]?.id !== track.id || youtubeFallbackActive) return;
-  clearStreamFallback();
   youtubeFallbackActive = true;
   youtubeFallbackPlaying = false;
   audio.pause();
@@ -537,7 +530,7 @@ $('#sleep-cancel').addEventListener('click', () => {
 
 audio.addEventListener('timeupdate', updateTimeline);
 audio.addEventListener('durationchange', updateTimeline);
-audio.addEventListener('play', () => { clearStreamFallback(); setPlayingUi(true); setStatus(''); });
+audio.addEventListener('play', () => { setPlayingUi(true); setStatus(''); });
 audio.addEventListener('pause', () => setPlayingUi(false));
 audio.addEventListener('waiting', () => $('#play-btn').classList.add('is-loading'));
 audio.addEventListener('canplay', () => $('#play-btn').classList.remove('is-loading'));

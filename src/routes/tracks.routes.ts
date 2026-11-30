@@ -63,19 +63,33 @@ export function registerTrackRoutes(app: FastifyInstance): void {
     const rangeHeader = request.headers.range;
     const upstreamHeaders: Record<string, string> = { Accept: 'audio/*' };
     if (typeof rangeHeader === 'string') upstreamHeaders.Range = rangeHeader;
+    const upstreamController = new AbortController();
+    const abortUpstream = () => upstreamController.abort();
+    const cleanupUpstream = () => {
+      clearTimeout(headerTimeout);
+      request.raw.removeListener('aborted', abortUpstream);
+      reply.raw.removeListener('close', abortUpstream);
+    };
+    const headerTimeout = setTimeout(abortUpstream, 30_000);
+    request.raw.once('aborted', abortUpstream);
+    reply.raw.once('close', abortUpstream);
     let upstream: Response;
     try {
-      upstream = await fetch(resolved.url, { headers: upstreamHeaders, redirect: 'follow', signal: AbortSignal.timeout(30_000) });
+      upstream = await fetch(resolved.url, { headers: upstreamHeaders, redirect: 'follow', signal: upstreamController.signal });
     } catch {
+      cleanupUpstream();
       request.log.warn('Audio stream upstream request failed');
       return reply.code(502).send({ error: 'Could not reach direct audio provider' });
     }
+    clearTimeout(headerTimeout);
     if (!upstream.ok && upstream.status !== 206) {
+      cleanupUpstream();
       request.log.warn({ upstreamStatus: upstream.status }, 'Audio stream upstream returned an error');
       if (upstream.status === 416) return reply.code(416).send({ error: 'Requested audio range is not satisfiable' });
       return reply.code(upstream.status === 404 ? 404 : 502).send({ error: 'Audio stream unavailable' });
     }
     if (typeof rangeHeader === 'string' && upstream.status !== 206) {
+      cleanupUpstream();
       request.log.warn({ upstreamStatus: upstream.status }, 'Audio stream upstream did not honor the requested range');
       return reply.code(502).send({ error: 'Upstream audio provider does not support byte ranges' });
     }
@@ -99,20 +113,29 @@ export function registerTrackRoutes(app: FastifyInstance): void {
     } else {
       reply.code(upstream.status);
     }
-    if (!upstream.body) return reply.send();
+    if (!upstream.body) {
+      cleanupUpstream();
+      return reply.send();
+    }
     const reader = upstream.body.getReader();
     const stream = new ReadableStream({
       async pull(controller) {
         try {
           const result = await reader.read();
-          if (result.done) controller.close();
+          if (result.done) {
+            cleanupUpstream();
+            controller.close();
+          }
           else controller.enqueue(result.value);
         } catch {
+          cleanupUpstream();
           request.log.warn('Audio stream body read failed');
           controller.error(new Error('Audio stream body read failed'));
         }
       },
       cancel(reason) {
+        abortUpstream();
+        cleanupUpstream();
         void reader.cancel(reason);
       },
     });
