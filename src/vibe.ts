@@ -45,11 +45,15 @@ export interface VibeResult {
   degraded: boolean;
   notice?: string;
   hasMore?: boolean;
+  /** True when every unseen track was already served and the page had to recycle. */
+  exhausted?: boolean;
 }
 
 const CACHE_MS = 10 * 60_000;
 const BATCH_SIZE = 20;
 const POOL_LIMIT = 500;
+const DISCOVERY_LIMIT = 200;
+const SERVED_MEMORY = 240;
 
 interface VibeChannelPage {
   label: string;
@@ -65,6 +69,7 @@ interface VibeCacheEntry {
   discovery: VibeCandidate[];
   known: Set<string>;
   channelPages: VibeChannelPage[];
+  served: string[];
 }
 
 const cache = new Map<string, VibeCacheEntry>();
@@ -157,7 +162,7 @@ interface ScoredCandidate extends VibeCandidate {
   reason: string;
 }
 
-export function scoreVibeCandidate(candidate: VibeCandidate, profile: VibeProfile, rng: () => number = Math.random): ScoredCandidate {
+export function scoreVibeCandidate(candidate: VibeCandidate, profile: VibeProfile, rng: () => number = Math.random, jitter = 0.8): ScoredCandidate {
   let score = 0;
   let reason = '';
   const channel = channelAffinity(candidate, profile);
@@ -180,7 +185,7 @@ export function scoreVibeCandidate(candidate: VibeCandidate, profile: VibeProfil
   if (candidate.source === 'discovery') score += 1.8;
   if (candidate.favorite) score -= 2.2;
   if (candidate.recent) score -= 0.8;
-  score += rng() * 0.8;
+  score += rng() * jitter;
 
   if (!reason) reason = candidate.source === 'discovery' ? 'Нова музика для тебе' : 'З твоєї бібліотеки';
   return { ...candidate, score, reason };
@@ -199,14 +204,15 @@ export function rankVibe(
   profile: VibeProfile,
   library: VibeCandidate[],
   discovery: VibeCandidate[],
-  options: { limit?: number; rng?: () => number } = {},
+  options: { limit?: number; rng?: () => number; jitter?: number } = {},
 ): VibeTrack[] {
   const limit = Math.max(1, Math.min(POOL_LIMIT, options.limit ?? BATCH_SIZE));
   const rng = options.rng ?? Math.random;
+  const jitter = options.jitter ?? 0.8;
   const recommendationLibrary = discovery.length || library.some(candidate => !candidate.favorite)
     ? library.filter(candidate => !candidate.favorite)
     : library;
-  const scored = uniqueById([...recommendationLibrary, ...discovery].map(candidate => scoreVibeCandidate(candidate, profile, rng)));
+  const scored = uniqueById([...recommendationLibrary, ...discovery].map(candidate => scoreVibeCandidate(candidate, profile, rng, jitter)));
   const libraryRanked = scored.filter(item => item.source === 'library').sort((a, b) => b.score - a.score);
   const discoveryRanked = scored.filter(item => item.source === 'discovery').sort((a, b) => b.score - a.score);
   const discoverySlots = Math.min(discoveryRanked.length, Math.round(limit * 0.58));
@@ -275,18 +281,58 @@ export function selectVibeBatch(tracks: VibeTrack[], limit: number): VibeTrack[]
   return selected;
 }
 
+function pageTracks(entry: VibeCacheEntry, excluded: Set<string>, limit: number): VibeTrack[] {
+  const available = entry.result.tracks.filter(track => !excluded.has(track.videoId));
+  const served = new Set(entry.served);
+  const fresh = available.filter(track => !served.has(track.videoId));
+  let tracks = selectVibeBatch(fresh, limit);
+
+  // Only recycle once the unseen part of the pool is completely empty, so the
+  // same track never comes back while fresh ones are still waiting.
+  if (!tracks.length && available.length) {
+    const servedIndex = new Map(entry.served.map((id, index) => [id, index]));
+    const staleness = (videoId: string) => {
+      const index = servedIndex.get(videoId);
+      return index === undefined ? 0 : entry.served.length - index;
+    };
+    const oldestFirst = [...available].sort((a, b) => staleness(a.videoId) - staleness(b.videoId));
+    tracks = selectVibeBatch(oldestFirst, limit);
+  }
+  return tracks;
+}
+
+function pageExhausted(entry: VibeCacheEntry, excluded: Set<string>): boolean {
+  const available = entry.result.tracks.filter(track => !excluded.has(track.videoId));
+  if (!available.length) return false;
+  return available.every(track => entry.served.includes(track.videoId));
+}
+
+function hasMoreTracks(entry: VibeCacheEntry): boolean {
+  return entry.result.tracks.length < POOL_LIMIT &&
+    entry.channelPages.some(page => !page.exhausted && Boolean(page.nextPageToken));
+}
+
 function responsePage(entry: VibeCacheEntry, excluded: Set<string>, limit: number): VibeResult {
+  const exhausted = pageExhausted(entry, excluded);
+  const tracks = pageTracks(entry, excluded, limit);
+  rememberServed(entry, tracks);
   return {
     ...entry.result,
-    tracks: selectVibeBatch(entry.result.tracks.filter(track => !excluded.has(track.videoId)), limit),
-    hasMore: entry.result.tracks.length < POOL_LIMIT &&
-      entry.channelPages.some(page => !page.exhausted && Boolean(page.nextPageToken)),
+    tracks,
+    hasMore: hasMoreTracks(entry),
+    exhausted,
   };
 }
 
-function rankCacheEntry(entry: VibeCacheEntry): void {
+function rememberServed(entry: VibeCacheEntry, tracks: VibeTrack[]): void {
+  if (!tracks.length) return;
+  const ids = tracks.map(track => track.videoId);
+  entry.served = [...new Set([...ids, ...entry.served])].slice(0, SERVED_MEMORY);
+}
+
+function rankCacheEntry(entry: VibeCacheEntry, jitter = 0.8): void {
   if (!entry.profile) return;
-  entry.result.tracks = rankVibe(entry.profile, entry.library, entry.discovery, { limit: POOL_LIMIT });
+  entry.result.tracks = rankVibe(entry.profile, entry.library, entry.discovery, { limit: POOL_LIMIT, jitter });
 }
 
 async function extendVibeCache(entry: VibeCacheEntry, excluded: Set<string>, limit: number): Promise<void> {
@@ -295,8 +341,7 @@ async function extendVibeCache(entry: VibeCacheEntry, excluded: Set<string>, lim
     while (!channelPage.exhausted && channelPage.nextPageToken) {
       if (entry.result.tracks.length >= POOL_LIMIT) return;
       if (pagesFetched >= 2) return;
-      const available = entry.result.tracks.filter(track => !excluded.has(track.videoId));
-      if (available.length >= limit) return;
+      if (pageTracks(entry, excluded, limit).length >= limit) return;
 
       try {
         const page = await searchVideos(channelPage.label, 25, channelPage.nextPageToken);
@@ -367,11 +412,16 @@ export async function buildVibe(
   const excluded = new Set(options.excludeIds ?? []);
   const cached = cache.get(userId);
   if (!options.refresh && cached && cached.expiresAt > Date.now()) {
-    if (cached.profile && responsePage(cached, excluded, limit).tracks.length < limit) {
+    if (cached.profile && pageTracks(cached, excluded, limit).length < limit) {
       await extendVibeCache(cached, excluded, limit);
     }
     return responsePage(cached, excluded, limit);
   }
+
+  // Keep the previously served tracks and discovery pool across refreshes and
+  // cache expiry, so a rebuild extends the vibe instead of repeating it.
+  const prior = cached;
+  const priorServed = prior ? [...prior.served] : [];
 
   const [favoriteRows, historyRows, libraryRows] = await Promise.all([
     db.favorite.findMany({
@@ -442,6 +492,7 @@ export async function buildVibe(
       discovery: [],
       known: new Set(allIds),
       channelPages: [],
+      served: priorServed,
     };
     cache.set(userId, entry);
     return responsePage(entry, excluded, limit);
@@ -464,18 +515,24 @@ export async function buildVibe(
     });
   }
 
-  const known = new Set(allIds);
-  const discovery: VibeCandidate[] = [];
+  const known = new Set([...allIds, ...(prior?.discovery ?? []).map(item => item.videoId)]);
+  const discovery: VibeCandidate[] = prior ? prior.discovery.map(item => ({ ...item })) : [];
+  const discoveryStart = discovery.length;
   let degraded = false;
   let searchNotice: string | undefined;
-  const channelPages: VibeChannelPage[] = [];
+  const channelPages: VibeChannelPage[] = prior ? prior.channelPages.map(page => ({ ...page })) : [];
 
   for (const channel of profile.topChannels.slice(0, 2)) {
+    if (discovery.length >= DISCOVERY_LIMIT) break;
     const label = profile.channelLabels.get(channel) ?? channel;
-    const channelPage: VibeChannelPage = { label, nextPageToken: null, exhausted: true };
-    channelPages.push(channelPage);
+    let channelPage = channelPages.find(page => normalizeVibeText(page.label) === channel);
+    if (!channelPage) {
+      channelPage = { label, nextPageToken: null, exhausted: false };
+      channelPages.push(channelPage);
+    }
+    const pageToken = channelPage.nextPageToken ?? undefined;
     try {
-      const page = await searchVideos(label, 25);
+      const page = await searchVideos(label, 25, pageToken);
       channelPage.nextPageToken = page.nextPageToken;
       channelPage.exhausted = !page.nextPageToken;
       for (const item of page.items) {
@@ -491,7 +548,7 @@ export async function buildVibe(
           favorite: false,
           recent: false,
         });
-        if (discovery.length >= 50) break;
+        if (discovery.length >= DISCOVERY_LIMIT) break;
       }
     } catch (error) {
       channelPage.exhausted = true;
@@ -501,14 +558,15 @@ export async function buildVibe(
         : 'Пошук YouTube зараз недоступний — показуємо добірку з твоєї бібліотеки.';
       break;
     }
-    if (discovery.length >= 50) break;
+    if (discovery.length >= DISCOVERY_LIMIT) break;
   }
 
-  if (discovery.length) {
+  const added = discovery.slice(discoveryStart);
+  if (added.length) {
     try {
-      const details = await getVideos(discovery.slice(0, 50).map(item => item.videoId));
+      const details = await getVideos(added.slice(0, 50).map(item => item.videoId));
       const withDetails = mergeDiscoveryDetails(
-        discovery.map(item => ({
+        added.map(item => ({
           sourceItemId: `vibe-${item.videoId}`,
           videoId: item.videoId,
           title: item.title,
@@ -519,7 +577,7 @@ export async function buildVibe(
         details,
       );
       const detailById = new Map(withDetails.map(item => [item.videoId ?? '', item]));
-      for (const item of discovery) {
+      for (const item of added) {
         const detail = detailById.get(item.videoId);
         if (!detail) continue;
         item.title = detail.title || item.title;
@@ -533,9 +591,9 @@ export async function buildVibe(
     }
   }
 
-  const tracks = rankVibe(profile, candidates, discovery, { limit: options.limit ?? 24 });
+  const jitter = options.refresh ? 2.6 : 0.8;
   const result: VibeResult = {
-    tracks,
+    tracks: [],
     seeds: { favorites: favoriteIds.length, channels: profile.topChannels.length },
     degraded,
   };
@@ -550,8 +608,9 @@ export async function buildVibe(
     discovery,
     known,
     channelPages,
+    served: priorServed,
   };
-  rankCacheEntry(entry);
+  rankCacheEntry(entry, jitter);
   cache.set(userId, entry);
   if (entry.result.degraded && searchNotice) entry.result.notice = searchNotice;
   return responsePage(entry, excluded, limit);

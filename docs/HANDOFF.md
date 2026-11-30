@@ -1,5 +1,14 @@
 # Handoff — 2026-11-29
 
+## Vibe that keeps flowing — 2026-12-01
+
+- `/api/vibe` no longer returns the same top-ranked tracks on every call. Each user cache entry now remembers which tracks it already served (`served`, last 240 ids) and `responsePage()` hands out unseen tracks first, only recycling the oldest ones once the whole pool has been shown. The full ranked pool is kept (up to 500 tracks) instead of being truncated to one batch.
+- `exclude` paging and the player's Vibe queue share that memory, so "next" and "more" never repeat a track while fresh ones exist. When the unseen pool drops below a batch the server extends it by fetching the next YouTube search page (max 2 pages per request) before answering.
+- Refreshing (`?refresh=1`) re-ranks with extra jitter and keeps the previously discovered pool plus the channel page tokens, so a refresh both reshuffles and continues discovery from where it stopped instead of starting over.
+- Mini App: new "Показати ще" (`data-vibe-more`, `vibeMore` in ru/uk/fr) button appends the next batch via `?exclude=`, and entering the Vibe tab auto-refreshes when the data is older than 15 minutes. The existing refresh button still replaces the list with a fresh batch. When a page has no unseen tracks left the response sets `exhausted` and the UI explains that the wave is used up instead of silently repeating tracks.
+- Cache versions bumped: `i18n.js?v=8`, `main.js?v=19`, service-worker shell `luna-web-v15`.
+- Covered by three new `src/vibe.test.ts` cases (paging without repeats, refresh returns a different batch, `exclude` is honoured) and a `player-ui.test.js` assertion for the new button. `npm test` passes 71/71; lint, typecheck, and build are clean. Verified against the local demo server with YouTube mocks only: first page 20 tracks, "Показати ще" added 6 more with zero overlap, and the next click showed the "no new tracks" notice.
+
 ## Centered playback dock and Apple-style polish — 2026-11-30
 
 - Fixed the bottom player drifting off-center on wide desktop windows. The Mini App `.player-bar` and the PWA `.player-dock` are now centered with `left: 50%; transform: translateX(-50%)`, capped widths (760px / 820px), and symmetric three-column grids with a fixed 320px transport column, so Play stays in the middle of the window at every width. Progress rows are capped at 260px and centered.

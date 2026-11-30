@@ -1,14 +1,18 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  buildVibe,
   buildVibeProfile,
   normalizeVibeText,
   rankVibe,
+  resetVibeCache,
   selectVibeBatch,
   scoreVibeCandidate,
   type VibeCandidate,
   type VibeSeed,
 } from './vibe.js';
+import { config } from './config.js';
+import type { PrismaClient } from './generated/prisma/client.js';
 
 const seed = (overrides: Partial<VibeSeed> = {}): VibeSeed => ({
   videoId: 'seed0000001',
@@ -133,4 +137,94 @@ test('ranking falls back to library tracks when discovery is empty', () => {
 
   assert.equal(ranked.length, 1);
   assert.equal(ranked[0]?.videoId, 'libr0000002');
+});
+
+function fakeVibeDb(libraryIds: string[]): PrismaClient {
+  const metadata = libraryIds.map((videoId, index) => ({
+    videoId,
+    title: `Library song ${index}`,
+    channelTitle: 'Lofi Girl',
+    duration: 'PT3M30S',
+    thumbnailUrl: null,
+    status: 'AVAILABLE',
+  }));
+  return {
+    favorite: { findMany: async () => [] },
+    playbackHistory: { findMany: async () => [] },
+    playlistItem: {
+      findMany: async () =>
+        libraryIds.map((videoId, index) => ({ trackId: `track-${index}`, track: { youtubeVideoId: videoId } })),
+    },
+    youTubeMetadata: {
+      findMany: async ({ where }: { where: { videoId: { in: string[] } } }) =>
+        metadata.filter(row => where.videoId.in.includes(row.videoId)),
+    },
+  } as unknown as PrismaClient;
+}
+
+const libraryIds = Array.from({ length: 45 }, (_, index) => `lib${String(index).padStart(8, '0')}`);
+
+test('buildVibe hands out unseen tracks before recycling any', async () => {
+  const original = config.YOUTUBE_MOCK_MODE;
+  config.YOUTUBE_MOCK_MODE = true;
+  resetVibeCache();
+  try {
+    const db = fakeVibeDb(libraryIds);
+    const first = await buildVibe(db, 'pager');
+    const second = await buildVibe(db, 'pager');
+    const third = await buildVibe(db, 'pager');
+    const fourth = await buildVibe(db, 'pager');
+
+    assert.equal(first.tracks.length, 20);
+    assert.equal(second.tracks.length, 20);
+    assert.equal(third.tracks.length, 6);
+    assert.equal(fourth.tracks.length, 20);
+
+    const seen = new Set([...first.tracks, ...second.tracks, ...third.tracks].map(track => track.videoId));
+    assert.equal(seen.size, 46);
+    assert.equal(first.exhausted, false);
+    assert.equal(third.exhausted, false);
+    assert.equal(fourth.exhausted, true);
+    assert.equal(fourth.hasMore, false);
+    assert.equal(new Set(fourth.tracks.map(track => track.videoId)).size, fourth.tracks.length);
+  } finally {
+    config.YOUTUBE_MOCK_MODE = original;
+    resetVibeCache();
+  }
+});
+
+test('refreshing the vibe returns a different batch than the one on screen', async () => {
+  const original = config.YOUTUBE_MOCK_MODE;
+  config.YOUTUBE_MOCK_MODE = true;
+  resetVibeCache();
+  try {
+    const db = fakeVibeDb(libraryIds);
+    const first = await buildVibe(db, 'refresher');
+    const refreshed = await buildVibe(db, 'refresher', { refresh: true });
+    const firstIds = new Set(first.tracks.map(track => track.videoId));
+
+    assert.equal(refreshed.tracks.length, 20);
+    assert.ok(refreshed.tracks.every(track => !firstIds.has(track.videoId)));
+  } finally {
+    config.YOUTUBE_MOCK_MODE = original;
+    resetVibeCache();
+  }
+});
+
+test('excluded tracks are skipped when paging through the vibe', async () => {
+  const original = config.YOUTUBE_MOCK_MODE;
+  config.YOUTUBE_MOCK_MODE = true;
+  resetVibeCache();
+  try {
+    const db = fakeVibeDb(libraryIds);
+    const first = await buildVibe(db, 'excluder');
+    const excluded = first.tracks.map(track => track.videoId);
+    const next = await buildVibe(db, 'excluder', { excludeIds: excluded });
+
+    assert.equal(next.tracks.length, 20);
+    assert.ok(next.tracks.every(track => !excluded.includes(track.videoId)));
+  } finally {
+    config.YOUTUBE_MOCK_MODE = original;
+    resetVibeCache();
+  }
 });

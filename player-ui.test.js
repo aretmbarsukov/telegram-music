@@ -63,8 +63,8 @@ test('player renderer only addresses elements present in the served HTML', async
   assert.doesNotMatch(audioTag, /crossorigin/i);
   assert.match(publicHtml, /href="css\/tokens\.css\?v=10"/);
   assert.match(publicHtml, /href="css\/app\.css\?v=13"/);
-  assert.match(publicHtml, /src="i18n\.js\?v=7"/);
-  assert.match(publicHtml, /src="\/js\/main\.js\?v=18"/);
+  assert.match(publicHtml, /src="i18n\.js\?v=8"/);
+  assert.match(publicHtml, /src="\/js\/main\.js\?v=19"/);
   assert.match(publicHtml, /src="\/js\/seek-bar\.js\?v=7"/);
   assert.match(telegramBridge, /webApp\.ready/);
   assert.match(telegramBridge, /webApp\.expand/);
@@ -128,4 +128,17 @@ test('mobile player styles keep tappable controls and a scrollable page', async 
   assert.match(appCss, /\.progress i\s*\{[^}]*height:\s*3px/s);
   // The player view must scroll clear of the fixed bar, which sits above the mobile nav.
   assert.match(appCss, /body\.is-player-view \.shell\s*\{[^}]*padding-bottom:\s*calc\(240px/s);
+});
+
+test('vibe view can refresh and append more tracks', async () => {
+  const [source, publicHtml, translations] = await Promise.all([
+    readFile('public/js/main.js', 'utf8'),
+    readFile('public/index.html', 'utf8'),
+    readFile('public/i18n.js', 'utf8'),
+  ]);
+  assert.match(publicHtml, /data-vibe-more/);
+  assert.match(source, /async function loadMoreVibe/);
+  assert.match(source, /updateVibeData\(data, true\)/);
+  assert.match(source, /VIBE_STALE_MS/);
+  assert.equal((translations.match(/vibeMore:/g) || []).length, 3);
 });

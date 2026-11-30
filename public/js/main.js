@@ -92,6 +92,9 @@ else
   }
 state.vibe = null;
 let vibeLoading = false;
+let vibeMoreLoading = false;
+let vibeFetchedAt = 0;
+const VIBE_STALE_MS = 15 * 60_000;
 let musicSearchResults = [];
 let musicSearchState = "idle";
 let musicSearchError = "";
@@ -634,6 +637,11 @@ function renderVibe() {
   const box = $("#vibe-tracks");
   if (!box) return;
   const summary = $("#vibe-summary");
+  const more = $("[data-vibe-more]");
+  if (more) {
+    more.hidden = !apiContext;
+    more.disabled = vibeLoading || vibeMoreLoading;
+  }
   const vibe = state.vibe;
   if (!vibe) {
     summary.innerHTML = "";
@@ -664,7 +672,7 @@ function localVibe() {
     notice: "Локальний режим: добірка з улюблених треків та історії.",
   };
 }
-async function loadVibe(refresh = false) {
+async function loadVibe(refresh = false, manual = false) {
   if (vibeLoading) return;
   vibeLoading = true;
   renderVibe();
@@ -672,6 +680,9 @@ async function loadVibe(refresh = false) {
     if (apiContext) {
       const data = await apiRequest(`/api/vibe${refresh ? "?refresh=1" : ""}`);
       updateVibeData(data);
+      vibeFetchedAt = Date.now();
+      if (refresh && manual && data?.exhausted)
+        notify("Усі треки цієї хвилі вже показані. Додай улюблені — і вайб стане ширшим.");
     } else {
       state.vibe = localVibe();
     }
@@ -684,6 +695,32 @@ async function loadVibe(refresh = false) {
     };
   } finally {
     vibeLoading = false;
+    renderVibe();
+  }
+}
+async function loadMoreVibe() {
+  if (!apiContext || vibeLoading || vibeMoreLoading) return;
+  vibeMoreLoading = true;
+  renderVibe();
+  try {
+    const exclude = (state.vibe?.tracks || []).map((row) => row.videoId).slice(-500);
+    const query = new URLSearchParams();
+    if (exclude.length) query.set("exclude", exclude.join(","));
+    const suffix = query.toString();
+    const data = await apiRequest(`/api/vibe${suffix ? `?${suffix}` : ""}`);
+    const before = state.vibe?.tracks?.length || 0;
+    updateVibeData(data, true);
+    vibeFetchedAt = Date.now();
+    if ((state.vibe?.tracks?.length || 0) === before)
+      notify(
+        data?.hasMore
+          ? "Нові треки ще завантажуються — спробуй за мить."
+          : "Нових треків поки немає. Онови добірку або додай улюблені.",
+      );
+  } catch (error) {
+    notify(`Не вдалося додати треки: ${error.message}`);
+  } finally {
+    vibeMoreLoading = false;
     renderVibe();
   }
 }
@@ -873,7 +910,10 @@ function showView(name, pushHistory = true) {
     }[name] || name;
   $("#crumb").removeAttribute("data-i18n");
   $("#crumb").dataset.locked = "1";
-  if (name === "vibe" && !state.vibe) void loadVibe();
+  if (name === "vibe") {
+    if (!state.vibe) void loadVibe();
+    else if (Date.now() - vibeFetchedAt > VIBE_STALE_MS) void loadVibe(true);
+  }
   updatePlayerHost();
   window.scrollTo(0, 0);
 }
@@ -1831,7 +1871,11 @@ document.addEventListener("click", (e) => {
     return;
   }
   if (t.dataset.vibeRefresh !== undefined) {
-    void loadVibe(true);
+    void loadVibe(true, true);
+    return;
+  }
+  if (t.dataset.vibeMore !== undefined) {
+    void loadMoreVibe();
     return;
   }
   if (t.dataset.vibePlay !== undefined) {
