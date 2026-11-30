@@ -117,7 +117,6 @@ button:disabled { cursor: not-allowed !important; opacity: .45; }
 .primary-button:active, .secondary-button:active { transform: scale(.97); }
 .text-button { min-height: 42px; padding: 0 10px; border-radius: 999px; background: transparent; color: var(--muted); font-size: 12px; font-weight: 620; }
 .text-button:hover { background: var(--surface); color: var(--text); }
-.prepare-progress { margin: 10px 0 0; color: var(--muted); font-size: 12px; }
 .track-section-heading { margin-top: 45px; margin-bottom: 13px; }
 .compact-search { width: min(245px, 44vw); min-height: 40px; }
 .track-list { display: grid; gap: 4px; }

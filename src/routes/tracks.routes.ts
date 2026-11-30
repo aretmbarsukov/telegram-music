@@ -34,7 +34,9 @@ export function registerTrackRoutes(app: FastifyInstance): void {
       request.log.warn('Audio stream request has an invalid track ID');
       return reply.code(400).send({ error: 'Invalid track ID' });
     }
-    const localAudio = findLocalAudio(params.data.id);
+    const streamUrl = new URL(request.raw.url ?? '/', 'http://localhost');
+    const isWebPlayerRequest = streamUrl.searchParams.has('webToken');
+    const localAudio = isWebPlayerRequest ? null : findLocalAudio(params.data.id);
     if (localAudio) {
       const range = typeof request.headers.range === 'string' ? request.headers.range : undefined;
       const local = createLocalAudioStream(localAudio, range);
@@ -81,10 +83,11 @@ export function registerTrackRoutes(app: FastifyInstance): void {
 
     const contentLength = upstream.headers.get('content-length');
     const contentRange = upstream.headers.get('content-range');
-    const upstreamContentType = (upstream.headers.get('content-type') ?? '').split(';', 1)[0]?.trim().toLowerCase();
-    const contentType = upstreamContentType === 'audio/mp4' || upstreamContentType === 'audio/mpeg'
+    const upstreamContentType = (upstream.headers.get('content-type') ?? '').split(';', 1)[0]?.trim().toLowerCase() ?? '';
+    const resolvedContentType = (resolved.mimeType ?? '').split(';', 1)[0]?.trim().toLowerCase() ?? '';
+    const contentType = upstreamContentType.startsWith('audio/')
       ? upstreamContentType
-      : 'audio/mp4';
+      : resolvedContentType.startsWith('audio/') ? resolvedContentType : 'audio/mp4';
     reply.header('Cache-Control', 'private, no-store');
     reply.header('Referrer-Policy', 'no-referrer');
     reply.header('Accept-Ranges', 'bytes');

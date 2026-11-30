@@ -8,7 +8,6 @@ const installButton = $('#install-btn');
 
 let token = '';
 let playlists = [];
-let currentPlaylistId = '';
 let queue = [];
 let queueIndex = -1;
 let shuffleEnabled = false;
@@ -16,9 +15,6 @@ let repeatMode = 0;
 let playRequestId = 0;
 let sleepTimer = null;
 let toastTimer = null;
-let preparePolling = false;
-const fallbackAttempts = new Set();
-const fallbackJobs = new Map();
 
 function safeArtwork(value) {
   try {
@@ -158,7 +154,7 @@ function renderTracks() {
     const title = document.createElement('b');
     title.textContent = track.title;
     const channel = document.createElement('small');
-    channel.textContent = `${track.channel || 'YouTube'}${track.downloaded ? ' · збережено для фону' : ''}`;
+    channel.textContent = track.channel || 'YouTube';
     info.append(title, channel);
     const duration = document.createElement('span');
     duration.className = 'track-duration';
@@ -181,14 +177,12 @@ async function openPlaylist(id) {
   setStatus('Відкриваю плейлист…');
   try {
     const detail = await api(`/api/playlists/${encodeURIComponent(id)}`);
-    currentPlaylistId = id;
     queue = detail.items.map(item => ({
       id: item.track.id,
       title: item.track.title,
       channel: item.track.channel || '',
       thumbnail: item.track.thumbnail || '',
       duration: item.track.duration || '',
-      downloaded: item.track.downloaded === true,
     })).filter(track => /^[\w-]{11}$/.test(track.id));
     $('#playlist-name').textContent = detail.name;
     $('#playlist-meta').textContent = `${queue.length} ${queue.length === 1 ? 'трек' : 'треків'} · фонове відтворення`;
@@ -200,22 +194,12 @@ async function openPlaylist(id) {
     queueIndex = -1;
     $('#track-search').value = '';
     renderTracks();
-    const allReady = queue.length > 0 && queue.every(track => track.downloaded);
-    $('#prepare-btn').disabled = allReady || !queue.length;
-    $('#prepare-btn').innerHTML = allReady ? '<span>✓</span> Готово для фону' : '<span>⇩</span> Підготувати для фону';
-    $('#prepare-progress').hidden = true;
     playlistsView.hidden = true;
     playlistView.hidden = false;
     setStatus('');
-    if (queue[0] && !queue[0].downloaded) void prefetchTrack(queue[0]);
   } catch (error) {
     setStatus(error.message, 'error');
   }
-}
-
-async function prefetchTrack(track) {
-  if (!track || track.downloaded) return;
-  try { await api(`/api/tracks/${encodeURIComponent(track.id)}/prefetch`, { method: 'POST' }); } catch { /* Playback surfaces resolver errors with a recovery option. */ }
 }
 
 function shuffleQueue(startIndex) {
@@ -250,11 +234,10 @@ async function playAt(index) {
   nowArt.id = 'now-art';
   playerBar.hidden = false;
   $('#play-btn').classList.add('is-loading');
-  setStatus(track.downloaded ? 'Запускаю збережене аудіо…' : 'З’єднуюся з аудіопотоком…');
+  setStatus('З’єднуюся з аудіопотоком…');
   updateMediaSession();
   updateFavorite();
   renderTracks();
-  void prefetchTrack(queue[index + 1]);
   const url = `/api/tracks/${encodeURIComponent(track.id)}/audio-stream?webToken=${encodeURIComponent(token)}`;
   audio.src = url;
   try {
@@ -264,39 +247,10 @@ async function playAt(index) {
   } catch (error) {
     if (requestId !== playRequestId || error?.name === 'AbortError') return;
     $('#play-btn').classList.remove('is-loading');
-    if (error?.name !== 'NotAllowedError') void recoverTrack(index, track);
-    else setStatus('Натисни відтворення, щоб дозволити аудіо.', 'error');
+    setStatus(error?.name === 'NotAllowedError'
+      ? 'Натисни відтворення, щоб дозволити аудіо.'
+      : 'Не вдалося запустити аудіопотік. Перевір з’єднання або спробуй інший трек.', 'error');
   }
-}
-
-async function recoverTrack(index, track) {
-  if (!track || track.downloaded || fallbackAttempts.has(track.id)) {
-    if (track?.downloaded) setStatus('Не вдалося відтворити збережений аудіофайл. Спробуй ще раз пізніше.', 'error');
-    return;
-  }
-  if (fallbackJobs.has(track.id)) return fallbackJobs.get(track.id);
-  fallbackAttempts.add(track.id);
-  const recovery = (async () => {
-    setStatus('Прямий потік недоступний. Зберігаю трек для фонового відтворення…');
-    try {
-      const job = await api(`/api/tracks/${encodeURIComponent(track.id)}/download`, { method: 'POST' });
-      for (let attempt = 0; job.status === 'running' && attempt < 180; attempt++) {
-        setStatus(`Зберігаю трек для фону… ${job.completed + job.skipped}/${job.total}`);
-        await new Promise(resolve => setTimeout(resolve, 1500));
-        Object.assign(job, await api(`/api/downloads/${encodeURIComponent(job.id)}`));
-      }
-      if (job.status === 'running' || job.failed > 0) throw new Error(job.errors?.[0]?.message || 'Не вдалося зберегти трек на сервері.');
-      track.downloaded = true;
-      renderTracks();
-      setStatus('Трек збережено. Запускаю…');
-      await playAt(index);
-    } catch (error) {
-      fallbackAttempts.delete(track.id);
-      setStatus(`${error.message || 'Не вдалося зберегти трек.'} Перевір, чи сервер дозволяє завантаження аудіо.`, 'error');
-    }
-  })().finally(() => fallbackJobs.delete(track.id));
-  fallbackJobs.set(track.id, recovery);
-  return recovery;
 }
 
 function updateMediaSession() {
@@ -385,46 +339,6 @@ async function playAll(shuffle = false) {
   await playAt(queueIndex);
 }
 
-async function preparePlaylist() {
-  if (!currentPlaylistId || preparePolling) return;
-  const resumeTrackId = queue[queueIndex]?.id || queue[0]?.id;
-  const button = $('#prepare-btn');
-  const progress = $('#prepare-progress');
-  button.disabled = true;
-  button.textContent = 'Готую аудіо…';
-  progress.hidden = false;
-  try {
-    const job = await api(`/api/playlists/${encodeURIComponent(currentPlaylistId)}/download`, { method: 'POST' });
-    preparePolling = true;
-    for (let attempt = 0; attempt < 1800; attempt++) {
-      progress.textContent = `Готую треки для фону · ${job.completed + job.skipped}/${job.total}`;
-      if (job.status !== 'running') break;
-      await new Promise(resolve => setTimeout(resolve, 2000));
-      const updated = await api(`/api/downloads/${encodeURIComponent(job.id)}`);
-      Object.assign(job, updated);
-    }
-    if (job.status === 'running') throw new Error('Підготовка триває довше, ніж очікувалось. Відкрий плейлист пізніше.');
-    await openPlaylist(currentPlaylistId);
-    const failed = job.failed > 0;
-    if (failed) {
-      setStatus(`Підготовлено ${job.completed + job.skipped} треків. ${job.failed} треків не вдалося підготувати.`, 'error');
-    } else {
-      toast('Аудіо готове. Запускаю трек…');
-      const resumeIndex = queue.findIndex(track => track.id === resumeTrackId);
-      if (resumeIndex >= 0) await playAt(resumeIndex);
-    }
-  } catch (error) {
-    setStatus(error.message || 'Не вдалося підготувати аудіо.', 'error');
-    toast(error.message || 'Не вдалося підготувати аудіо.');
-  } finally {
-    preparePolling = false;
-    const ready = queue.length > 0 && queue.every(track => track.downloaded);
-    button.disabled = ready;
-    button.innerHTML = ready ? '<span>✓</span> Готово для фону' : '<span>⇩</span> Спробувати ще';
-    progress.hidden = true;
-  }
-}
-
 function applyTheme(theme) {
   const selected = theme === 'dark' ? 'dark' : 'light';
   document.documentElement.dataset.theme = selected;
@@ -454,14 +368,13 @@ $('#next-btn').addEventListener('click', nextTrack);
 $('#play-btn').addEventListener('click', () => {
   if (audio.paused) {
     if (queueIndex < 0 && queue.length) void playAt(0);
-    else audio.play().catch(() => setStatus('Натисни «Підготувати для фону», щоб відновити аудіо.', 'error'));
+    else audio.play().catch(() => setStatus('Не вдалося відновити потокове відтворення. Спробуй ще раз.', 'error'));
   } else audio.pause();
 });
 $('#seek').addEventListener('input', event => {
   if (Number.isFinite(audio.duration)) audio.currentTime = Number(event.target.value) / 1000 * audio.duration;
 });
 $('#favorite-btn').addEventListener('click', toggleFavorite);
-$('#prepare-btn').addEventListener('click', () => void preparePlaylist());
 $('#theme-btn').addEventListener('click', () => applyTheme(document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark'));
 $('#sleep-timer').addEventListener('change', event => {
   clearTimeout(sleepTimer);
@@ -502,15 +415,9 @@ audio.addEventListener('ended', () => {
 audio.addEventListener('error', () => {
   if (!queue[queueIndex]) return;
   $('#play-btn').classList.remove('is-loading');
-  const index = queueIndex;
-  const track = queue[index];
-  if (track && !track.downloaded) {
-    if (!fallbackAttempts.has(track.id)) void recoverTrack(index, track);
-  } else {
-    const code = audio.error?.code;
-    const detail = code === 2 ? 'з’єднання перервано' : code === 3 ? 'формат аудіо не підтримується' : code === 4 ? 'сервер не зміг підготувати потік' : 'потік недоступний';
-    setStatus(`Не вдалося відтворити трек: ${detail}.`, 'error');
-  }
+  const code = audio.error?.code;
+  const detail = code === 2 ? 'з’єднання перервано' : code === 3 ? 'формат аудіо не підтримується' : code === 4 ? 'сервер не зміг підготувати потік' : 'потік недоступний';
+  setStatus(`Не вдалося відтворити трек: ${detail}.`, 'error');
 });
 
 document.addEventListener('keydown', event => {

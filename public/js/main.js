@@ -1793,69 +1793,6 @@ function renamePlaylist(id) {
     },
   );
 }
-async function downloadPlaylist(id) {
-  const p = state.playlists.find((x) => x.id === id);
-  if (!p || !apiMode) {
-    notify("Завантаження доступне у Telegram-застосунку");
-    return;
-  }
-  const button = document.querySelector(`[data-download-playlist="${id}"]`);
-  if (button) {
-    button.disabled = true;
-    button.textContent = "⬇️ Готую завантаження…";
-  }
-  try {
-    const job = await apiRequest(
-      `/api/playlists/${encodeURIComponent(id)}/download`,
-      { method: "POST" },
-    );
-    notify(`Завантажую ${job.total} треків…`);
-    await pollDownloadJob(job.id, id, button);
-  } catch (error) {
-    if (button) {
-      button.disabled = false;
-      button.textContent = "⬇️ Завантажити треки";
-    }
-    notify(`Не вдалося почати завантаження: ${error.message}`);
-  }
-}
-async function pollDownloadJob(jobId, playlistId, button) {
-  for (let attempt = 0; attempt < 900; attempt++) {
-    await new Promise((resolve) => setTimeout(resolve, 2000));
-    let job;
-    try {
-      job = await apiRequest(`/api/downloads/${encodeURIComponent(jobId)}`);
-    } catch {
-      break;
-    }
-    if (button)
-      button.textContent = `⬇️ ${job.completed + job.skipped}/${job.total}`;
-    if (job.status !== "running") {
-      if (button) {
-        button.disabled = false;
-        button.textContent = "⬇️ Завантажити треки";
-      }
-      notify(
-        job.failed
-          ? `Завантажено ${job.completed}, пропущено ${job.skipped}, помилок ${job.failed}`
-          : `Готово: ${job.completed} нових, ${job.skipped} уже були`,
-      );
-      if (currentPlaylist === playlistId) {
-        try {
-          await loadPlaylistDetail(playlistId);
-          renderDetail();
-        } catch {
-          /* Keep the current view if refresh fails. */
-        }
-      }
-      return;
-    }
-  }
-  if (button) {
-    button.disabled = false;
-    button.textContent = "⬇️ Завантажити треки";
-  }
-}
 async function syncPlaylist(id) {
   const p = state.playlists.find((x) => x.id === id);
   if (!p || !apiMode) return;
@@ -1967,10 +1904,6 @@ document.addEventListener("click", (e) => {
   }
   if (t.dataset.rename) {
     renamePlaylist(t.dataset.rename);
-    return;
-  }
-  if (t.dataset.downloadPlaylist) {
-    downloadPlaylist(t.dataset.downloadPlaylist);
     return;
   }
   if (t.dataset.sync) {
