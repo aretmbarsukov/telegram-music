@@ -21,7 +21,7 @@ test('player renderer only addresses elements present in the served HTML', async
     assert.ok(publicHtml.includes('id="native-audio-player"'));
     assert.ok(publicHtml.includes('playsinline'));
   }
-  assert.match(source, /playerVars:\s*\{\s*playsinline:\s*1,\s*origin:\s*location\.origin,\s*controls:\s*0\s*\}/);
+  assert.match(source, /playerVars:\s*\{\s*playsinline:\s*1,\s*origin:\s*location\.origin,\s*controls:\s*1\s*\}/);
   assert.match(source, /initializeTelegramWebApp/);
   assert.match(source, /AUDIO_STREAM_PROVIDER|directAudioMode|audio-stream/);
   assert.match(source, /directAudioMode = false/);
@@ -65,7 +65,7 @@ test('player renderer only addresses elements present in the served HTML', async
   assert.match(publicHtml, /href="css\/tokens\.css\?v=7"/);
   assert.match(publicHtml, /href="css\/app\.css\?v=10"/);
   assert.match(publicHtml, /src="i18n\.js\?v=7"/);
-  assert.match(publicHtml, /src="\/js\/main\.js\?v=15"/);
+  assert.match(publicHtml, /src="\/js\/main\.js\?v=16"/);
   assert.match(publicHtml, /src="\/js\/seek-bar\.js\?v=7"/);
   assert.match(telegramBridge, /webApp\.ready/);
   assert.match(telegramBridge, /webApp\.expand/);
