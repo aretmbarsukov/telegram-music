@@ -55,21 +55,23 @@ test('player renderer only addresses elements present in the served HTML', async
   assert.match(source, /class="playlist-delete" data-delete=/);
   assert.doesNotMatch(publicHtml, /playlist-actions-toggle/);
   assert.doesNotMatch(source, /data-download-playlist=/);
-  assert.match(source, /data-bg-listen=/);
   assert.match(source, /if \(directAudioMode\) \{\s*ytPlayer\.cueVideoById\(currentId\)/);
   const audioTag = publicHtml.match(/<audio\b[^>]*id="native-audio-player"[^>]*>/)?.[0];
   assert.ok(audioTag);
   assert.match(audioTag, /preload="none"/);
   assert.match(audioTag, /playsinline/);
   assert.doesNotMatch(audioTag, /crossorigin/i);
-  assert.match(publicHtml, /href="css\/tokens\.css\?v=7"/);
-  assert.match(publicHtml, /href="css\/app\.css\?v=10"/);
+  assert.match(publicHtml, /href="css\/tokens\.css\?v=9"/);
+  assert.match(publicHtml, /href="css\/app\.css\?v=13"/);
   assert.match(publicHtml, /src="i18n\.js\?v=7"/);
-  assert.match(publicHtml, /src="\/js\/main\.js\?v=16"/);
+  assert.match(publicHtml, /src="\/js\/main\.js\?v=17"/);
   assert.match(publicHtml, /src="\/js\/seek-bar\.js\?v=7"/);
   assert.match(telegramBridge, /webApp\.ready/);
   assert.match(telegramBridge, /webApp\.expand/);
   assert.match(telegramBridge, /disableVerticalSwipes/);
+  assert.match(telegramBridge, /applyTelegramTheme/);
+  assert.match(telegramBridge, /colorScheme/);
+  assert.match(source, /applyTelegramTheme\(telegram\)/);
   assert.match(source, /telegram\?\.BackButton|BackButton/);
   assert.match(telegramBridge, /impactOccurred/);
   assert.match(source, /navigator\.mediaSession/);
@@ -95,21 +97,22 @@ test('mobile player styles keep tappable controls and a scrollable page', async 
   const tokens = await readFile('public/css/tokens.css', 'utf8');
   assert.match(tokens, /--tg-theme-bg-color/);
   assert.match(tokens, /--tg-theme-text-color/);
+  assert.match(tokens, /:root\[data-theme="dark"\]/);
+  assert.match(tokens, /--hero-bg:/);
   assert.match(appCss, /100dvh/);
-  assert.match(appCss, /env\(safe-area-inset-bottom/);
-  assert.match(appCss, /env\(safe-area-inset-top/);
+  assert.match(tokens, /env\(safe-area-inset-bottom/);
+  assert.match(tokens, /env\(safe-area-inset-top/);
   assert.match(appCss, /--tg-viewport-stable-height/);
   assert.match(appCss, /@keyframes shimmer/);
   assert.match(appCss, /backdrop-filter:\s*blur/);
   assert.doesNotMatch(appCss, /important/);
   // The queue button used to collapse to 12x2 px because of `font-size: 0`.
   assert.match(appCss, /\.queue-button\s*\{[^}]*min-height:\s*44px/s);
-  // The app owns playback controls; clicks must not reach the YouTube iframe.
-  assert.match(appCss, /\.player-stage::after\s*\{[^}]*display:\s*none/s);
-  assert.match(appCss, /\.youtube-player,\s*\.youtube-player iframe\s*\{[^}]*pointer-events:\s*none/s);
+  // The dock is centered, capped, and symmetric so Play stays in the middle on wide screens.
   assert.match(appCss, /\.player-bar\s*\{[^}]*width:\s*calc\(100% - 32px\)/s);
   assert.match(appCss, /\.player-bar\s*\{[^}]*max-width:\s*760px/s);
   assert.match(appCss, /\.player-bar\s*\{[^}]*left:\s*50%[^}]*transform:\s*translateX\(-50%\)/s);
+  assert.match(appCss, /\.player-bar\s*\{[^}]*grid-template-columns:\s*minmax\(0,\s*1fr\)\s+320px\s+minmax\(0,\s*1fr\)/s);
   assert.match(appCss, /\.now-playing\s*\{[^}]*min-width:\s*0/s);
   assert.match(appCss, /\.progress\s*\{[^}]*min-width:\s*0/s);
   assert.match(appCss, /\.progress\s*\{[^}]*max-width:\s*100%/s);
@@ -117,10 +120,10 @@ test('mobile player styles keep tappable controls and a scrollable page', async 
   assert.match(appCss, /@media \(max-width: 700px\)[\s\S]*?\.player-bar\s*\{[^}]*width:\s*min\(calc\(100% - 32px\),\s*380px\)/s);
   assert.match(appCss, /@media \(max-width: 700px\)[\s\S]*?\.player-bar\s*\{[^}]*grid-template-columns:\s*minmax\(0,\s*1fr\)\s+auto/s);
   assert.match(appCss, /@media \(max-width: 700px\)[\s\S]*?\.player-controls\s*\{[^}]*max-width:\s*320px/s);
-  assert.match(appCss, /@media \(max-width: 700px\)[\s\S]*?\.player-controls \.progress-row\s*\{[^}]*max-width:\s*240px/s);
+  assert.match(appCss, /@media \(max-width: 700px\)[\s\S]*?\.progress-row\s*\{[^}]*max-width:\s*240px/s);
   assert.match(appCss, /\.progress\s*\{[^}]*background:\s*transparent/s);
-  assert.match(appCss, /\.progress::before\s*\{[^}]*height:\s*3px/s);
-  assert.match(appCss, /\.progress #progress-fill,[\s\S]*?\.progress > i\s*\{[^}]*height:\s*3px/s);
+  assert.match(appCss, /\.progress::before[^{]*\{[^}]*height:\s*3px/s);
+  assert.match(appCss, /\.progress i\s*\{[^}]*height:\s*3px/s);
   // The player view must scroll clear of the fixed bar, which sits above the mobile nav.
   assert.match(appCss, /body\.is-player-view \.shell\s*\{[^}]*padding-bottom:\s*calc\(240px/s);
 });

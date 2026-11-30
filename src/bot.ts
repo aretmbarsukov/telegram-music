@@ -10,7 +10,6 @@ import { syncYouTubeSource } from './sync.js';
 import { notifyAddedTracks } from './telegram-notifications.js';
 import type { TelegramMessageSender } from './telegram-notifications.js';
 import { backgroundPlaybackUrl, buildM3u, loadPlaylistExport, playlistFileName } from './playlist-export.js';
-import type { DownloadJobHandle } from './audio-store.js';
 import { buildVibe } from './vibe.js';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -25,7 +24,6 @@ export interface BotDependencies {
   appOrigin?: string;
   sync?: SyncFn;
   notify?: (db: PrismaClient, sourceId: string, tracks: { videoId: string; title: string }[]) => Promise<void>;
-  startDownload?: (userId: string, playlistId: string, videoIds: string[]) => DownloadJobHandle;
   createWebToken?: (identity: TelegramIdentity) => string;
   botInfo?: UserFromGetMe;
 }

@@ -252,46 +252,6 @@ test('serves downloaded audio locally with Range support and flags it in the pla
   }
 });
 
-test('download job skips existing files, reports failures, and is scoped to its owner', async () => {
-  const { config } = await import('./config.js');
-  const store = await import('./audio-store.js');
-  const originalStorage = config.AUDIO_STORAGE_DIR;
-  const originalEnabled = config.YTDLP_ENABLED;
-  const storage = await mkdtemp(join(tmpdir(), 'telegram-music-download-'));
-  config.AUDIO_STORAGE_DIR = storage;
-  config.YTDLP_ENABLED = false;
-  const headers = { 'x-dev-user-id': '100000001' };
-  try {
-    await writeFile(join(storage, `${localVideo}.m4a`), new Uint8Array([1, 2, 3]));
-    const created = await app.inject({ method: 'POST', url: '/api/playlists', headers, payload: { name: 'Download job fixture' } });
-    const id = created.json().id as string;
-    await app.inject({ method: 'POST', url: `/api/playlists/${id}/tracks`, headers, payload: { videoId: localVideo, title: 'Already downloaded' } });
-    await app.inject({ method: 'POST', url: `/api/playlists/${id}/tracks`, headers, payload: { videoId: videoA, title: 'Missing audio' } });
-
-    const started = await app.inject({ method: 'POST', url: `/api/playlists/${id}/download`, headers });
-    assert.equal(started.statusCode, 202, started.body);
-    const job = started.json() as { id: string; total: number; status: string };
-    assert.equal(job.total, 2);
-    const handle = store.getDownloadJob(job.id);
-    assert.ok(handle);
-    await handle.promise;
-
-    const finished = await app.inject({ method: 'GET', url: `/api/downloads/${job.id}`, headers });
-    assert.equal(finished.statusCode, 200);
-    assert.deepEqual(
-      { status: finished.json().status, skipped: finished.json().skipped, failed: finished.json().failed },
-      { status: 'done', skipped: 1, failed: 1 },
-    );
-
-    const otherUser = await app.inject({ method: 'GET', url: `/api/downloads/${job.id}`, headers: { authorization: telegramAuth(200000002) } });
-    assert.equal(otherUser.statusCode, 404);
-  } finally {
-    config.AUDIO_STORAGE_DIR = originalStorage;
-    config.YTDLP_ENABLED = originalEnabled;
-    await rm(storage, { recursive: true, force: true });
-  }
-});
-
 test('imports a mocked public playlist, deduplicates videos, reconciles sync, preserves local items and isolates owners', async () => {
   const user1Headers = { 'x-dev-user-id': '100000001' };
   const imported = await app.inject({ method: 'POST', url: '/api/youtube/import', headers: user1Headers, payload: { url: `https://www.youtube.com/playlist?list=${playlistId}` } });

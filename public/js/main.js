@@ -8,7 +8,7 @@ import {
 } from "./player-queue.js";
 import { playerErrorDetails } from "./player-errors.js";
 import { togglePlayerAudio } from "./player-volume.js";
-import { initializeTelegramWebApp, haptic as bridgeHaptic } from "./telegram-bridge.js";
+import { initializeTelegramWebApp, applyTelegramTheme, haptic as bridgeHaptic } from "./telegram-bridge.js";
 import "./api.js";
 import "./store.js";
 import "./ui-render.js";
@@ -130,6 +130,7 @@ const tr = (key) => window.LunaI18n?.t?.(key) || key;
 if (telegram) {
   initializeTelegramWebApp(telegram);
 }
+applyTelegramTheme(telegram);
 function haptic(kind = "light") {
   bridgeHaptic(telegram, kind);
 }

@@ -17,7 +17,6 @@ const playlist = {
 };
 
 function setup(overrides: {
-  startDownload?: (userId: string, playlistId: string, videoIds: string[]) => import('./audio-store.js').DownloadJobHandle;
   createWebToken?: (identity: import('./auth.js').TelegramIdentity) => string;
 } = {}) {
   const calls: { method: string; payload: Record<string, unknown> }[] = [];
@@ -68,7 +67,6 @@ function setup(overrides: {
     appOrigin: 'https://music.example.test',
     sync: async () => ({ added: 2, removed: 0, reordered: false, unavailable: 0, total: 2, syncedAt: new Date(), addedTracks: [{ videoId: 'AAAA0000001', title: 'New One' }, { videoId: 'BBBB0000002', title: 'New Two' }] }),
     notify: async (_database, sourceId, tracks) => { notifications.push({ sourceId, tracks }); },
-    ...(overrides.startDownload ? { startDownload: overrides.startDownload } : {}),
     ...(overrides.createWebToken ? { createWebToken: overrides.createWebToken } : {}),
   });
   bot.api.config.use((async (_previous: unknown, method: string, payload: unknown) => {
@@ -141,7 +139,7 @@ test('configures Telegram chat menu as the HTTPS Mini App', async () => {
   assert.ok(call);
   const button = call.payload.menu_button as { type: string; text: string; web_app: { url: string } };
   assert.equal(button.type, 'web_app');
-  assert.equal(button.text, 'Відкрити музичний застосунок');
+  assert.equal(button.text, 'Music');
   assert.equal(button.web_app.url, 'https://music.example.test');
 });
 
@@ -168,10 +166,10 @@ test('playlist detail offers one-button listening, M3U download, and sync', asyn
   assert.equal(markup.inline_keyboard[0]![0]!.web_app?.url, 'https://music.example.test/?play=playlist-1');
   assert.equal(markup.inline_keyboard[1]![0]!.text, '🎧 Слухати у фоні');
   assert.equal(markup.inline_keyboard[1]![0]!.url, 'https://music.youtube.com/playlist?list=source-1');
-  assert.equal(markup.inline_keyboard[2]![0]!.text, '⬇️ Завантажити треки');
-  assert.equal(markup.inline_keyboard[2]![0]!.callback_data, 'playlist:download:playlist-1');
-  assert.equal(markup.inline_keyboard[3]![0]!.callback_data, 'playlist:m3u:playlist-1');
-  assert.equal(markup.inline_keyboard[4]![0]!.callback_data, 'playlist:sync:playlist-1');
+  assert.equal(markup.inline_keyboard[2]![0]!.text, '⬇️ Завантажити .m3u');
+  assert.equal(markup.inline_keyboard[2]![0]!.callback_data, 'playlist:m3u:playlist-1');
+  assert.equal(markup.inline_keyboard[3]![0]!.callback_data, 'playlist:sync:playlist-1');
+  assert.equal(markup.inline_keyboard[4]![0]!.callback_data, 'playlist:list');
 
   await bot.handleUpdate(callbackUpdate('playlist:m3u:playlist-1'));
   const document = calls.find(call => call.method === 'sendDocument');
@@ -181,48 +179,6 @@ test('playlist detail offers one-button listening, M3U download, and sync', asyn
   await bot.handleUpdate(callbackUpdate('playlist:sync:playlist-1'));
   assert.equal(notifications.length, 1);
   assert.equal(calls.some(call => call.method === 'sendMessage' && String(call.payload.text).includes('Синхронізацію завершено')), true);
-});
-
-test('downloads every playlist track from the bot menu and reports the result', async () => {
-  let release!: () => void;
-  const started: { userId: string; playlistId: string; videoIds: string[] }[] = [];
-  const job: import('./audio-store.js').DownloadJobHandle = {
-    id: 'job-1',
-    playlistId: 'playlist-1',
-    userId: 'user-1',
-    total: 2,
-    completed: 0,
-    failed: 0,
-    skipped: 0,
-    current: null,
-    errors: [],
-    status: 'running',
-    startedAt: Date.now(),
-    promise: new Promise<void>(resolve => { release = resolve; }),
-  };
-  const { bot, calls } = setup({
-    startDownload: (userId, playlistId, videoIds) => {
-      started.push({ userId, playlistId, videoIds });
-      return job;
-    },
-  });
-
-  await bot.handleUpdate(callbackUpdate('playlist:download:playlist-1'));
-  assert.deepEqual(started, [{ userId: 'user-1', playlistId: 'playlist-1', videoIds: ['AAAA0000001', 'BBBB0000002'] }]);
-  assert.equal(calls.some(call => call.method === 'answerCallbackQuery' && call.payload.text === 'Завантажую треки…'), true);
-  assert.equal(calls.some(call => call.method === 'sendMessage' && String(call.payload.text).includes('Завантажую 2 треків')), true);
-
-  job.status = 'done';
-  job.completed = 1;
-  job.skipped = 1;
-  release();
-  await job.promise;
-  await new Promise(resolve => setImmediate(resolve));
-
-  const summary = calls.filter(call => call.method === 'sendMessage').at(-1)!;
-  assert.match(String(summary.payload.text), /1 нових треків, 1 уже були/);
-  const markup = summary.payload.reply_markup as { inline_keyboard: { callback_data?: string }[][] };
-  assert.equal(markup.inline_keyboard[1]![0]!.callback_data, 'playlist:download:playlist-1');
 });
 
 test('playlist menu returns to the list and reports missing playlists', async () => {
