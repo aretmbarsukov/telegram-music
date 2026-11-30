@@ -1,7 +1,7 @@
 {
   "name": "Luna — музичний плеєр",
   "short_name": "Luna",
-  "description": "Легкий плеєр для плейлистів і вайбу з бібліотеки Luna.",
+  "description": "Легкий фоновий плеєр для музичних плейлистів Luna.",
   "start_url": "/web.html",
   "scope": "/",
   "display": "standalone",

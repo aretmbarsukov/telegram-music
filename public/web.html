@@ -3,47 +3,94 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#0b0b0c">
+  <meta name="theme-color" content="#f5f5f7">
   <meta name="apple-mobile-web-app-capable" content="yes">
-  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-title" content="Luna">
+  <meta name="description" content="Твоя музика в одному легкому плеєрі.">
   <link rel="manifest" href="/manifest.webmanifest">
   <link rel="icon" href="/icon-192.png">
   <link rel="apple-touch-icon" href="/icon-192.png">
-  <link rel="stylesheet" href="/css/tokens.css">
-  <link rel="stylesheet" href="/css/web-player.css">
-  <title>Luna — легкий плеєр</title>
+  <link rel="preconnect" href="https://i.ytimg.com" crossorigin>
+  <link rel="stylesheet" href="/css/web-player.css?v=4">
+  <title>Luna — музика поруч</title>
 </head>
 <body>
+  <div class="ambient ambient-one" aria-hidden="true"></div>
+  <div class="ambient ambient-two" aria-hidden="true"></div>
   <header class="topbar">
-    <div class="brand">♫ <span>luna.</span> <small>web player</small></div>
-    <button id="install-btn" class="ghost" type="button" hidden>Встановити додаток</button>
+    <a class="brand" href="/web.html" aria-label="Luna — на головну"><span class="brand-mark">♫</span><span>Luna</span></a>
+    <div class="top-actions">
+      <button id="theme-btn" class="icon-button" type="button" aria-label="Змінити тему" title="Змінити тему">☾</button>
+      <button id="install-btn" class="install-button" type="button" hidden>Встановити</button>
+    </div>
   </header>
 
-  <main>
-    <p id="status" class="status">Підключаємося…</p>
-    <section id="view-playlists" hidden>
-      <div class="row-head"><h1>Плейлисти</h1></div>
-      <div id="playlists" class="cards"></div>
+  <main class="app-shell">
+    <p id="status" class="status" role="status" aria-live="polite" hidden></p>
+    <section id="view-playlists" class="view" hidden>
+      <div class="welcome-card">
+        <div class="welcome-copy">
+          <span class="eyebrow"><i></i> ТВОЯ МУЗИКА, ТВОЇ ПРАВИЛА</span>
+          <h1>Натисни play.<br><em>Залишайся в ритмі.</em></h1>
+          <p>Легкий плеєр для твоїх плейлистів. Слухай дорогою, вдома й із заблокованим екраном.</p>
+        </div>
+        <div class="welcome-art" aria-hidden="true"><div class="vinyl"><span>♫</span></div><i class="sound-wave wave-one"></i><i class="sound-wave wave-two"></i><i class="sound-wave wave-three"></i></div>
+      </div>
+
+      <div class="section-heading">
+        <div><span class="eyebrow">ТВОЯ КОЛЕКЦІЯ</span><h2>Плейлисти</h2></div>
+        <label class="search-field"><span aria-hidden="true">⌕</span><input id="playlist-search" type="search" placeholder="Знайти плейлист" autocomplete="off" aria-label="Знайти плейлист"></label>
+      </div>
+      <div id="playlists" class="playlist-grid"></div>
+      <p id="empty-playlists" class="empty-state" hidden>Поки немає плейлистів. Додай музику в Telegram — вона з’явиться тут.</p>
     </section>
-    <section id="view-playlist" hidden>
-      <button id="back-btn" class="ghost" type="button">← Назад до плейлистів</button>
-      <h1 id="playlist-name"></h1>
-      <p id="playlist-note" class="status"></p>
-      <div id="tracks" class="tracks"></div>
+
+    <section id="view-playlist" class="view" hidden>
+      <button id="back-btn" class="back-button" type="button"><span>←</span> Усі плейлисти</button>
+      <div class="playlist-hero">
+        <div id="playlist-art" class="playlist-art"><span>♫</span></div>
+        <div class="playlist-heading">
+          <span class="eyebrow">ТВОЯ ДОБІРКА</span>
+          <h1 id="playlist-name"></h1>
+          <p id="playlist-meta" class="playlist-meta"></p>
+          <div class="hero-actions">
+            <button id="play-all-btn" class="primary-button" type="button"><span>▶</span> Слухати все</button>
+            <button id="shuffle-btn" class="secondary-button" type="button" aria-pressed="false"><span>⤨</span> Перемішати</button>
+            <button id="prepare-btn" class="text-button" type="button"><span>⇩</span> Підготувати для фону</button>
+          </div>
+          <p id="prepare-progress" class="prepare-progress" hidden></p>
+        </div>
+      </div>
+      <div class="track-section-heading"><div><span class="eyebrow">ЧЕРГА ВІДТВОРЕННЯ</span><h2>Треки</h2></div><label class="search-field compact-search"><span aria-hidden="true">⌕</span><input id="track-search" type="search" placeholder="Знайти трек" autocomplete="off" aria-label="Знайти трек"></label></div>
+      <div id="tracks" class="track-list"></div>
+      <p id="empty-tracks" class="empty-state" hidden>У цьому плейлисті ще немає треків.</p>
     </section>
   </main>
 
-  <div id="player-bar" class="player-bar" hidden>
-    <div class="player-info"><b id="now-title"></b><small id="now-channel"></small></div>
-    <div class="player-controls">
-      <button id="prev-btn" class="ghost" type="button" aria-label="Попередній">⏮</button>
-      <button id="play-btn" class="primary" type="button" aria-label="Відтворити">▶</button>
-      <button id="next-btn" class="ghost" type="button" aria-label="Наступний">⏭</button>
+  <aside id="player-bar" class="player-dock" aria-label="Музичний плеєр" hidden>
+    <div class="dock-main">
+      <div id="now-art" class="now-art"><span>♫</span></div>
+      <div class="now-info"><b id="now-title">Обери трек</b><small id="now-channel">Твоя музика чекає</small></div>
+      <button id="favorite-btn" class="icon-button favorite-button" type="button" aria-label="Улюблений трек" title="Улюблений трек">♡</button>
     </div>
-    <input id="seek" type="range" min="0" max="100" value="0" aria-label="Позиція">
-  </div>
-  <audio id="audio" preload="none" playsinline></audio>
-
-  <script type="module" src="/js/web-player.js?v=3"></script>
+    <div class="dock-center">
+      <div class="transport-controls">
+        <button id="shuffle-toggle" class="transport-button subtle" type="button" aria-label="Перемішати" title="Перемішати">⤨</button>
+        <button id="prev-btn" class="transport-button" type="button" aria-label="Попередній трек" title="Попередній трек">⏮</button>
+        <button id="play-btn" class="play-button" type="button" aria-label="Відтворити" title="Відтворити">▶</button>
+        <button id="next-btn" class="transport-button" type="button" aria-label="Наступний трек" title="Наступний трек">⏭</button>
+        <button id="repeat-btn" class="transport-button subtle" type="button" aria-label="Повтор вимкнено" title="Повтор вимкнено">↻</button>
+      </div>
+      <div class="timeline"><span id="current-time">0:00</span><input id="seek" type="range" min="0" max="1000" value="0" aria-label="Позиція відтворення"><span id="duration">0:00</span></div>
+    </div>
+    <div class="dock-extras">
+      <label class="sleep-control" title="Таймер сну"><span>◷</span><select id="sleep-timer" aria-label="Таймер сну"><option value="0">Таймер</option><option value="15">15 хв</option><option value="30">30 хв</option><option value="45">45 хв</option><option value="60">60 хв</option></select></label>
+      <button id="sleep-cancel" class="icon-button" type="button" aria-label="Вимкнути таймер" title="Вимкнути таймер" hidden>×</button>
+    </div>
+  </aside>
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+  <audio id="audio" preload="auto" playsinline></audio>
+  <script type="module" src="/js/web-player.js?v=4"></script>
 </body>
 </html>

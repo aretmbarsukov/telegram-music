@@ -50,9 +50,9 @@ test('player renderer only addresses elements present in the served HTML', async
   assert.match(source, /telegram\?\.onEvent\?\.\("deactivated", pausePlaybackOnHidden\)/);
   assert.match(source, /telegram\?\.isActive === false/);
   assert.match(source, /navigator\.serviceWorker\.register\("\/sw\.js"\)/);
-  assert.match(source, /function playlistActionMenu\(/);
-  assert.match(source, /data-delete="\$\{id\}"/);
-  assert.ok(publicHtml.includes('id="playlist-actions-toggle"'));
+  assert.match(source, /function card\(p, allowDelete = false\)/);
+  assert.match(source, /class="playlist-delete" data-delete=/);
+  assert.doesNotMatch(publicHtml, /playlist-actions-toggle/);
   assert.match(source, /data-download-playlist=/);
   assert.match(source, /data-bg-listen=/);
   assert.match(source, /if \(directAudioMode\) \{\s*ytPlayer\.cueVideoById\(currentId\)/);

@@ -393,18 +393,6 @@ function palette(s) {
 function trackCountOf(p) {
   return p?.trackCount ?? p?.trackIds?.length ?? 0;
 }
-function backgroundPlaybackUrl(p) {
-  if (p?.sourceId)
-    return (
-      "https://music.youtube.com/playlist?list=" + encodeURIComponent(p.sourceId)
-    );
-  const ids = (p?.trackIds || []).slice(0, 50);
-  if (!ids.length) return null;
-  return (
-    "https://www.youtube.com/watch_videos?video_ids=" +
-    ids.map(encodeURIComponent).join(",")
-  );
-}
 function openExternalUrl(url) {
   try {
     if (telegram && typeof telegram.openLink === "function") {
@@ -550,9 +538,9 @@ function renderSidebar() {
       .join("") ||
     '<small style="color:#777;padding:8px">Плейлистів поки немає</small>';
 }
-function card(p) {
+function card(p, allowDelete = false) {
   const count = trackCountOf(p);
-  return `<article class="playlist-card" data-playlist="${esc(p.id)}">${cover(p)}<div class="card-meta"><b>${esc(p.name)}</b><span>${count} трек${count === 1 ? "" : "и"}</span></div></article>`;
+  return `<article class="playlist-card"><button class="playlist-card-open" data-playlist="${esc(p.id)}">${cover(p)}<div class="card-meta"><b>${esc(p.name)}</b><span>${count} трек${count === 1 ? "" : "и"}</span></div></button>${allowDelete ? `<button class="playlist-delete" data-delete="${esc(p.id)}" aria-label="Видалити плейлист ${esc(p.name)}" title="Видалити плейлист">🗑</button>` : ""}</article>`;
 }
 function renderHome() {
   const recent = state.playlists
@@ -577,7 +565,7 @@ function renderLibrary() {
     list.sort((a, b) => trackCountOf(b) - trackCountOf(a));
   else list.sort((a, b) => b.updated - a.updated);
   $("#library-playlists").innerHTML =
-    list.map(card).join("") ||
+    list.map((playlist) => card(playlist, true)).join("") ||
     empty(
       term
         ? "Нічого не знайдено. Спробуй інший запит."
@@ -727,7 +715,6 @@ function renderDetail() {
     return;
   }
   const tracks = p.trackIds || [];
-  const backgroundUrl = backgroundPlaybackUrl(p);
   const metadataNote =
     p.metadataStatus === "STALE"
       ? "Метадані YouTube застаріли; старі зв’язки з композиціями збережені."
@@ -743,17 +730,6 @@ function renderDetail() {
     }[p.syncStatus] || "Ще не синхронізувався";
   $("#playlist-detail").innerHTML =
     `<div class="playlist-hero">${cover(p)}<div><div class="eyebrow">${p.sourceId ? "YOUTUBE · СИНХРОНІЗОВАНИЙ" : "ТВОЯ ДОБІРКА"}</div><h1>${esc(p.name)}</h1><p>${tracks.length} трек${tracks.length === 1 ? "" : "и"} · Створено ${new Date(p.created).toLocaleDateString("uk-UA")}</p>${p.sourceId ? `<p>Синхронізація: <b class="sync-state ${esc(p.syncStatus || "")}">${syncLabel}</b> · Остання: ${p.lastSync ? new Date(p.lastSync).toLocaleString("uk-UA") : "ще не виконувалась"}</p>` : ""}${metadataNote ? `<p>${metadataNote}</p>` : ""}</div></div><div class="track-list">${trackRows(tracks, tracks, p.itemIds || null) || empty("У цьому плейлисті ще немає композицій. Додай трек за посиланням YouTube.")}</div>`;
-  $("#playlist-actions-menu").innerHTML = playlistActionMenu(p, tracks.length > 0, backgroundUrl);
-}
-function playlistActionMenu(playlist, hasTracks, backgroundUrl) {
-  const id = esc(playlist.id);
-  return `<button class="primary" data-playlist-play="${id}" ${hasTracks ? "" : "disabled"}>▶ Увесь плейлист</button><button data-playlist-shuffle="${id}" ${hasTracks ? "" : "disabled"}>⤨ Перемішати</button>${backgroundUrl ? `<button data-bg-listen="${esc(backgroundUrl)}">🎧 Слухати у фоні</button>` : ""}<button data-download-playlist="${id}" ${hasTracks ? "" : "disabled"}>⬇️ Завантажити треки</button><button data-add-to="${id}">＋ Додати трек</button>${playlist.sourceId ? `<button data-sync="${id}" ${playlist.syncStatus === "RUNNING" ? "disabled" : ""}>⟳ Синхронізувати</button>` : ""}<button data-rename="${id}">✎ Перейменувати</button><button class="danger" data-delete="${id}">🗑 Видалити плейлист</button>`;
-}
-function closePlaylistActions() {
-  const menu = $("#playlist-actions-menu");
-  const toggle = $("#playlist-actions-toggle");
-  if (menu) menu.hidden = true;
-  if (toggle) toggle.setAttribute("aria-expanded", "false");
 }
 function renderVolumeControls() {
   const nativeMode = Boolean(directAudioMode && nativeAudio),
@@ -880,9 +856,6 @@ function showView(name, pushHistory = true) {
   if (pushHistory && viewHistory.at(-2) !== name) haptic();
   if (viewHistory.length > 20) viewHistory.shift();
   updateTelegramBackButton(name);
-  const playlistActions = $("#playlist-actions");
-  if (playlistActions) playlistActions.hidden = name !== "playlist";
-  closePlaylistActions();
   $$(".nav-item, .mobile-nav-item").forEach((x) =>
     x.classList.toggle("active", x.dataset.view === name),
   );
@@ -1906,13 +1879,6 @@ async function syncPlaylist(id) {
 document.addEventListener("click", (e) => {
   const t = e.target.closest("button,[data-view],[data-playlist]");
   if (!t) return;
-  if (t.id === "playlist-actions-toggle") {
-    const menu = $("#playlist-actions-menu");
-    menu.hidden = !menu.hidden;
-    t.setAttribute("aria-expanded", String(!menu.hidden));
-    return;
-  }
-  if (t.closest("#playlist-actions-menu")) closePlaylistActions();
   if (t.dataset.view) {
     showView(t.dataset.view);
     if (t.dataset.view === "library") renderLibrary();
