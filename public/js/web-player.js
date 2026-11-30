@@ -16,6 +16,7 @@ let repeatMode = 0;
 let playRequestId = 0;
 let sleepTimer = null;
 let toastTimer = null;
+let streamStartTimer = null;
 let youtubePlayer = null;
 let youtubePlayerReady = false;
 let youtubeFallbackActive = false;
@@ -143,6 +144,11 @@ function isPlaying() {
   return youtubeFallbackActive ? youtubeFallbackPlaying : !audio.paused;
 }
 
+function clearStreamFallback() {
+  if (streamStartTimer) clearTimeout(streamStartTimer);
+  streamStartTimer = null;
+}
+
 function stopYouTubeFallback() {
   youtubeFallbackActive = false;
   youtubeFallbackPlaying = false;
@@ -229,9 +235,15 @@ async function openPlaylist(id) {
     playlistsView.hidden = true;
     playlistView.hidden = false;
     setStatus('');
+    if (queue[0]) void prefetchTrack(queue[0]);
   } catch (error) {
     setStatus(error.message, 'error');
   }
+}
+
+async function prefetchTrack(track) {
+  if (!track) return;
+  try { await api(`/api/tracks/${encodeURIComponent(track.id)}/prefetch`, { method: 'POST' }); } catch { /* Direct playback reports stream failures. */ }
 }
 
 function shuffleQueue(startIndex) {
@@ -257,6 +269,7 @@ function setPlayingUi(playing) {
 async function playAt(index) {
   if (!queue[index]) return;
   const requestId = ++playRequestId;
+  clearStreamFallback();
   stopYouTubeFallback();
   queueIndex = index;
   const track = queue[index];
@@ -267,11 +280,26 @@ async function playAt(index) {
   nowArt.id = 'now-art';
   playerBar.hidden = false;
   $('#play-btn').classList.add('is-loading');
-  setStatus('Відкриваю офіційний YouTube-плеєр…');
+  setStatus('Запускаю фоновий аудіопотік…');
   updateMediaSession();
   updateFavorite();
   renderTracks();
-  if (requestId === playRequestId) playThroughYouTube(track);
+  void prefetchTrack(queue[index + 1]);
+  audio.src = `/api/tracks/${encodeURIComponent(track.id)}/audio-stream?webToken=${encodeURIComponent(token)}`;
+  streamStartTimer = setTimeout(() => {
+    if (requestId === playRequestId && audio.paused && audio.readyState < 2) playThroughYouTube(track);
+  }, 2500);
+  try {
+    await audio.play();
+    if (requestId === playRequestId) {
+      clearStreamFallback();
+      setStatus('');
+    }
+  } catch (error) {
+    if (requestId !== playRequestId || error?.name === 'AbortError') return;
+    if (error?.name === 'NotAllowedError') setStatus('Натисни відтворення, щоб дозволити аудіо.', 'error');
+    else playThroughYouTube(track);
+  }
 }
 
 function createYouTubePlayer() {
@@ -325,8 +353,12 @@ function loadYouTubeApi() {
 
 function playThroughYouTube(track) {
   if (!track || queue[queueIndex]?.id !== track.id || youtubeFallbackActive) return;
+  clearStreamFallback();
   youtubeFallbackActive = true;
   youtubeFallbackPlaying = false;
+  audio.pause();
+  audio.removeAttribute('src');
+  audio.load();
   youtubeStage.hidden = false;
   setStatus('Офіційний YouTube-плеєр готовий. Натисни ▶ у відео.');
   const start = () => {
@@ -505,7 +537,7 @@ $('#sleep-cancel').addEventListener('click', () => {
 
 audio.addEventListener('timeupdate', updateTimeline);
 audio.addEventListener('durationchange', updateTimeline);
-audio.addEventListener('play', () => { setPlayingUi(true); setStatus(''); });
+audio.addEventListener('play', () => { clearStreamFallback(); setPlayingUi(true); setStatus(''); });
 audio.addEventListener('pause', () => setPlayingUi(false));
 audio.addEventListener('waiting', () => $('#play-btn').classList.add('is-loading'));
 audio.addEventListener('canplay', () => $('#play-btn').classList.remove('is-loading'));

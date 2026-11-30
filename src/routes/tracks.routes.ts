@@ -11,6 +11,19 @@ export function registerTrackRoutes(app: FastifyInstance): void {
     if (!request.identity) request.log.warn('Audio stream authentication failed');
   };
 
+  app.post('/api/tracks/:id/prefetch', { preHandler: authHook }, async (request, reply) => {
+    if (!isAudioStreamAvailable()) return reply.code(204).send();
+    const params = z.object({ id: videoIdSchema }).safeParse(request.params);
+    if (!params.success) return reply.code(400).send({ error: 'Invalid track ID' });
+    try {
+      await resolveDirectAudio(params.data.id);
+      return reply.code(204).send();
+    } catch (error) {
+      if (error instanceof AudioProviderError) return reply.code(error.statusCode).send({ error: error.message });
+      throw error;
+    }
+  });
+
   app.get('/api/tracks/:id/audio-stream', {
     preHandler: audioStreamAuthHook,
     logLevel: 'warn',
