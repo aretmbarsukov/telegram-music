@@ -108,6 +108,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
       throw new Error('Webhook mode requires BOT_TOKEN, TELEGRAM_WEBHOOK_URL, and TELEGRAM_WEBHOOK_SECRET');
     }
     bot = createMusicBot(telegramBotToken);
+    await bot.init();
   }
   const app = await createApp({ ...(bot ? { telegramBot: bot } : {}), runBackgroundSync: config.NODE_ENV === 'production' });
   try {

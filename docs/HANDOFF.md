@@ -9,6 +9,7 @@
 - Cache versions were bumped for the updated web shell/player.
 - No production credentials or deployed service were available, so background lock-screen controls and cold-start timing remain unverified on real devices.
 - The `/web` response now includes the actual magic URL as clickable message text as well as the URL button. The command only issues user-specific links in private chats. The standalone site is intentionally limited to selecting the account's playlists and listening controls; Vibe and editing actions belong to the Telegram app.
+- Production webhook diagnosis: Render received Telegram POST updates, but every handler returned 500 because the grammY bot was never initialized (`Bot not initialized!`). `src/server.ts` now calls `await bot.init()` before creating/listening on the webhook server. Push this fix and then confirm a fresh `/start` or `/web` works; the provided log predates this fix.
 
 ## Playlist controls consolidated in player panel — 2026-11-30
 
