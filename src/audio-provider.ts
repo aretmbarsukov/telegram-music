@@ -14,6 +14,7 @@ interface ResolvedAudio {
 }
 
 const cache = new Map<string, ResolvedAudio>();
+const pendingResolutions = new Map<string, Promise<{ url: string; mimeType?: string }>>();
 const CACHE_MS = 2 * 60 * 60 * 1000;
 const PROVIDER_COOLDOWN_MS = 5 * 60 * 1000;
 let providerCooldownUntil = 0;
@@ -78,6 +79,20 @@ export async function resolveDirectAudio(trackId: string): Promise<{ url: string
   if (cached && cached.expiresAt > now) return { url: cached.url, ...(cached.mimeType ? { mimeType: cached.mimeType } : {}) };
   if (cached) cache.delete(trackId);
 
+  const pending = pendingResolutions.get(trackId);
+  if (pending) return pending;
+
+  const resolution = resolveUncachedAudio(trackId, now);
+  pendingResolutions.set(trackId, resolution);
+  try {
+    return await resolution;
+  } finally {
+    if (pendingResolutions.get(trackId) === resolution) pendingResolutions.delete(trackId);
+  }
+}
+
+async function resolveUncachedAudio(trackId: string, now: number): Promise<{ url: string; mimeType?: string }> {
+
   const providerTemplate = getAudioProviderUrl();
   let providerError: AudioProviderError | null = null;
 
@@ -112,5 +127,6 @@ export async function resolveDirectAudio(trackId: string): Promise<{ url: string
 
 export function clearAudioProviderCache(): void {
   cache.clear();
+  pendingResolutions.clear();
   providerCooldownUntil = 0;
 }

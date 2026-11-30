@@ -24,7 +24,7 @@ test('player renderer only addresses elements present in the served HTML', async
   assert.match(source, /playerVars:\s*\{\s*playsinline:\s*1,\s*origin:\s*location\.origin,\s*controls:\s*0\s*\}/);
   assert.match(source, /initializeTelegramWebApp/);
   assert.match(source, /AUDIO_STREAM_PROVIDER|directAudioMode|audio-stream/);
-  assert.ok(source.includes('apiHealth.audioStreamEnabled === true'));
+  assert.ok(source.includes('apiHealth.audioProviderConfigured === true'));
   assert.match(source, /const playRequest = nativeAudio\.play\(\)/);
   assert.match(source, /Promise\.resolve\(playRequest\)\.catch\(\(error\) =>/);
   assert.match(source, /nativeAudio\?\.error\?\.code/);
@@ -50,7 +50,9 @@ test('player renderer only addresses elements present in the served HTML', async
   assert.match(source, /telegram\?\.onEvent\?\.\("deactivated", pausePlaybackOnHidden\)/);
   assert.match(source, /telegram\?\.isActive === false/);
   assert.match(source, /navigator\.serviceWorker\.register\("\/sw\.js"\)/);
-  assert.match(source, /class="playlist-action-bar"/);
+  assert.match(source, /function playlistActionMenu\(/);
+  assert.match(source, /data-delete="\$\{id\}"/);
+  assert.ok(publicHtml.includes('id="playlist-actions-toggle"'));
   assert.match(source, /data-download-playlist=/);
   assert.match(source, /data-bg-listen=/);
   assert.match(source, /if \(directAudioMode\) \{\s*ytPlayer\.cueVideoById\(currentId\)/);

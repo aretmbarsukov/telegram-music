@@ -1,5 +1,20 @@
 # Handoff — 2026-11-29
 
+## Faster playback and installed web player — 2026-11-30
+
+- Track stream URL resolution is now single-flight per video ID: concurrent Play and prefetch calls share one yt-dlp/provider resolution and one cached result.
+- Opening a playlist in the Telegram app starts background URL preparation for its first three tracks. The standalone web player does the same when it opens a playlist or Vibe queue and warms the next track during playback. This should remove resolver wait time after a track is prepared; cold network/provider and audio-buffer delays can still exceed one second.
+- Follow-up after owner feedback: Telegram Mini App no longer switches to direct audio just because yt-dlp is enabled. It uses the official YouTube IFrame by default and uses native audio only with an explicitly configured `AUDIO_STREAM_PROVIDER_URL`; yt-dlp resolution was the likely cause of the newly introduced 10–20 second delay. The standalone `/web.html` player continues using direct audio streams.
+- The standalone PWA now publishes Media Session metadata and play, pause, previous, next, and seek actions for supported lock screens/headsets. The web audio element uses automatic preload. Existing manifest and install flow still use the bot's `/web` token and the user's playlist API.
+- Cache versions were bumped for the updated web shell/player.
+- No production credentials or deployed service were available, so background lock-screen controls and cold-start timing remain unverified on real devices.
+
+## Playlist controls consolidated in player panel — 2026-11-30
+
+- Removed the separate floating playlist action bar that crowded the playlist view. Playlist actions now live in a contextual “•••” menu inside the existing bottom player panel; standard play/pause/previous/next controls remain in that panel. The menu includes play-all, shuffle, background link, download, add, sync, rename, and delete where applicable.
+- Delete still opens the existing confirmation dialog and removes the playlist from the account after confirmation.
+- Bumped the app CSS and JavaScript cache versions. Lint, typecheck, and build passed; live Telegram UI remains unverified.
+
 ## Playlist audio download into the bot — 2026-11-29 (WORK IN PROGRESS)
 
 **Status: code complete and locally verified; not deployed, not live-verified.** Committed locally on `main`; not pushed. This section supersedes the earlier "no media download" constraint in `AGENTS.md`, `README.md`, and `NEXT_AGENT_PROMPT.md` for this opt-in feature only. The official YouTube IFrame remains the default fallback.

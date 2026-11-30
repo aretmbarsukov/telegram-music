@@ -9,6 +9,36 @@ const installButton = $('#install-btn');
 let token = '';
 let queue = [];
 let queueIndex = -1;
+audio.preload = 'auto';
+
+function updateMediaSession() {
+  if (!('mediaSession' in navigator)) return;
+  const track = queue[queueIndex];
+  if (track && typeof MediaMetadata !== 'undefined') {
+    const artwork = track.thumbnail ? [{ src: track.thumbnail, sizes: '512x512', type: 'image/jpeg' }] : [];
+    navigator.mediaSession.metadata = new MediaMetadata({
+      title: track.title || 'YouTube track',
+      artist: track.channel || 'YouTube',
+      album: $('#playlist-name').textContent || 'Luna',
+      artwork,
+    });
+  }
+  navigator.mediaSession.playbackState = audio.paused ? 'paused' : 'playing';
+  const handler = (action, callback) => {
+    try { navigator.mediaSession.setActionHandler(action, callback); } catch { /* Unsupported action. */ }
+  };
+  handler('play', () => audio.play().catch(() => undefined));
+  handler('pause', () => audio.pause());
+  handler('previoustrack', () => playAt(Math.max(0, queueIndex - 1)));
+  handler('nexttrack', () => playAt(Math.min(queue.length - 1, queueIndex + 1)));
+  handler('seekto', details => {
+    if (Number.isFinite(details.seekTime)) audio.currentTime = details.seekTime;
+  });
+}
+
+function prefetchTrack(track) {
+  if (track) void api(`/api/tracks/${encodeURIComponent(track.id)}/prefetch`, { method: 'POST' }).catch(() => undefined);
+}
 
 function readToken() {
   const fromHash = new URLSearchParams(location.hash.slice(1)).get('tk');
@@ -78,7 +108,9 @@ async function openPlaylist(id) {
       id: item.track.id,
       title: item.track.title,
       channel: item.track.channel || '',
+      thumbnail: item.track.thumbnail || '',
     })).filter(track => /^[\w-]{11}$/.test(track.id));
+    queue.slice(0, 3).forEach(prefetchTrack);
     renderTracks();
     setStatus('');
   } catch (error) {
@@ -118,6 +150,8 @@ async function playAt(index) {
   $('#now-title').textContent = track.title;
   $('#now-channel').textContent = track.channel;
   playerBar.hidden = false;
+  updateMediaSession();
+  prefetchTrack(queue[index + 1]);
   const url = `/api/tracks/${encodeURIComponent(track.id)}/audio-stream?webToken=${encodeURIComponent(token)}`;
   audio.src = url;
   try {
@@ -137,8 +171,8 @@ $('#prev-btn').addEventListener('click', () => playAt(Math.max(0, queueIndex - 1
 $('#next-btn').addEventListener('click', () => playAt(Math.min(queue.length - 1, queueIndex + 1)));
 $('#back-btn').addEventListener('click', () => showPlaylistsFromCache());
 audio.addEventListener('ended', () => { if (queueIndex < queue.length - 1) playAt(queueIndex + 1); });
-audio.addEventListener('pause', () => { $('#play-btn').textContent = '▶'; });
-audio.addEventListener('play', () => { $('#play-btn').textContent = 'Ⅱ'; });
+audio.addEventListener('pause', () => { $('#play-btn').textContent = '▶'; updateMediaSession(); });
+audio.addEventListener('play', () => { $('#play-btn').textContent = 'Ⅱ'; updateMediaSession(); });
 
 let cachedPlaylists = [];
 function showPlaylistsFromCache() { showPlaylists(cachedPlaylists); }
@@ -151,7 +185,9 @@ $('#vibe-btn').addEventListener('click', async () => {
       id: track.videoId || track.id,
       title: track.title || 'YouTube track',
       channel: track.channelTitle || track.channel || '',
+      thumbnail: track.thumbnail || '',
     })).filter(track => /^[\w-]{11}$/.test(track.id));
+    queue.slice(0, 3).forEach(prefetchTrack);
     renderTracks();
     playlistsView.hidden = true;
     playlistView.hidden = false;

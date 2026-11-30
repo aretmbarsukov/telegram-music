@@ -295,7 +295,9 @@ async function loadApiLibrary() {
     if (!healthResponse.ok)
       throw new Error(`API недоступний (${healthResponse.status})`);
     apiHealth = await healthResponse.json();
-    directAudioMode = apiHealth.audioStreamEnabled === true || apiHealth.audioProviderConfigured === true;
+    // yt-dlp URL extraction can take several seconds; keep Telegram on the
+    // official iframe unless a dedicated low-latency audio provider is set up.
+    directAudioMode = apiHealth.audioProviderConfigured === true;
     if (!telegram?.initData && localApi && !apiHealth.devAuthEnabled)
       throw new Error(
         "Локальна авторизація вимкнена. Увімкни DEV_AUTH_ENABLED=true лише для розробки.",
@@ -740,7 +742,18 @@ function renderDetail() {
       UNAVAILABLE: "Недоступний",
     }[p.syncStatus] || "Ще не синхронізувався";
   $("#playlist-detail").innerHTML =
-    `<div class="playlist-hero">${cover(p)}<div><div class="eyebrow">${p.sourceId ? "YOUTUBE · СИНХРОНІЗОВАНИЙ" : "ТВОЯ ДОБІРКА"}</div><h1>${esc(p.name)}</h1><p>${tracks.length} трек${tracks.length === 1 ? "" : "и"} · Створено ${new Date(p.created).toLocaleDateString("uk-UA")}</p>${p.sourceId ? `<p>Синхронізація: <b class="sync-state ${esc(p.syncStatus || "")}">${syncLabel}</b> · Остання: ${p.lastSync ? new Date(p.lastSync).toLocaleString("uk-UA") : "ще не виконувалась"}</p>` : ""}${metadataNote ? `<p>${metadataNote}</p>` : ""}</div></div><div class="track-list">${trackRows(tracks, tracks, p.itemIds || null) || empty("У цьому плейлисті ще немає композицій. Додай трек за посиланням YouTube.")}</div><div class="playlist-action-bar"><button class="primary" data-playlist-play="${esc(p.id)}" title="Слухати в застосунку" ${tracks.length ? "" : "disabled"}>▶</button><button class="secondary" data-playlist-shuffle="${esc(p.id)}" title="Перемішати" ${tracks.length ? "" : "disabled"}>⤨</button>${backgroundUrl ? `<button class="secondary" data-bg-listen="${esc(backgroundUrl)}" title="Слухати у фоні через офіційний YouTube (потрібен Premium)">🎧</button>` : ""}<button class="secondary" data-download-playlist="${esc(p.id)}" title="Завантажити треки на сервер бота" ${tracks.length ? "" : "disabled"}>⬇️</button><button class="secondary" data-add-to="${esc(p.id)}" title="Додати трек">＋</button>${p.sourceId ? `<button class="secondary" data-sync="${esc(p.id)}" title="Синхронізувати" ${p.syncStatus === "RUNNING" ? "disabled" : ""}>⟳</button>` : ""}<button class="secondary" data-rename="${esc(p.id)}" title="Перейменувати">✎</button><button class="secondary" data-delete="${esc(p.id)}" title="Видалити плейлист">🗑</button></div>`;
+    `<div class="playlist-hero">${cover(p)}<div><div class="eyebrow">${p.sourceId ? "YOUTUBE · СИНХРОНІЗОВАНИЙ" : "ТВОЯ ДОБІРКА"}</div><h1>${esc(p.name)}</h1><p>${tracks.length} трек${tracks.length === 1 ? "" : "и"} · Створено ${new Date(p.created).toLocaleDateString("uk-UA")}</p>${p.sourceId ? `<p>Синхронізація: <b class="sync-state ${esc(p.syncStatus || "")}">${syncLabel}</b> · Остання: ${p.lastSync ? new Date(p.lastSync).toLocaleString("uk-UA") : "ще не виконувалась"}</p>` : ""}${metadataNote ? `<p>${metadataNote}</p>` : ""}</div></div><div class="track-list">${trackRows(tracks, tracks, p.itemIds || null) || empty("У цьому плейлисті ще немає композицій. Додай трек за посиланням YouTube.")}</div>`;
+  $("#playlist-actions-menu").innerHTML = playlistActionMenu(p, tracks.length > 0, backgroundUrl);
+}
+function playlistActionMenu(playlist, hasTracks, backgroundUrl) {
+  const id = esc(playlist.id);
+  return `<button class="primary" data-playlist-play="${id}" ${hasTracks ? "" : "disabled"}>▶ Увесь плейлист</button><button data-playlist-shuffle="${id}" ${hasTracks ? "" : "disabled"}>⤨ Перемішати</button>${backgroundUrl ? `<button data-bg-listen="${esc(backgroundUrl)}">🎧 Слухати у фоні</button>` : ""}<button data-download-playlist="${id}" ${hasTracks ? "" : "disabled"}>⬇️ Завантажити треки</button><button data-add-to="${id}">＋ Додати трек</button>${playlist.sourceId ? `<button data-sync="${id}" ${playlist.syncStatus === "RUNNING" ? "disabled" : ""}>⟳ Синхронізувати</button>` : ""}<button data-rename="${id}">✎ Перейменувати</button><button class="danger" data-delete="${id}">🗑 Видалити плейлист</button>`;
+}
+function closePlaylistActions() {
+  const menu = $("#playlist-actions-menu");
+  const toggle = $("#playlist-actions-toggle");
+  if (menu) menu.hidden = true;
+  if (toggle) toggle.setAttribute("aria-expanded", "false");
 }
 function renderVolumeControls() {
   const nativeMode = Boolean(directAudioMode && nativeAudio),
@@ -867,6 +880,9 @@ function showView(name, pushHistory = true) {
   if (pushHistory && viewHistory.at(-2) !== name) haptic();
   if (viewHistory.length > 20) viewHistory.shift();
   updateTelegramBackButton(name);
+  const playlistActions = $("#playlist-actions");
+  if (playlistActions) playlistActions.hidden = name !== "playlist";
+  closePlaylistActions();
   $$(".nav-item, .mobile-nav-item").forEach((x) =>
     x.classList.toggle("active", x.dataset.view === name),
   );
@@ -978,9 +994,13 @@ function handleNativeTimeUpdate() {
   const nextId = state.queue[queueIndex + 1];
   if (!nextId || prefetchedNextIds.has(nextId)) return;
   prefetchedNextIds.add(nextId);
-  apiRequest(`/api/tracks/${encodeURIComponent(nextId)}/prefetch`, {
-    method: "POST",
-  }).catch(() => prefetchedNextIds.delete(nextId));
+  void prefetchAudioTrack(nextId);
+}
+function prefetchAudioTrack(id) {
+  if (!directAudioMode || !id || prefetchedNextIds.has(id)) return Promise.resolve();
+  prefetchedNextIds.add(id);
+  return apiRequest(`/api/tracks/${encodeURIComponent(id)}/prefetch`, { method: "POST" })
+    .catch(() => prefetchedNextIds.delete(id));
 }
 function handleNativeEnded() {
   if (!directAudioMode) return;
@@ -1298,6 +1318,9 @@ async function loadPlaylistDetail(id) {
     };
   }
   save();
+  if (directAudioMode) {
+    for (const trackId of p.trackIds.slice(0, 3)) void prefetchAudioTrack(trackId);
+  }
 }
 async function openPlaylist(id) {
   currentPlaylist = id;
@@ -1883,6 +1906,13 @@ async function syncPlaylist(id) {
 document.addEventListener("click", (e) => {
   const t = e.target.closest("button,[data-view],[data-playlist]");
   if (!t) return;
+  if (t.id === "playlist-actions-toggle") {
+    const menu = $("#playlist-actions-menu");
+    menu.hidden = !menu.hidden;
+    t.setAttribute("aria-expanded", String(!menu.hidden));
+    return;
+  }
+  if (t.closest("#playlist-actions-menu")) closePlaylistActions();
   if (t.dataset.view) {
     showView(t.dataset.view);
     if (t.dataset.view === "library") renderLibrary();
