@@ -17,6 +17,8 @@ let playRequestId = 0;
 let sleepTimer = null;
 let toastTimer = null;
 let preparePolling = false;
+const fallbackAttempts = new Set();
+const fallbackJobs = new Map();
 
 function safeArtwork(value) {
   try {
@@ -262,9 +264,39 @@ async function playAt(index) {
   } catch (error) {
     if (requestId !== playRequestId || error?.name === 'AbortError') return;
     $('#play-btn').classList.remove('is-loading');
-    setStatus('Не вдалося під’єднати трек. Натисни «Підготувати для фону» — плеєр збереже аудіо й запустить його знову.', 'error');
-    toast(track.downloaded ? 'Потік не відповів. Спробуй ще раз за мить.' : 'Потік недоступний — підготуй плейлист для фонового відтворення.');
+    if (error?.name !== 'NotAllowedError') void recoverTrack(index, track);
+    else setStatus('Натисни відтворення, щоб дозволити аудіо.', 'error');
   }
+}
+
+async function recoverTrack(index, track) {
+  if (!track || track.downloaded || fallbackAttempts.has(track.id)) {
+    if (track?.downloaded) setStatus('Не вдалося відтворити збережений аудіофайл. Спробуй ще раз пізніше.', 'error');
+    return;
+  }
+  if (fallbackJobs.has(track.id)) return fallbackJobs.get(track.id);
+  fallbackAttempts.add(track.id);
+  const recovery = (async () => {
+    setStatus('Прямий потік недоступний. Зберігаю трек для фонового відтворення…');
+    try {
+      const job = await api(`/api/tracks/${encodeURIComponent(track.id)}/download`, { method: 'POST' });
+      for (let attempt = 0; job.status === 'running' && attempt < 180; attempt++) {
+        setStatus(`Зберігаю трек для фону… ${job.completed + job.skipped}/${job.total}`);
+        await new Promise(resolve => setTimeout(resolve, 1500));
+        Object.assign(job, await api(`/api/downloads/${encodeURIComponent(job.id)}`));
+      }
+      if (job.status === 'running' || job.failed > 0) throw new Error(job.errors?.[0]?.message || 'Не вдалося зберегти трек на сервері.');
+      track.downloaded = true;
+      renderTracks();
+      setStatus('Трек збережено. Запускаю…');
+      await playAt(index);
+    } catch (error) {
+      fallbackAttempts.delete(track.id);
+      setStatus(`${error.message || 'Не вдалося зберегти трек.'} Перевір, чи сервер дозволяє завантаження аудіо.`, 'error');
+    }
+  })().finally(() => fallbackJobs.delete(track.id));
+  fallbackJobs.set(track.id, recovery);
+  return recovery;
 }
 
 function updateMediaSession() {
@@ -470,9 +502,15 @@ audio.addEventListener('ended', () => {
 audio.addEventListener('error', () => {
   if (!queue[queueIndex]) return;
   $('#play-btn').classList.remove('is-loading');
-  const code = audio.error?.code;
-  const detail = code === 2 ? 'з’єднання перервано' : code === 3 ? 'формат аудіо не підтримується' : code === 4 ? 'сервер не зміг підготувати потік' : 'потік недоступний';
-  setStatus(`Не вдалося відтворити трек: ${detail}. Натисни «Підготувати для фону» й спробуй знову.`, 'error');
+  const index = queueIndex;
+  const track = queue[index];
+  if (track && !track.downloaded) {
+    if (!fallbackAttempts.has(track.id)) void recoverTrack(index, track);
+  } else {
+    const code = audio.error?.code;
+    const detail = code === 2 ? 'з’єднання перервано' : code === 3 ? 'формат аудіо не підтримується' : code === 4 ? 'сервер не зміг підготувати потік' : 'потік недоступний';
+    setStatus(`Не вдалося відтворити трек: ${detail}.`, 'error');
+  }
 });
 
 document.addEventListener('keydown', event => {

@@ -1,11 +1,11 @@
-const SHELL_CACHE = 'luna-web-v5';
+const SHELL_CACHE = 'luna-web-v6';
 const AUDIO_CACHE = 'luna-audio-v1';
 const SHELL = [
   '/',
   '/index.html',
   '/web.html',
   '/css/web-player.css?v=4',
-  '/js/web-player.js?v=4',
+  '/js/web-player.js?v=5',
   '/icon-192.png',
   '/icon-512.png',
   '/manifest.webmanifest',

@@ -7,9 +7,23 @@ import {
   publicDownloadJob,
   startPlaylistDownload,
 } from '../audio-store.js';
-import { authHook, identity, idSchema } from './shared.js';
+import { authHook, identity, idSchema, videoIdSchema } from './shared.js';
 
 export function registerDownloadRoutes(app: FastifyInstance): void {
+  app.post('/api/tracks/:id/download', {
+    preHandler: authHook,
+    config: { rateLimit: { max: 20, timeWindow: '1 hour' } },
+  }, async (request, reply) => {
+    const params = z.object({ id: videoIdSchema }).safeParse(request.params);
+    if (!params.success) return reply.code(400).send({ error: 'Invalid track ID' });
+    const who = identity(request);
+    const db = getDatabase();
+    const user = await db.user.findUnique({ where: { telegramId: who.telegramId }, select: { id: true } });
+    if (!user) return reply.code(404).send({ error: 'Track not found' });
+    const job = startPlaylistDownload(user.id, `track-${who.telegramId}-${params.data.id}`, [params.data.id]);
+    return reply.code(202).send(publicDownloadJob(job));
+  });
+
   app.post('/api/playlists/:playlistId/download', {
     preHandler: authHook,
     config: { rateLimit: { max: 5, timeWindow: '1 hour' } },

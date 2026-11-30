@@ -55,7 +55,7 @@ Copy the HTTPS forwarding URL. In `.env`, set `APP_ORIGIN` to that URL (no trail
 
 ## 4. Configure BotFather and launch the Mini App
 
-1. In the same BotFather conversation, send `/setmenubutton`, choose your bot, enter the button label `Відкрити музичний застосунок`, and set the Mini App URL to the tunnel's HTTPS URL. Telegram requires HTTPS for Mini App URLs. This project also sets the menu button through the Bot API when the polling bot starts with an HTTPS `APP_ORIGIN`.
+1. In the same BotFather conversation, send `/setmenubutton`, choose your bot, enter the button label `Music`, and set the Mini App URL to the tunnel's HTTPS root URL (for example, `https://your-host/`). Do not use `/web.html` here: that is only the secondary standalone background player, opened with `/web`. Telegram requires HTTPS for Mini App URLs. This project also sets the menu button through the Bot API when the bot starts with an HTTPS `APP_ORIGIN`.
 2. Optionally send `/setcommands` to BotFather and add these commands:
 
    ```text

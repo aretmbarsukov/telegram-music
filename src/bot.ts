@@ -311,7 +311,7 @@ export async function configureMenuButton(bot: Bot, appOrigin = config.APP_ORIGI
     { command: 'add', description: 'Як додати музику' },
     { command: 'settings', description: 'Налаштування синхронізації' },
   ]);
-  await bot.api.setChatMenuButton({ menu_button: { type: 'web_app', text: 'Відкрити музичний застосунок', web_app: { url: appOrigin } } });
+  await bot.api.setChatMenuButton({ menu_button: { type: 'web_app', text: 'Music', web_app: { url: appOrigin } } });
 }
 
 async function runLongPolling(): Promise<void> {
