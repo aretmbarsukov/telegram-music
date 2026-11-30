@@ -1,5 +1,4 @@
 import { config } from './config.js';
-import { ensureYtDlp, isYtDlpAvailable, resolveYtDlpStream } from './audio-store.js';
 
 export class AudioProviderError extends Error {
   constructor(message: string, readonly statusCode = 502) {
@@ -32,15 +31,12 @@ export function getAudioProviderUrl(): string | null {
 }
 
 export function isAudioStreamAvailable(): boolean {
-  if (config.NODE_ENV === 'test') return Boolean(getAudioProviderUrl());
-  return Boolean(getAudioProviderUrl()) || (config.YTDLP_ENABLED && isYtDlpAvailable());
+  return Boolean(getAudioProviderUrl());
 }
 
 export function prepareAudioProvider(): void {
-  if (config.NODE_ENV === 'test' || !config.YTDLP_ENABLED) return;
-  void ensureYtDlp().catch(error => {
-    console.warn('Could not prepare yt-dlp:', error instanceof Error ? error.message : String(error));
-  });
+  // Direct streaming is supplied only by the configured audio provider.
+  // The official YouTube player remains the fallback.
 }
 
 async function resolveFromProvider(providerTemplate: string, trackId: string): Promise<{ url: string; mimeType?: string }> {
@@ -105,18 +101,6 @@ async function resolveUncachedAudio(trackId: string, now: number): Promise<{ url
       if (error instanceof AudioProviderError) {
         providerError = error;
         providerCooldownUntil = now + PROVIDER_COOLDOWN_MS;
-      }
-    }
-  }
-
-  if (config.YTDLP_ENABLED) {
-    try {
-      const resolved = await resolveYtDlpStream(trackId);
-      cache.set(trackId, { url: resolved.url, ...(resolved.mimeType ? { mimeType: resolved.mimeType } : {}), expiresAt: now + CACHE_MS });
-      return resolved;
-    } catch (error) {
-      if (!providerError) {
-        throw new AudioProviderError(error instanceof Error ? `Could not resolve audio: ${error.message}` : 'Could not resolve audio', 502);
       }
     }
   }

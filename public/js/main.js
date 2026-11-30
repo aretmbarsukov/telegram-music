@@ -295,9 +295,9 @@ async function loadApiLibrary() {
     if (!healthResponse.ok)
       throw new Error(`API недоступний (${healthResponse.status})`);
     apiHealth = await healthResponse.json();
-    // yt-dlp URL extraction can take several seconds; keep Telegram on the
-    // official iframe unless a dedicated low-latency audio provider is set up.
-    directAudioMode = apiHealth.audioProviderConfigured === true;
+    // The Mini App always uses the official player. Native streams can be
+    // slower or fail at the provider, while the IFrame API is prepared at boot.
+    directAudioMode = false;
     if (!telegram?.initData && localApi && !apiHealth.devAuthEnabled)
       throw new Error(
         "Локальна авторизація вимкнена. Увімкни DEV_AUTH_ENABLED=true лише для розробки.",

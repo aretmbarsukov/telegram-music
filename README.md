@@ -55,7 +55,7 @@ Every bot playlist card offers one-tap actions:
 
 By default the Mini App plays through the official YouTube IFrame Player API, with its transport and seek controls driven by the app. Background playback stays inside the official YouTube apps. The web player streams audio and does not save tracks.
 
-Configuration (see `.env.example`): `YTDLP_ENABLED`, `YTDLP_BIN`, and `AUDIO_STREAM_PROVIDER_URL`. Run `npm run ytdlp` (or `npm run setup`) to fetch a local binary; Docker images install yt-dlp and ffmpeg at build time. If no binary or provider is available, `/health` reports `audioStreamEnabled: false` and playback stays on the YouTube IFrame.
+For browser background playback, configure a working `AUDIO_STREAM_PROVIDER_URL`; if it is unavailable, the web player automatically uses the official YouTube player so the track still starts. The official YouTube app or YouTube Music handles locked-screen playback according to the user's YouTube plan.
 
 The served UI uses modular `public/css/tokens.css` and `public/css/app.css`: Telegram theme variables with dark fallbacks, safe-area-aware mobile layout, skeleton loading states, track-cover fallbacks, and a glass-effect mini-player. The `(специально для Мухаммада)` / `(спеціально для Мухаммада)` dedication was removed; only the French `(spécialement pour Muhammad)` remains.
 

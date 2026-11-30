@@ -115,6 +115,8 @@ button:disabled { cursor: not-allowed !important; opacity: .45; }
 .secondary-button { border: 1px solid var(--line); background: var(--surface); color: var(--text); }
 .secondary-button[aria-pressed="true"] { border-color: color-mix(in srgb, var(--accent) 30%, var(--line)); background: var(--accent-soft); color: var(--accent); }
 .primary-button:active, .secondary-button:active { transform: scale(.97); }
+.web-youtube-stage { width: min(860px, 100%); aspect-ratio: 16 / 9; margin: 0 auto 34px; overflow: hidden; border: 1px solid var(--line); border-radius: 24px; background: #090909; box-shadow: var(--shadow); }
+.web-youtube-stage > div, .web-youtube-stage iframe { width: 100%; height: 100%; border: 0; }
 .text-button { min-height: 42px; padding: 0 10px; border-radius: 999px; background: transparent; color: var(--muted); font-size: 12px; font-weight: 620; }
 .text-button:hover { background: var(--surface); color: var(--text); }
 .track-section-heading { margin-top: 45px; margin-bottom: 13px; }

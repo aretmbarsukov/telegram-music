@@ -3,27 +3,13 @@ import { z } from 'zod';
 import { getDatabase } from '../database.js';
 import { authHook, identity, queryInitDataAuthHook, videoIdSchema } from './shared.js';
 import { AudioProviderError, isAudioStreamAvailable, resolveDirectAudio } from '../audio-provider.js';
-import { createLocalAudioStream, findLocalAudio, isTrackDownloaded } from '../audio-store.js';
+import { createLocalAudioStream, findLocalAudio } from '../audio-store.js';
 
 export function registerTrackRoutes(app: FastifyInstance): void {
   const audioStreamAuthHook = async (request: Parameters<typeof queryInitDataAuthHook>[0], reply: Parameters<typeof queryInitDataAuthHook>[1]) => {
     await queryInitDataAuthHook(request, reply);
     if (!request.identity) request.log.warn('Audio stream authentication failed');
   };
-
-  app.post('/api/tracks/:id/prefetch', { preHandler: authHook }, async (request, reply) => {
-    if (!isAudioStreamAvailable()) return reply.code(204).send();
-    const params = z.object({ id: videoIdSchema }).safeParse(request.params);
-    if (!params.success) return reply.code(400).send({ error: 'Invalid track ID' });
-    if (isTrackDownloaded(params.data.id)) return reply.code(204).send();
-    try {
-      await resolveDirectAudio(params.data.id);
-      return reply.code(204).send();
-    } catch (error) {
-      if (error instanceof AudioProviderError) return reply.code(error.statusCode).send({ error: error.message });
-      throw error;
-    }
-  });
 
   app.get('/api/tracks/:id/audio-stream', {
     preHandler: audioStreamAuthHook,

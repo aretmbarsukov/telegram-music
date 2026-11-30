@@ -24,7 +24,8 @@ test('player renderer only addresses elements present in the served HTML', async
   assert.match(source, /playerVars:\s*\{\s*playsinline:\s*1,\s*origin:\s*location\.origin,\s*controls:\s*0\s*\}/);
   assert.match(source, /initializeTelegramWebApp/);
   assert.match(source, /AUDIO_STREAM_PROVIDER|directAudioMode|audio-stream/);
-  assert.ok(source.includes('apiHealth.audioProviderConfigured === true'));
+  assert.match(source, /directAudioMode = false/);
+  assert.doesNotMatch(source, /apiHealth\.audioProviderConfigured === true/);
   assert.match(source, /const playRequest = nativeAudio\.play\(\)/);
   assert.match(source, /Promise\.resolve\(playRequest\)\.catch\(\(error\) =>/);
   assert.match(source, /nativeAudio\?\.error\?\.code/);
@@ -53,7 +54,7 @@ test('player renderer only addresses elements present in the served HTML', async
   assert.match(source, /function card\(p, allowDelete = false\)/);
   assert.match(source, /class="playlist-delete" data-delete=/);
   assert.doesNotMatch(publicHtml, /playlist-actions-toggle/);
-  assert.match(source, /data-download-playlist=/);
+  assert.doesNotMatch(source, /data-download-playlist=/);
   assert.match(source, /data-bg-listen=/);
   assert.match(source, /if \(directAudioMode\) \{\s*ytPlayer\.cueVideoById\(currentId\)/);
   const audioTag = publicHtml.match(/<audio\b[^>]*id="native-audio-player"[^>]*>/)?.[0];
@@ -62,9 +63,9 @@ test('player renderer only addresses elements present in the served HTML', async
   assert.match(audioTag, /playsinline/);
   assert.doesNotMatch(audioTag, /crossorigin/i);
   assert.match(publicHtml, /href="css\/tokens\.css\?v=7"/);
-  assert.match(publicHtml, /href="css\/app\.css\?v=8"/);
+  assert.match(publicHtml, /href="css\/app\.css\?v=10"/);
   assert.match(publicHtml, /src="i18n\.js\?v=7"/);
-  assert.match(publicHtml, /src="\/js\/main\.js\?v=11"/);
+  assert.match(publicHtml, /src="\/js\/main\.js\?v=15"/);
   assert.match(publicHtml, /src="\/js\/seek-bar\.js\?v=7"/);
   assert.match(telegramBridge, /webApp\.ready/);
   assert.match(telegramBridge, /webApp\.expand/);

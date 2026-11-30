@@ -12,7 +12,7 @@
   <link rel="icon" href="/icon-192.png">
   <link rel="apple-touch-icon" href="/icon-192.png">
   <link rel="preconnect" href="https://i.ytimg.com" crossorigin>
-  <link rel="stylesheet" href="/css/web-player.css?v=6">
+  <link rel="stylesheet" href="/css/web-player.css?v=7">
   <title>Luna — музика поруч</title>
 </head>
 <body>
@@ -60,6 +60,9 @@
           </div>
         </div>
       </div>
+      <section id="web-youtube-stage" class="web-youtube-stage" hidden aria-label="YouTube-плеєр">
+        <div id="web-youtube-player"></div>
+      </section>
       <div class="track-section-heading"><div><span class="eyebrow">ЧЕРГА ВІДТВОРЕННЯ</span><h2>Треки</h2></div><label class="search-field compact-search"><span aria-hidden="true">⌕</span><input id="track-search" type="search" placeholder="Знайти трек" autocomplete="off" aria-label="Знайти трек"></label></div>
       <div id="tracks" class="track-list"></div>
       <p id="empty-tracks" class="empty-state" hidden>У цьому плейлисті ще немає треків.</p>
@@ -89,6 +92,6 @@
   </aside>
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
   <audio id="audio" preload="auto" playsinline></audio>
-  <script type="module" src="/js/web-player.js?v=7"></script>
+  <script type="module" src="/js/web-player.js?v=8"></script>
 </body>
 </html>
