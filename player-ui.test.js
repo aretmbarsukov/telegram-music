@@ -21,7 +21,7 @@ test('player renderer only addresses elements present in the served HTML', async
     assert.ok(publicHtml.includes('id="native-audio-player"'));
     assert.ok(publicHtml.includes('playsinline'));
   }
-  assert.match(source, /playerVars:\s*\{\s*playsinline:\s*1,\s*origin:\s*location\.origin,\s*controls:\s*1\s*\}/);
+  assert.match(source, /playerVars:\s*\{\s*playsinline:\s*1,\s*origin:\s*location\.origin,\s*controls:\s*0,\s*modestbranding:\s*1/);
   assert.match(source, /initializeTelegramWebApp/);
   assert.match(source, /AUDIO_STREAM_PROVIDER|directAudioMode|audio-stream/);
   assert.match(source, /directAudioMode = false/);
@@ -61,11 +61,12 @@ test('player renderer only addresses elements present in the served HTML', async
   assert.match(audioTag, /preload="none"/);
   assert.match(audioTag, /playsinline/);
   assert.doesNotMatch(audioTag, /crossorigin/i);
-  assert.match(publicHtml, /href="css\/tokens\.css\?v=10"/);
-  assert.match(publicHtml, /href="css\/app\.css\?v=13"/);
-  assert.match(publicHtml, /src="i18n\.js\?v=8"/);
-  assert.match(publicHtml, /src="\/js\/main\.js\?v=19"/);
+  assert.match(publicHtml, /href="css\/tokens\.css\?v=11"/);
+  assert.match(publicHtml, /href="css\/app\.css\?v=18"/);
+  assert.match(publicHtml, /src="i18n\.js\?v=10"/);
+  assert.match(publicHtml, /src="\/js\/main\.js\?v=21"/);
   assert.match(publicHtml, /src="\/js\/seek-bar\.js\?v=7"/);
+  assert.match(publicHtml, /theme-boot\.js\?v=2/);
   assert.match(telegramBridge, /webApp\.ready/);
   assert.match(telegramBridge, /webApp\.expand/);
   assert.match(telegramBridge, /disableVerticalSwipes/);
@@ -73,7 +74,7 @@ test('player renderer only addresses elements present in the served HTML', async
   assert.match(telegramBridge, /colorScheme/);
   assert.match(telegramBridge, /setHeaderColor/);
   assert.match(publicHtml, /theme-boot\.js/);
-  assert.match(source, /applyTelegramTheme\(telegram\)/);
+  assert.match(source, /applyTelegramTheme\(telegram/);
   assert.match(source, /telegram\?\.BackButton|BackButton/);
   assert.match(telegramBridge, /impactOccurred/);
   assert.match(source, /navigator\.mediaSession/);
@@ -141,4 +142,48 @@ test('vibe view can refresh and append more tracks', async () => {
   assert.match(source, /updateVibeData\(data, true\)/);
   assert.match(source, /VIBE_STALE_MS/);
   assert.equal((translations.match(/vibeMore:/g) || []).length, 3);
+});
+
+test('player chrome, volume, themes and the settings sheet are wired', async () => {
+  const [source, publicHtml, appCss, tokens, themeBoot, bridge] = await Promise.all([
+    readFile('public/js/main.js', 'utf8'),
+    readFile('public/index.html', 'utf8'),
+    readFile('public/css/app.css', 'utf8'),
+    readFile('public/css/tokens.css', 'utf8'),
+    readFile('public/js/theme-boot.js', 'utf8'),
+    readFile('public/js/telegram-bridge.js', 'utf8'),
+  ]);
+  for (const id of [
+    'volume-panel', 'volume-mute', 'volume-range', 'volume-value',
+    'settings-dialog', 'settings-open', 'glass-range', 'speed-range',
+    'brightness-range', 'contrast-range', 'ui-scale-range',
+    'reduce-motion-toggle', 'settings-mute', 'player-shield', 'player-poster',
+  ]) {
+    assert.ok(publicHtml.includes(`id="${id}"`), `missing settings element #${id}`);
+  }
+  assert.match(publicHtml, /data-theme-choice="light"/);
+  assert.match(publicHtml, /data-theme-choice="dark"/);
+  assert.match(publicHtml, /data-theme-choice="system"/);
+  assert.match(source, /const SETTINGS_KEY = "luna:settings-v1"/);
+  assert.match(source, /function applyGlassSettings/);
+  assert.match(source, /--glass-blur/);
+  assert.match(source, /--ui-scale/);
+  assert.match(source, /--video-brightness/);
+  assert.match(source, /function scheduleMutedAutoplayFallback/);
+  assert.match(source, /onAutoplayBlocked: \(\) => \{/);
+  assert.match(source, /autoplayMuted = true/);
+  assert.match(source, /setPlaybackRate\(rate\)/);
+  assert.match(source, /dataset\.reduceMotion/);
+  assert.match(themeBoot, /luna:settings-v1/);
+  assert.match(themeBoot, /dataset\.theme/);
+  assert.match(bridge, /resolveScheme/);
+  assert.match(tokens, /--glass-blur/);
+  assert.match(tokens, /--glass-alpha/);
+  assert.match(tokens, /--video-brightness/);
+  assert.match(appCss, /\.player-stage iframe\s*\{[^}]*pointer-events:\s*none/s);
+  assert.match(appCss, /\.player-poster/);
+  assert.match(appCss, /\.theme-switch/);
+  assert.match(appCss, /\.settings-dialog/);
+  assert.match(appCss, /\.volume-panel/);
+  assert.match(appCss, /data-reduce-motion="1"/);
 });

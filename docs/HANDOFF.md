@@ -1,5 +1,17 @@
 # Handoff — 2026-11-29
 
+## Clean video stage and Liquid Glass settings — 2026-12-01
+
+- The Mini App player is now a "clean clip": the official IFrame runs with `controls: 0, modestbranding: 1, rel: 0, disablekb: 1, fs: 0, iv_load_policy: 3, cc_load_policy: 0`, the iframe is `pointer-events: none`, and a transparent `#player-shield` covers the stage so clicks, hovers, and the YouTube chrome never reach it. A poster (`#player-poster` + `#player-poster-image`) shows the track thumbnail before playback and while paused, which also covers YouTube's pause overlay. A 2.6s `is-intro` cover hides the transient title/share overlay YouTube paints at the start of each clip.
+- Autoplay that the browser blocks with sound now falls back to muted playback (`onAutoplayBlocked` plus a 1.4s state check). Unmuting clears the fallback flag, and the playback message explains that sound is off.
+- New custom volume panel (`#volume-panel`) with a slider, mute toggle, and close button, opened from the dock's speaker button. Volume and mute are part of the same persisted settings object and are applied to both the IFrame player and the native-audio path.
+- New settings sheet (`#settings-dialog`, `<dialog>` + modal styling): theme (light/dark/system), Liquid Glass intensity 0–100, interface size 85–120%, reduced animations, volume + mute, playback speed 0.5–2×, video brightness 70–130%, video contrast 70–130%, and "reset to defaults". The action row is sticky on mobile.
+- Settings persist in `localStorage` under `luna:settings-v1`. `theme-boot.js` reads the same key before the first stylesheet so the theme, glass variables, UI scale, and reduced-motion flag apply on first paint. `applyTelegramTheme(webApp, resolveScheme)` takes an optional preference resolver: an explicit light/dark choice wins, `system` still follows Telegram (`colorScheme`) or `prefers-color-scheme`; it returns the sync function so the settings panel can re-paint the Telegram chrome.
+- Glass intensity drives `--glass-blur`, `--glass-alpha`, `--glass-sat`, and `--glass-shine`; UI size drives `--ui-scale` (CSS `zoom` on `body`); video brightness/contrast drive a CSS `filter` on the player iframe. Sidebar, topbar, hero cards, search, playlist cards, dialogs, dock, mobile tab bar, and toasts now share the same translucent `--glass-*` treatment.
+- i18n strings for the settings sheet and volume controls were added in ru/uk/fr. The UI still uses Luna's own palette, never `--tg-theme-*`.
+- Cache versions bumped: `theme-boot.js?v=2`, `tokens.css?v=11`, `app.css?v=18`, `i18n.js?v=10`, `main.js?v=21`, service-worker shell `luna-web-v16`.
+- Verification: `npm run lint`, `npm run typecheck`, `npm run build`, and `npm test` (72/72) pass. Checked against the local demo server (`npm run dev:demo`, mocked YouTube) in Chrome at 1905×911 and a 390×844 mobile viewport: light/dark themes, glass 0–90, UI scale 85–120, speed/brightness/contrast, volume/mute, reset, and reload persistence all work. The playing stage shows no YouTube chrome; the iframe still plays real YouTube embeds. No live Telegram/device verification was possible.
+
 ## Vibe that keeps flowing — 2026-12-01
 
 - `/api/vibe` no longer returns the same top-ranked tracks on every call. Each user cache entry now remembers which tracks it already served (`served`, last 240 ids) and `responsePage()` hands out unseen tracks first, only recycling the oldest ones once the whole pool has been shown. The full ranked pool is kept (up to 500 tracks) instead of being truncated to one batch.

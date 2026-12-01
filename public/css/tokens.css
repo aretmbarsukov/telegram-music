@@ -32,6 +32,17 @@
   --hero-muted: #6e6e73;
   --hero-accent: #007aff;
   --glass: color-mix(in srgb, var(--color-bg) 82%, transparent);
+  --glass-blur: 20px;
+  --glass-alpha: 74%;
+  --glass-sat: 164%;
+  --glass-shine: .17;
+  --glass-bg: rgba(255, 255, 255, .74);
+  --glass-bg: color-mix(in srgb, var(--color-panel) var(--glass-alpha), transparent);
+  --glass-border: color-mix(in srgb, var(--color-text) 12%, transparent);
+  --glass-highlight: linear-gradient(140deg, rgba(255, 255, 255, .62), rgba(255, 255, 255, .08) 38%, rgba(255, 255, 255, 0) 64%);
+  --ui-scale: 1;
+  --video-brightness: 1;
+  --video-contrast: 1;
   --safe-top: env(safe-area-inset-top, 0px);
   --safe-bottom: env(safe-area-inset-bottom, 0px);
   --tg-viewport-stable-height: 100dvh;
@@ -55,4 +66,8 @@
   --hero-ink: #f5f5f7;
   --hero-muted: #98989d;
   --hero-accent: #0a84ff;
+  --glass-bg: rgba(28, 28, 30, .74);
+  --glass-bg: color-mix(in srgb, var(--color-panel) var(--glass-alpha), transparent);
+  --glass-border: color-mix(in srgb, #ffffff 15%, transparent);
+  --glass-highlight: linear-gradient(140deg, rgba(255, 255, 255, .22), rgba(255, 255, 255, .04) 42%, rgba(255, 255, 255, 0) 68%);
 }

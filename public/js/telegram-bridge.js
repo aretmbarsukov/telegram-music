@@ -7,8 +7,10 @@ export function initializeTelegramWebApp(webApp) {
 }
 
 // Luna owns its palette; Telegram is only used to pick light or dark and to
-// paint the surrounding chrome, never to supply colours.
-export function applyTelegramTheme(webApp) {
+// paint the surrounding chrome, never to supply colours. The optional resolver
+// lets the settings panel keep an explicit light/dark choice even when Telegram
+// reports the opposite scheme.
+export function applyTelegramTheme(webApp, resolveScheme) {
   const root = document.documentElement;
   const media = window.matchMedia?.("(prefers-color-scheme: dark)");
   const paint = (scheme) => {
@@ -25,7 +27,18 @@ export function applyTelegramTheme(webApp) {
       /* Older Telegram clients ignore these. */
     }
   };
-  const sync = () => paint(webApp ? webApp.colorScheme : media?.matches ? "dark" : "light");
+  const sync = () => {
+    const preferred = resolveScheme?.();
+    const scheme =
+      preferred === "light" || preferred === "dark"
+        ? preferred
+        : webApp
+          ? webApp.colorScheme
+          : media?.matches
+            ? "dark"
+            : "light";
+    paint(scheme);
+  };
   sync();
   try {
     webApp?.onEvent?.("themeChanged", sync);
@@ -33,6 +46,7 @@ export function applyTelegramTheme(webApp) {
     /* Optional Telegram API. */
   }
   if (!webApp) media?.addEventListener?.("change", sync);
+  return sync;
 }
 
 export function haptic(webApp, kind = "light") {

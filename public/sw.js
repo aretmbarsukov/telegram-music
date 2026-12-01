@@ -1,4 +1,4 @@
-const SHELL_CACHE = 'luna-web-v15';
+const SHELL_CACHE = 'luna-web-v16';
 const SHELL = [
   '/',
   '/index.html',

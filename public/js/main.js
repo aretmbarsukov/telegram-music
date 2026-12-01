@@ -7,7 +7,6 @@ import {
   shuffleUpcoming,
 } from "./player-queue.js";
 import { playerErrorDetails } from "./player-errors.js";
-import { togglePlayerAudio } from "./player-volume.js";
 import { initializeTelegramWebApp, applyTelegramTheme, haptic as bridgeHaptic } from "./telegram-bridge.js";
 import "./api.js";
 import "./store.js";
@@ -81,6 +80,226 @@ const localApi =
   location.protocol !== "file:" &&
   ["localhost", "127.0.0.1"].includes(location.hostname);
 const apiContext = Boolean(telegram?.initData || localApi);
+const SETTINGS_KEY = "luna:settings-v1";
+const DEFAULT_SETTINGS = Object.freeze({
+  theme: "system",
+  glass: 55,
+  volume: 100,
+  muted: false,
+  speed: 1,
+  brightness: 100,
+  contrast: 100,
+  uiScale: 100,
+  reduceMotion: false,
+});
+let settings = loadSettings();
+let syncTelegramTheme = null;
+let autoplayMuted = false;
+let autoplayFallbackTimer = null;
+let playbackPausedByUser = false;
+let lastAudibleVolume = 100;
+function loadSettings() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(SETTINGS_KEY) || "{}");
+    return { ...DEFAULT_SETTINGS, ...saved };
+  } catch {
+    return { ...DEFAULT_SETTINGS };
+  }
+}
+function saveSettings() {
+  try {
+    localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
+  } catch {
+    /* Private browsing or a full quota keeps the in-memory choice. */
+  }
+}
+function resolveThemePreference() {
+  return settings.theme === "light" || settings.theme === "dark"
+    ? settings.theme
+    : null;
+}
+function clampSetting(value, min, max, fallback) {
+  const number = Number(value);
+  if (!Number.isFinite(number)) return fallback;
+  return Math.min(max, Math.max(min, number));
+}
+function currentVolume() {
+  return clampSetting(settings.volume, 0, 100, 100);
+}
+function currentMuted() {
+  return Boolean(settings.muted) || autoplayMuted;
+}
+function applyGlassSettings() {
+  const glass = clampSetting(settings.glass, 0, 100, 55);
+  const root = document.documentElement;
+  root.style.setProperty("--glass-blur", `${(6 + glass * 0.26).toFixed(2)}px`);
+  root.style.setProperty("--glass-alpha", `${(55 + glass * 0.35).toFixed(2)}%`);
+  root.style.setProperty("--glass-sat", `${(120 + glass * 0.8).toFixed(2)}%`);
+  root.style.setProperty("--glass-shine", (0.05 + glass * 0.0022).toFixed(3));
+  root.dataset.glass = String(Math.round(glass));
+}
+function applyUiSettings() {
+  const root = document.documentElement;
+  const scale = clampSetting(settings.uiScale, 85, 120, 100);
+  root.style.setProperty("--ui-scale", (scale / 100).toFixed(2));
+  root.dataset.reduceMotion = settings.reduceMotion ? "1" : "0";
+  root.style.setProperty("--video-brightness", (clampSetting(settings.brightness, 70, 130, 100) / 100).toFixed(2));
+  root.style.setProperty("--video-contrast", (clampSetting(settings.contrast, 70, 130, 100) / 100).toFixed(2));
+}
+function applyAudioSettings() {
+  const volume = currentVolume();
+  const muted = currentMuted();
+  const rate = clampSetting(settings.speed, 0.5, 2, 1);
+  if (nativeAudio) {
+    nativeAudio.volume = volume / 100;
+    nativeAudio.muted = muted;
+    nativeAudio.playbackRate = rate;
+  }
+  if (apiReady && ytPlayer) {
+    try {
+      ytPlayer.setVolume(volume);
+      ytPlayer.setPlaybackRate(rate);
+      if (muted) ytPlayer.mute();
+      else ytPlayer.unMute();
+    } catch {
+      /* The IFrame player can reject calls before it is ready. */
+    }
+  }
+  renderVolumeControls();
+}
+function setVolume(value) {
+  settings.volume = Math.round(clampSetting(value, 0, 100, 100));
+  if (settings.volume > 0) {
+    lastAudibleVolume = settings.volume;
+    settings.muted = false;
+    autoplayMuted = false;
+  } else {
+    settings.muted = true;
+  }
+  saveSettings();
+  applyAudioSettings();
+  renderSettings();
+}
+function setMuted(muted) {
+  if (!muted && currentVolume() === 0) settings.volume = lastAudibleVolume || 50;
+  if (!muted) {
+    lastAudibleVolume = currentVolume();
+    autoplayMuted = false;
+  }
+  settings.muted = Boolean(muted);
+  saveSettings();
+  applyAudioSettings();
+  renderSettings();
+}
+function toggleMute() {
+  setMuted(!currentMuted());
+}
+function syncThemeSwitches() {
+  $$("[data-theme-choice]").forEach((button) => {
+    const active = button.dataset.themeChoice === settings.theme;
+    button.classList.toggle("active", active);
+    button.setAttribute("aria-pressed", active ? "true" : "false");
+  });
+}
+function renderSettings() {
+  const setValue = (selector, value) => {
+    const element = $(selector);
+    if (element && document.activeElement !== element) element.value = String(value);
+  };
+  const setText = (selector, value) => {
+    const element = $(selector);
+    if (element) element.textContent = value;
+  };
+  setValue("#glass-range", clampSetting(settings.glass, 0, 100, 55));
+  setValue("#ui-scale-range", clampSetting(settings.uiScale, 85, 120, 100));
+  setValue("#speed-range", clampSetting(settings.speed, 0.5, 2, 1));
+  setValue("#brightness-range", clampSetting(settings.brightness, 70, 130, 100));
+  setValue("#contrast-range", clampSetting(settings.contrast, 70, 130, 100));
+  setText("#glass-value", `${Math.round(clampSetting(settings.glass, 0, 100, 55))}%`);
+  setText("#ui-scale-value", `${Math.round(clampSetting(settings.uiScale, 85, 120, 100))}%`);
+  setText("#speed-value", `${Number(clampSetting(settings.speed, 0.5, 2, 1))}×`);
+  setText("#brightness-value", `${Math.round(clampSetting(settings.brightness, 70, 130, 100))}%`);
+  setText("#contrast-value", `${Math.round(clampSetting(settings.contrast, 70, 130, 100))}%`);
+  const reduceMotion = $("#reduce-motion-toggle");
+  if (reduceMotion) reduceMotion.checked = Boolean(settings.reduceMotion);
+  syncThemeSwitches();
+}
+function applySettings() {
+  applyGlassSettings();
+  applyUiSettings();
+  applyAudioSettings();
+  renderSettings();
+}
+function chooseTheme(choice) {
+  if (!["light", "dark", "system"].includes(choice)) return;
+  settings.theme = choice;
+  saveSettings();
+  applySettings();
+  syncTelegramTheme?.();
+}
+function updateNumericSetting(key, value, min, max) {
+  settings[key] = clampSetting(value, min, max, DEFAULT_SETTINGS[key]);
+  saveSettings();
+  applySettings();
+}
+function resetSettings() {
+  settings = { ...DEFAULT_SETTINGS };
+  autoplayMuted = false;
+  saveSettings();
+  applySettings();
+  syncTelegramTheme?.();
+  notify("Налаштування скинуто до стандартних.");
+}
+function setVolumePanel(open) {
+  const panel = $("#volume-panel");
+  if (!panel) return;
+  panel.hidden = !open;
+  renderVolumeControls();
+}
+function toggleVolumePanel() {
+  const panel = $("#volume-panel");
+  setVolumePanel(Boolean(panel?.hidden));
+}
+function openSettings() {
+  const dialog = $("#settings-dialog");
+  renderSettings();
+  if (dialog && !dialog.open) dialog.showModal();
+}
+function closeSettings() {
+  const dialog = $("#settings-dialog");
+  if (dialog?.open) dialog.close();
+}
+let introCoverTimer = null;
+function startIntroCover() {
+  const stage = $("#player-stage");
+  if (!stage) return;
+  stage.classList.add("is-intro");
+  clearTimeout(introCoverTimer);
+  introCoverTimer = setTimeout(() => stage.classList.remove("is-intro"), 2600);
+}
+function scheduleMutedAutoplayFallback(id) {
+  clearTimeout(autoplayFallbackTimer);
+  autoplayFallbackTimer = setTimeout(() => {
+    if (directAudioMode || !apiReady || !ytPlayer || currentId !== id || playbackPausedByUser) return;
+    let state;
+    try {
+      state = ytPlayer.getPlayerState();
+    } catch {
+      return;
+    }
+    if (state === 1 || state === 2 || state === 3) return;
+    autoplayMuted = true;
+    try {
+      ytPlayer.mute();
+      ytPlayer.playVideo();
+    } catch {
+      return;
+    }
+    playbackMessage = "Браузер дозволив відтворення без звуку. Увімкни звук кнопкою 🔊.";
+    applyAudioSettings();
+    renderPlayer();
+  }, 1400);
+}
 let state;
 if (apiContext)
   state = { playlists: [], tracks: {}, favorites: [], recent: [], queue: [], vibe: null };
@@ -133,7 +352,8 @@ const tr = (key) => window.LunaI18n?.t?.(key) || key;
 if (telegram) {
   initializeTelegramWebApp(telegram);
 }
-applyTelegramTheme(telegram);
+syncTelegramTheme = applyTelegramTheme(telegram, resolveThemePreference);
+applySettings();
 function haptic(kind = "light") {
   bridgeHaptic(telegram, kind);
 }
@@ -170,6 +390,8 @@ function fallbackNativeAudioToYouTube() {
   if (apiReady && ytPlayer) {
     loadedVideoId = currentId;
     ytPlayer.loadVideoById(currentId);
+    applyAudioSettings();
+    scheduleMutedAutoplayFallback(currentId);
   } else if (window["YT"]?.Player) {
     initializeYouTubePlayer();
   } else if (!document.querySelector('script[data-youtube-iframe-api]')) {
@@ -770,34 +992,56 @@ function renderDetail() {
     `<div class="playlist-hero">${cover(p)}<div><div class="eyebrow">${p.sourceId ? "YOUTUBE · СИНХРОНІЗОВАНИЙ" : "ТВОЯ ДОБІРКА"}</div><h1>${esc(p.name)}</h1><p>${tracks.length} трек${tracks.length === 1 ? "" : "и"} · Створено ${new Date(p.created).toLocaleDateString("uk-UA")}</p>${p.sourceId ? `<p>Синхронізація: <b class="sync-state ${esc(p.syncStatus || "")}">${syncLabel}</b> · Остання: ${p.lastSync ? new Date(p.lastSync).toLocaleString("uk-UA") : "ще не виконувалась"}</p>` : ""}${metadataNote ? `<p>${metadataNote}</p>` : ""}</div></div><div class="track-list">${trackRows(tracks, tracks, p.itemIds || null) || empty("У цьому плейлисті ще немає композицій. Додай трек за посиланням YouTube.")}</div>`;
 }
 function renderVolumeControls() {
-  const nativeMode = Boolean(directAudioMode && nativeAudio),
-    available = nativeMode || Boolean(apiReady && ytPlayer),
-    muted = nativeMode
-      ? nativeAudio.muted
-      : apiReady && ytPlayer
-        ? ytPlayer.isMuted()
-        : null;
+  const available = Boolean((directAudioMode && nativeAudio) || (apiReady && ytPlayer));
+  const muted = currentMuted();
+  const volume = currentVolume();
   $$("[data-player-action=volume]").forEach((button) => {
     const compact = button.id === "volume-toggle";
-    button.textContent = !available
-      ? "◖ Звук"
-      : muted
-        ? compact
-          ? "🔇"
-          : "🔇 Увімкнути звук"
-        : compact
-          ? "🔊"
-          : "🔊 Вимкнути звук";
-    button.setAttribute(
-      "aria-label",
-      !available
-        ? "Керування звуком"
-        : muted
-          ? "Увімкнути звук"
-          : "Вимкнути звук",
-    );
+    button.textContent = muted
+      ? compact
+        ? "🔇"
+        : "🔇 Увімкнути звук"
+      : compact
+        ? "🔊"
+        : "🔊 Вимкнути звук";
+    button.setAttribute("aria-label", muted ? "Увімкнути звук" : "Вимкнути звук");
+    button.setAttribute("aria-expanded", String(Boolean($("#volume-panel") && !$("#volume-panel").hidden)));
     button.classList.toggle("on", available && !muted);
   });
+  for (const selector of ["#volume-mute", "#settings-mute"]) {
+    const button = $(selector);
+    if (!button) continue;
+    button.textContent = muted ? "🔇" : "🔊";
+    button.setAttribute("aria-label", muted ? "Увімкнути звук" : "Вимкнути звук");
+    button.classList.toggle("is-muted", muted);
+  }
+  for (const selector of ["#volume-range", "#settings-volume-range"]) {
+    const input = $(selector);
+    if (input && document.activeElement !== input) input.value = String(volume);
+  }
+  const value = `${Math.round(volume)}%`;
+  for (const selector of ["#volume-value", "#settings-volume-value"]) {
+    const output = $(selector);
+    if (output) output.textContent = value;
+  }
+}
+function updatePlayerPoster(track) {
+  const image = $("#player-poster-image");
+  const fallback = $("#player-poster .player-poster-fallback");
+  if (!image || !fallback) return;
+  const source = thumbnailMarkup(track);
+  if (track && source.startsWith("<img")) {
+    const match = source.match(/src="([^"]+)"/);
+    if (match) {
+      if (image.getAttribute("src") !== match[1]) image.src = match[1];
+      image.hidden = false;
+      fallback.hidden = true;
+      return;
+    }
+  }
+  image.removeAttribute("src");
+  image.hidden = true;
+  fallback.hidden = false;
 }
 function renderPlayer() {
   const t = state.tracks[currentId],
@@ -807,6 +1051,8 @@ function renderPlayer() {
       (directAudioMode && nativeAudio && !nativeAudio.paused) ||
         (apiReady && ytPlayer && ytPlayer.getPlayerState() === 1),
     );
+  $("#player-stage")?.classList.toggle("is-playing", isPlaying);
+  updatePlayerPoster(t);
   if (stageToggle)
     stageToggle.textContent = isPlaying ? "Ⅱ Призупинити" : "▶ Відтворити";
   const miniToggle = $("#player-toggle");
@@ -956,11 +1202,13 @@ function updateMediaSession() {
   };
   safeSet("play", () => {
     haptic();
+    playbackPausedByUser = false;
     if (directAudioMode && nativeAudio) playNativeAudio();
     else if (ytPlayer && loadedVideoId === currentId) ytPlayer.playVideo();
   });
   safeSet("pause", () => {
     haptic();
+    playbackPausedByUser = true;
     if (directAudioMode && nativeAudio) {
       nativeAudioPlayIntent = false;
       nativeAudio.pause();
@@ -1421,23 +1669,7 @@ function addCurrentToPlaylist() {
 }
 function runPlayerAction(action) {
   if (action === "volume") {
-    if (directAudioMode && nativeAudio) {
-      nativeAudio.muted = !nativeAudio.muted;
-      playbackMessage = nativeAudio.muted ? "Звук вимкнено." : "Звук увімкнено.";
-      renderPlayer();
-      return;
-    }
-    if (!apiReady || !ytPlayer) {
-      playbackMessage =
-        "Звук буде доступний після завантаження YouTube-плеєра.";
-      renderPlayer();
-      return;
-    }
-    const muted = togglePlayerAudio(ytPlayer);
-    playbackMessage = muted
-      ? "Звук вимкнено."
-      : "Звук увімкнено на YouTube-плеєрі.";
-    renderPlayer();
+    toggleVolumePanel();
     return;
   }
   if (action === "favorite") {
@@ -1484,16 +1716,24 @@ function runPlayerAction(action) {
       return;
     }
     if (directAudioMode && nativeAudio) {
-      if (nativeAudio.paused) playNativeAudio();
-      else {
+      if (nativeAudio.paused) {
+        playbackPausedByUser = false;
+        playNativeAudio();
+      } else {
+        playbackPausedByUser = true;
         nativeAudioPlayIntent = false;
         nativeAudio.pause();
       }
-    } else if (ytPlayer.getPlayerState() === 1) ytPlayer.pauseVideo();
-    else if (loadedVideoId === currentId) ytPlayer.playVideo();
-    else {
-      loadedVideoId = currentId;
-      ytPlayer.loadVideoById(currentId);
+    } else if (ytPlayer.getPlayerState() === 1) {
+      playbackPausedByUser = true;
+      ytPlayer.pauseVideo();
+    } else {
+      playbackPausedByUser = false;
+      if (loadedVideoId === currentId) ytPlayer.playVideo();
+      else {
+        loadedVideoId = currentId;
+        ytPlayer.loadVideoById(currentId);
+      }
     }
   }
 }
@@ -1531,8 +1771,11 @@ function loadQueueIndex(index) {
   updateMediaSession();
   lastRecordedTrackId = null;
   autoplayRequested = true;
+  playbackPausedByUser = false;
+  autoplayMuted = false;
   playbackMessage = (directAudioMode && nativeAudio) || apiReady ? "" : "Завантажуємо офіційний YouTube плеєр…";
   render();
+  startIntroCover();
   showView("player");
   if (directAudioMode && nativeAudio) {
     const initData = telegram?.initData?.trim();
@@ -1554,10 +1797,13 @@ function loadQueueIndex(index) {
     if (!sameStream) nativeAudio.src = streamUrl;
     if (!sameStream || nativeAudio.error) nativeAudio.load();
     playNativeAudio();
+    applyAudioSettings();
     updateMediaSession();
   } else if (apiReady) {
     loadedVideoId = id;
     ytPlayer.loadVideoById(id);
+    applyAudioSettings();
+    scheduleMutedAutoplayFallback(id);
   }
 }
 function playTrack(id, contextIds = null, isVibe = false) {
@@ -1862,6 +2108,30 @@ document.addEventListener("click", (e) => {
     if (t.dataset.view === "library") renderLibrary();
     return;
   }
+  if (t.dataset.themeChoice) {
+    chooseTheme(t.dataset.themeChoice);
+    return;
+  }
+  if (t.id === "settings-open") {
+    openSettings();
+    return;
+  }
+  if (t.dataset.closeSettings !== undefined) {
+    closeSettings();
+    return;
+  }
+  if (t.dataset.resetSettings !== undefined) {
+    resetSettings();
+    return;
+  }
+  if (t.id === "volume-close") {
+    setVolumePanel(false);
+    return;
+  }
+  if (t.id === "volume-mute" || t.id === "settings-mute") {
+    toggleMute();
+    return;
+  }
   if (t.dataset.playerAction) {
     runPlayerAction(t.dataset.playerAction);
     return;
@@ -2003,16 +2273,24 @@ document.addEventListener("click", (e) => {
       return;
     }
     if (directAudioMode && nativeAudio) {
-      if (nativeAudio.paused) playNativeAudio();
-      else {
+      if (nativeAudio.paused) {
+        playbackPausedByUser = false;
+        playNativeAudio();
+      } else {
+        playbackPausedByUser = true;
         nativeAudioPlayIntent = false;
         nativeAudio.pause();
       }
-    } else if (ytPlayer.getPlayerState() === 1) ytPlayer.pauseVideo();
-    else if (loadedVideoId === currentId) ytPlayer.playVideo();
-    else {
-      loadedVideoId = currentId;
-      ytPlayer.loadVideoById(currentId);
+    } else if (ytPlayer.getPlayerState() === 1) {
+      playbackPausedByUser = true;
+      ytPlayer.pauseVideo();
+    } else {
+      playbackPausedByUser = false;
+      if (loadedVideoId === currentId) ytPlayer.playVideo();
+      else {
+        loadedVideoId = currentId;
+        ytPlayer.loadVideoById(currentId);
+      }
     }
     return;
   }
@@ -2051,6 +2329,36 @@ $("#music-search-form").addEventListener("submit", (event) => {
 });
 $("#music-search-playlist").addEventListener("change", renderMusicSearch);
 window.addEventListener("luna:lang", renderMusicSearch);
+const bindRange = (selector, key, min, max) => {
+  const input = $(selector);
+  if (!input) return;
+  input.addEventListener("input", () => updateNumericSetting(key, input.value, min, max));
+};
+bindRange("#glass-range", "glass", 0, 100);
+bindRange("#ui-scale-range", "uiScale", 85, 120);
+bindRange("#speed-range", "speed", 0.5, 2);
+bindRange("#brightness-range", "brightness", 70, 130);
+bindRange("#contrast-range", "contrast", 70, 130);
+$("#volume-range")?.addEventListener("input", (event) => setVolume(event.target.value));
+$("#settings-volume-range")?.addEventListener("input", (event) => setVolume(event.target.value));
+$("#reduce-motion-toggle")?.addEventListener("change", (event) => {
+  settings.reduceMotion = Boolean(event.target.checked);
+  saveSettings();
+  applySettings();
+});
+$("#settings-dialog")?.addEventListener("click", (event) => {
+  if (event.target === $("#settings-dialog")) closeSettings();
+});
+document.addEventListener("click", (event) => {
+  const panel = $("#volume-panel");
+  if (!panel || panel.hidden) return;
+  if (panel.contains(event.target) || event.target.closest("[data-player-action=volume]")) return;
+  setVolumePanel(false);
+});
+document.addEventListener("keydown", (event) => {
+  if (event.key !== "Escape") return;
+  if ($("#volume-panel") && !$("#volume-panel").hidden) setVolumePanel(false);
+});
 function initializeYouTubePlayer() {
   const youtubeApi = window["YT"];
   if (ytPlayer || !youtubeApi?.Player) return;
@@ -2058,10 +2366,11 @@ function initializeYouTubePlayer() {
   ytPlayer = new youtubeApi.Player("youtube-player", {
     width: 1280,
     height: 720,
-    playerVars: { playsinline: 1, origin: location.origin, controls: 1 },
+    playerVars: { playsinline: 1, origin: location.origin, controls: 0, modestbranding: 1, rel: 0, disablekb: 1, fs: 0, iv_load_policy: 3, cc_load_policy: 0 },
     events: {
       onReady: () => {
         apiReady = true;
+        applyAudioSettings();
         if (currentId) {
           loadedVideoId = currentId;
           if (directAudioMode) {
@@ -2070,11 +2379,13 @@ function initializeYouTubePlayer() {
           } else if (autoplayRequested) {
             ytPlayer.loadVideoById(currentId);
             playbackMessage = "Запускаємо обраний плейлист…";
+            scheduleMutedAutoplayFallback(currentId);
           } else {
             ytPlayer.cueVideoById(currentId);
             playbackMessage = "Відео готове. Натисни ▶, щоб почати відтворення.";
           }
           autoplayRequested = false;
+          applyAudioSettings();
           renderPlayer();
         }
         setInterval(() => {
@@ -2098,24 +2409,37 @@ function initializeYouTubePlayer() {
         if (e.data === youtubeApi.PlayerState.ENDED) step(1, "ended");
         if (e.data === youtubeApi.PlayerState.PLAYING) {
           $("#player-toggle").textContent = "Ⅱ";
-          playbackMessage = "Відтворюється через офіційний YouTube-плеєр.";
+          $("#player-stage")?.classList.add("is-playing");
+          playbackMessage = autoplayMuted
+            ? "Відтворюємо без звуку. Увімкни звук кнопкою 🔊."
+            : "Відтворюється через офіційний YouTube-плеєр.";
           updateMediaSession();
           renderPlayer();
           if (currentId) recordPlayback(currentId);
         } else if (e.data === youtubeApi.PlayerState.PAUSED) {
           $("#player-toggle").textContent = "▶";
+          $("#player-stage")?.classList.remove("is-playing");
           playbackMessage = "Відео на паузі.";
           updateMediaSession();
           renderPlayer();
         } else if (e.data === youtubeApi.PlayerState.ENDED) {
           $("#player-toggle").textContent = "▶";
+          $("#player-stage")?.classList.remove("is-playing");
           updateMediaSession();
         }
       },
       onError: (e) => handlePlayerError(e.data),
       onAutoplayBlocked: () => {
+        autoplayMuted = true;
+        try {
+          ytPlayer.mute();
+          ytPlayer.playVideo();
+        } catch {
+          /* The player may already be disposing. */
+        }
         playbackMessage =
-          "Браузер заблокував запуск. Натисни ▶ у плеєрі, щоб відтворити відео.";
+          "Браузер дозволив відтворення без звуку. Увімкни звук кнопкою 🔊.";
+        applyAudioSettings();
         renderPlayer();
       },
     },
@@ -2169,10 +2493,12 @@ setInterval(() => {
 }, 1000);
 document.addEventListener("error", (event) => {
   if (!(event.target instanceof HTMLImageElement)) return;
-  const cover = event.target.closest(".track-cover, .mini-cover");
+  const cover = event.target.closest(".track-cover, .mini-cover, .player-poster");
   if (cover) {
     cover.classList.add("image-fallback");
     event.target.remove();
+    const fallback = cover.querySelector(".player-poster-fallback");
+    if (fallback) fallback.hidden = false;
   }
 }, true);
 function syncTelegramViewport() {
