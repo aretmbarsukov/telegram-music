@@ -15,9 +15,6 @@ export function initializeTelegramWebApp(webApp, doc = document) {
   if (webApp) {
     try { webApp.ready?.(); } catch { /* Older clients. */ }
     try { webApp.expand?.(); } catch { /* Older clients. */ }
-    // Telegram Desktop / Web: the player is a fixed-layout desktop app, so keep
-    // the page from being dragged closed and keep the closing confirmation off.
-    try { webApp.disableVerticalSwipes?.(); } catch { /* Mobile-only API. */ }
     root.dataset.platform = String(webApp.platform || 'unknown');
     try {
       webApp.onEvent?.('viewportChanged', syncViewport);
@@ -59,8 +56,4 @@ export function applyTelegramTheme(webApp, resolveScheme, win = window) {
     media?.removeEventListener?.('change', sync);
   };
   return { sync, dispose };
-}
-
-export function haptic(webApp, kind = 'light') {
-  try { webApp?.HapticFeedback?.impactOccurred?.(kind); } catch { /* Optional. */ }
 }

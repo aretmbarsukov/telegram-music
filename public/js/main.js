@@ -8,7 +8,7 @@ import { PlayerQueue } from './player-queue.js';
 import { createStreamResolver } from './stream-resolver.js';
 import { AudioEngine } from './audio-engine.js';
 import { bindPlaybackShortcuts } from './keyboard.js';
-import { initializeTelegramWebApp, applyTelegramTheme, haptic as bridgeHaptic } from './telegram-bridge.js';
+import { initializeTelegramWebApp, applyTelegramTheme } from './telegram-bridge.js';
 import { createApiClient } from './api.js';
 import { escapeHtml as esc, formatDuration, formatTime, paletteFor, parsePlaylistId, parseVideoId, safeThumbnail } from './format.js';
 
@@ -25,7 +25,6 @@ const tr = (key, vars) => {
   if (vars) for (const [name, value] of Object.entries(vars)) text = text.replaceAll(`{${name}}`, String(value));
   return text;
 };
-const haptic = kind => bridgeHaptic(telegram, kind);
 
 // ---------- settings ----------
 function loadSettings() {
@@ -281,7 +280,6 @@ function playIds(ids, startId, context) {
     notify(tr('nothingToPlay'));
     return;
   }
-  haptic();
   const first = queue.load(playable, { startId: playable.includes(startId) ? startId : null, context });
   startTrack(first);
 }
@@ -363,8 +361,7 @@ async function toggleFavorite(id) {
   try {
     await api(`/api/favorites/${encodeURIComponent(id)}`, { method: wasFavorite ? 'DELETE' : 'POST' });
     state.favorites = wasFavorite ? state.favorites.filter(item => item !== id) : [id, ...state.favorites];
-    haptic();
-    renderNowPlaying();
+      renderNowPlaying();
     renderView();
   } catch (error) {
     notify(tr('favoriteFailed', { message: error.message }));
