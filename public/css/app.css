@@ -25,7 +25,7 @@ button:disabled { cursor: default; opacity: .45; }
   grid-template-rows: minmax(0, 1fr) var(--player-height);
   grid-template-areas: "sidebar main queue" "player player player";
   gap: var(--gap);
-  padding: var(--gap) var(--gap) 0;
+  padding: calc(var(--gap) + var(--safe-top)) calc(var(--gap) + var(--safe-right)) var(--safe-bottom) calc(var(--gap) + var(--safe-left));
 }
 .sidebar { grid-area: sidebar; display: flex; flex-direction: column; gap: var(--gap); min-height: 0; }
 .main { grid-area: main; position: relative; display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--color-panel); border-radius: var(--radius-lg); overflow: hidden; }
@@ -255,6 +255,110 @@ button:disabled { cursor: default; opacity: .45; }
 /* Off-screen stage for the YouTube player (driven by the player bar). */
 .yt-player { position: fixed; left: -10000px; top: 0; width: 200px; height: 200px; overflow: hidden; pointer-events: none; }
 
+/* ---------- player placement (Settings → mini-player) ----------
+   bottom-docked is the default grid above. The other modes only change the grid,
+   so content is never covered: the scroll views simply get the remaining space. */
+:root[data-mini-player="top-docked"] .app {
+  grid-template-rows: var(--player-height) minmax(0, 1fr);
+  grid-template-areas: "player player player" "sidebar main queue";
+  padding: calc(var(--gap) + var(--safe-top)) calc(var(--gap) + var(--safe-right)) calc(var(--gap) + var(--safe-bottom)) calc(var(--gap) + var(--safe-left));
+}
+:root[data-mini-player="top-docked"] .toast { bottom: calc(var(--gap) * 3 + var(--safe-bottom)); }
+:root[data-mini-player="nav-integrated"] .app,
+:root[data-mini-player="floating"] .app {
+  grid-template-rows: minmax(0, 1fr);
+  grid-template-areas: "sidebar main queue";
+  padding-bottom: calc(var(--gap) + var(--safe-bottom));
+}
+:root[data-mini-player="nav-integrated"] .toast,
+:root[data-mini-player="floating"] .toast { bottom: calc(var(--gap) * 3 + var(--safe-bottom)); }
+/* Floating: lists can always scroll out from under the pill. */
+:root[data-mini-player="floating"] .main-scroll,
+:root[data-mini-player="floating"] .queue-body,
+:root[data-mini-player="floating"] .sidebar-playlists { padding-bottom: var(--mini-clearance, 0px); }
+:root[data-mini-player="floating"] .toast { bottom: calc(var(--mini-clearance, 0px) + var(--safe-bottom)); }
+.mini-slot:empty { display: none; }
+.safe-probe { position: fixed; visibility: hidden; pointer-events: none; width: 0; height: 0; padding: var(--safe-top) var(--safe-right) var(--safe-bottom) var(--safe-left); }
+
+/* ---------- mini-player ---------- */
+.mini-player {
+  position: relative; display: flex; align-items: center; gap: 4px; min-width: 0; overflow: hidden;
+  height: var(--mini-height); padding: 0 6px 0 8px; border-radius: var(--radius-lg);
+  background: var(--color-panel-raised); color: var(--color-text);
+}
+.mini-progress { position: absolute; left: 0; right: 0; bottom: 0; height: 3px; background: var(--color-active); }
+.mini-progress i { display: block; height: 100%; background: var(--color-accent-strong); transform: scaleX(0); transform-origin: left; transition: transform .25s linear; will-change: transform; }
+.mini-player[data-state="loading"] .mini-progress i { animation: pulse 1s ease-in-out infinite; }
+.mini-open { display: flex; align-items: center; gap: 10px; flex: 1; min-width: 0; min-height: 44px; padding: 4px; border: 0; border-radius: var(--radius-md); background: none; text-align: left; }
+.mini-open:hover:not(:disabled) { background: var(--color-hover); }
+.mini-open:disabled { opacity: 1; }
+.art-mini { width: 44px; height: 44px; border-radius: var(--radius-sm); font-size: 16px; }
+.mini-text { display: grid; min-width: 0; }
+.mini-text b, .mini-text small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mini-text b { font-size: 13px; }
+.mini-text small { color: var(--color-muted); font-size: 12px; }
+.mini-controls { display: flex; align-items: center; flex: none; }
+/* 44 × 44 px targets for play/pause and skip. */
+.mini-button { display: grid; place-items: center; width: 44px; height: 44px; padding: 0; border: 0; border-radius: 50%; background: none; color: var(--color-muted); font-size: 16px; }
+.mini-button:hover:not(:disabled) { color: var(--color-text); background: var(--color-hover); }
+.mini-play { background: var(--color-text); color: var(--color-bg); font-size: 14px; }
+.mini-play:hover:not(:disabled) { background: var(--color-text); color: var(--color-bg); transform: scale(1.05); }
+.mini-play.is-loading { animation: pulse 1s ease-in-out infinite; }
+
+/* In the sidebar: a card between the navigation and the library. */
+.mini-slot .mini-player { flex: none; flex-wrap: wrap; height: auto; padding: 8px 8px 11px; background: var(--color-panel); }
+.mini-slot .mini-open { flex-basis: 100%; }
+.mini-slot .mini-controls { flex: 1; justify-content: center; gap: 8px; }
+
+/* Floating pill: positioned with a transform only, snapped to a side on drop. */
+:root[data-mini-player="floating"] .mini-player {
+  position: fixed; left: 0; top: 0; z-index: 25; width: min(var(--mini-width), calc(100vw - 24px));
+  border-radius: var(--radius-pill); padding-left: 6px; border: 1px solid var(--color-line); box-shadow: var(--shadow-lg);
+  touch-action: none; user-select: none; cursor: grab;
+  transition: transform .22s cubic-bezier(.2, .8, .2, 1), opacity .15s;
+}
+:root[data-mini-player="floating"] .mini-player .mini-open { border-radius: var(--radius-pill); }
+:root[data-mini-player="floating"] .mini-player .art-mini { border-radius: 50%; }
+:root[data-mini-player="floating"] .mini-player .mini-progress { left: 24px; right: 24px; border-radius: 2px; }
+.mini-player.is-dragging { transition: none; cursor: grabbing; will-change: transform; }
+:root.full-player-open[data-mini-player="floating"] .mini-player { opacity: 0; pointer-events: none; }
+
+/* ---------- full player (opened from the mini-player or the bar's track info) ---------- */
+.now-open { display: flex; align-items: center; gap: 12px; min-width: 0; padding: 4px; margin: -4px; border: 0; border-radius: var(--radius-md); background: none; text-align: left; }
+.now-open:hover { background: var(--color-hover); }
+.full-player {
+  position: absolute; inset: 0; z-index: 8; display: flex; flex-direction: column; overflow-y: auto;
+  background: linear-gradient(180deg, color-mix(in srgb, var(--color-accent) 30%, var(--color-panel)), var(--color-panel) 70%);
+  animation: full-in .22s cubic-bezier(.2, .8, .2, 1);
+}
+@keyframes full-in { from { transform: translateY(24px); opacity: 0; } }
+.full-head { display: flex; align-items: center; justify-content: space-between; padding: 12px 16px; }
+.full-head-spacer { width: 44px; }
+.full-body { flex: 1; display: grid; justify-items: center; align-content: center; gap: 18px; width: min(560px, 100%); margin: 0 auto; padding: 8px 24px 32px; }
+.full-art .art-full, .art-full { width: min(340px, 42vh, 70vw); aspect-ratio: 1; height: auto; border-radius: var(--radius-lg); font-size: 72px; box-shadow: var(--shadow-lg); }
+.full-meta { text-align: center; max-width: 100%; }
+.full-title { margin: 0 0 4px; font-size: 24px; letter-spacing: -.02em; overflow-wrap: anywhere; }
+.full-channel { margin: 0; color: var(--color-muted); font-weight: 600; }
+.full-progress { max-width: 100%; }
+.full-transport { gap: 16px; }
+.play-toggle.big { width: 64px; height: 64px; font-size: 22px; }
+.full-extras { display: flex; align-items: center; gap: 8px; }
+
+/* ---------- settings: layout picker ---------- */
+.layout-picker { display: grid; gap: 8px; margin: 0; padding: 0; border: 0; }
+.layout-option { display: flex; align-items: center; gap: 14px; min-height: 56px; padding: 10px 12px; border: 1px solid var(--color-line); border-radius: var(--radius-md); cursor: pointer; }
+.layout-option:hover { background: var(--color-hover); }
+.layout-option:has(input:checked) { border-color: var(--color-accent); background: color-mix(in srgb, var(--color-accent) 12%, transparent); }
+.layout-option input { width: 18px; height: 18px; margin: 0; accent-color: var(--color-accent); flex: none; }
+.layout-text { display: grid; min-width: 0; }
+.layout-text small { color: var(--color-muted); }
+.layout-preview { position: relative; flex: none; width: 52px; height: 36px; border-radius: 6px; border: 1px solid var(--color-line); background: var(--color-panel); overflow: hidden; }
+.layout-preview i { position: absolute; background: var(--color-accent); border-radius: 2px; }
+.layout-bottom-docked i { left: 3px; right: 3px; bottom: 3px; height: 7px; }
+.layout-top-docked i { left: 3px; right: 3px; top: 3px; height: 7px; }
+.layout-nav-integrated i { left: 3px; top: 10px; width: 14px; height: 12px; }
+.layout-floating i { right: 4px; bottom: 5px; width: 22px; height: 8px; border-radius: 4px; }
+
 /* ---------- modal & toast ---------- */
 .modal { width: min(460px, calc(100vw - 32px)); padding: 24px; border: 1px solid var(--color-line); border-radius: var(--radius-lg); background: var(--color-panel-raised); color: var(--color-text); box-shadow: var(--shadow-lg); }
 .modal::backdrop { background: rgba(0, 0, 0, .55); }
@@ -273,7 +377,11 @@ button:disabled { cursor: default; opacity: .45; }
   :root { --sidebar-width: 240px; }
   /* The queue floats over the main view instead of squeezing it. */
   .app { grid-template-columns: var(--sidebar-width) minmax(0, 1fr); grid-template-areas: "sidebar main" "player player"; }
-  .queue-pane { position: fixed; z-index: 20; right: var(--gap); top: var(--gap); bottom: calc(var(--player-height) + var(--gap)); box-shadow: var(--shadow-lg); border: 1px solid var(--color-line); }
+  .queue-pane { position: fixed; z-index: 20; right: calc(var(--gap) + var(--safe-right)); top: calc(var(--gap) + var(--safe-top)); bottom: calc(var(--player-height) + var(--gap) + var(--safe-bottom)); box-shadow: var(--shadow-lg); border: 1px solid var(--color-line); }
+  :root[data-mini-player="nav-integrated"] .app, :root[data-mini-player="floating"] .app { grid-template-areas: "sidebar main"; }
+  :root[data-mini-player="top-docked"] .app { grid-template-areas: "player player" "sidebar main"; }
+  :root[data-mini-player="top-docked"] .queue-pane { top: calc(var(--player-height) + var(--gap) + var(--safe-top)); bottom: calc(var(--gap) + var(--safe-bottom)); }
+  :root[data-mini-player="nav-integrated"] .queue-pane, :root[data-mini-player="floating"] .queue-pane { bottom: calc(var(--gap) + var(--safe-bottom)); }
 }
 @media (max-width: 1100px) {
   .has-extra .track-head, .has-extra .track-row { grid-template-columns: 32px minmax(180px, 1fr) minmax(100px, .6fr) auto 48px; gap: 12px; }
@@ -286,6 +394,10 @@ button:disabled { cursor: default; opacity: .45; }
   .nav-link, .import-button, .side-playlist { justify-content: center; padding: 10px 0; }
   .brand { justify-content: center; padding: 8px 0 12px; }
   .nav-panel, .library-panel { padding: 8px 6px; }
+  /* Icon rail: the sidebar mini-player stacks art and the play button. */
+  .mini-slot .mini-player { flex-direction: column; flex-wrap: nowrap; padding: 6px 0 9px; gap: 2px; }
+  .mini-slot .mini-text, .mini-slot .mini-button:not(.mini-play) { display: none; }
+  .mini-slot .mini-open { flex-basis: auto; justify-content: center; }
   .track-head, .track-row, .has-extra .track-head, .has-extra .track-row { grid-template-columns: 32px minmax(0, 1fr) auto 48px; }
   .col-extra, .has-extra .track-head > :nth-child(3) { display: none; }
   .account { display: none; }

@@ -1,5 +1,14 @@
 # Handoff — 2026-12-12
 
+## Configurable mini-player — 2026-12-12
+
+- Owner spec (written mobile-style) adapted to the desktop-only Mini App. New `public/js/mini-player.js`: four positions (`bottom-docked` default = the existing full player bar, `top-docked` = the same bar above sidebar and main, `nav-integrated` = compact card in the sidebar under the navigation, `floating` = draggable pill that snaps to the left/right edge), bounds/snap math and a pointer-drag binding (transform-only moves, rAF-batched, size read once per drag, click after a drag is swallowed).
+- Settings: ⚙ button in the top bar opens a layout picker; the choice applies immediately and is saved in `luna:settings-v1` (`miniPlayer`, `miniFloating: { side, y }` where `y` is a 0–1 ratio so the pill keeps its place after resizes).
+- Layout: docked/sidebar modes change the CSS grid, so nothing is covered. Floating sets `--mini-clearance` as bottom padding on the main view, queue and sidebar lists. Safe areas: `--safe-*` combine `env(safe-area-inset-*)` with Telegram `safeAreaInset` + `contentSafeAreaInset` (bridge listens to `safeAreaChanged`/`contentSafeAreaChanged`); the pill is re-clamped on resize, `visualViewport` resize and Telegram `viewportChanged`.
+- Full player: clicking the track info (bar or mini-player) opens a "Now playing" panel over the main view with seek, shuffle/repeat, like, queue and volume; ⌄, Escape or Telegram's Back button folds it. This is the desktop replacement for the spec's swipe-down gesture. Mini controls are 44×44 px.
+- Media keys (`media-keys.js`) are untouched. No mobile background hacks were added.
+- Verified: `npm test` (108), lint; headless Chromium against `npm run dev:demo` with a stubbed `YT`: all four modes, drag + snap + offscreen clamp, persistence after reload, Esc, 860 px icon rail. Not tested inside Telegram Desktop.
+
 ## Desktop media keys — 2026-12-12
 
 - Owner report: headset buttons and the Windows media overlay could pause but not skip. The YouTube iframe alone only exposes play/pause.

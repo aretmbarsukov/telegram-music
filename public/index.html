@@ -8,8 +8,8 @@
   <script src="https://telegram.org/js/telegram-web-app.js"></script>
   <script src="/js/theme-boot.js?v=3"></script>
   <link rel="preconnect" href="https://i.ytimg.com">
-  <link rel="stylesheet" href="css/tokens.css?v=12">
-  <link rel="stylesheet" href="css/app.css?v=19">
+  <link rel="stylesheet" href="css/tokens.css?v=13">
+  <link rel="stylesheet" href="css/app.css?v=20">
 </head>
 <body>
   <div class="app" id="app">
@@ -20,6 +20,7 @@
         <a class="nav-link" data-nav="vibe" href="#/vibe"><span class="nav-icon" aria-hidden="true">✦</span><span class="nav-label" data-i18n="myVibe">Мой вайб</span></a>
         <a class="nav-link" data-nav="search" href="#/search"><span class="nav-icon" aria-hidden="true">⌕</span><span class="nav-label" data-i18n="search">Поиск</span></a>
       </nav>
+      <div class="mini-slot" id="mini-slot"></div>
       <section class="library-panel" aria-labelledby="library-title">
         <div class="library-head">
           <a class="nav-link library-link" data-nav="playlists" href="#/playlists"><span class="nav-icon" aria-hidden="true">▤</span><span class="nav-label" id="library-title" data-i18n="playlists">Плейлисты</span></a>
@@ -48,6 +49,7 @@
             <button type="button" data-action="theme" data-theme="dark" data-i18n-aria="themeDark" aria-label="Тёмная">☾</button>
             <button type="button" data-action="theme" data-theme="system" data-i18n-aria="themeSystem" aria-label="Системная">◐</button>
           </div>
+          <button type="button" class="icon-button" data-action="settings" aria-haspopup="dialog" data-i18n-aria="settings" data-i18n-title="settings" aria-label="Настройки">⚙</button>
           <span class="account" id="account-name"></span>
         </div>
       </header>
@@ -55,6 +57,35 @@
       <div class="main-scroll" id="main-scroll">
         <div id="view" class="view"></div>
       </div>
+      <section class="full-player" id="full-player" aria-labelledby="full-title" hidden>
+        <header class="full-head">
+          <button type="button" class="icon-button big" data-action="close-full-player" data-i18n-aria="minimize" data-i18n-title="minimize" aria-label="Свернуть">⌄</button>
+          <span class="eyebrow" data-i18n="nowPlaying">Сейчас играет</span>
+          <span class="full-head-spacer" aria-hidden="true"></span>
+        </header>
+        <div class="full-body">
+          <div class="full-art" id="full-art"></div>
+          <div class="full-meta"><h2 id="full-title" class="full-title"></h2><p id="full-channel" class="full-channel"></p></div>
+          <div class="progress-row full-progress">
+            <span class="time" data-time="current">0:00</span>
+            <input id="full-seek" class="slider seek" type="range" min="0" max="1" step="1" value="0" disabled data-i18n-aria="seek" aria-label="Перемотка">
+            <span class="time" data-time="total">0:00</span>
+          </div>
+          <div class="transport-buttons full-transport">
+            <button type="button" class="icon-button big" data-action="shuffle" aria-pressed="false" data-i18n-aria="shuffle" data-i18n-title="shuffle" aria-label="Перемешать">⤨</button>
+            <button type="button" class="icon-button big" data-action="previous" data-i18n-aria="previous" data-i18n-title="previous" aria-label="Предыдущий">⏮</button>
+            <button type="button" class="play-toggle big" data-action="toggle" aria-label="Воспроизвести" disabled>▶</button>
+            <button type="button" class="icon-button big" data-action="next" data-i18n-aria="next" data-i18n-title="next" aria-label="Следующий">⏭</button>
+            <button type="button" class="icon-button big" data-action="repeat" data-mode="off" aria-label="Повтор">↻</button>
+          </div>
+          <div class="full-extras">
+            <button type="button" class="icon-button big heart" data-action="favorite-current" aria-label="В избранное">♡</button>
+            <button type="button" class="icon-button big" data-action="queue" aria-expanded="false" aria-controls="queue-pane" data-i18n-aria="queue" data-i18n-title="queue" aria-label="Очередь">☰</button>
+            <button type="button" class="icon-button big" data-action="mute" aria-pressed="false" aria-label="Выключить звук">🔊</button>
+            <input class="slider volume" type="range" min="0" max="100" step="1" value="80" data-i18n-aria="volume" aria-label="Громкость">
+          </div>
+        </div>
+      </section>
     </main>
 
     <aside class="queue-pane" id="queue-pane" aria-labelledby="queue-title" hidden>
@@ -84,10 +115,23 @@
         <input id="volume" class="slider volume" type="range" min="0" max="100" step="1" value="80" data-i18n-aria="volume" aria-label="Громкость">
       </div>
     </footer>
+
+    <div class="mini-player is-empty" id="mini-player" role="region" data-i18n-aria="miniPlayer" aria-label="Мини-плеер" hidden>
+      <div class="mini-progress" aria-hidden="true"><i id="mini-progress-fill"></i></div>
+      <button type="button" class="mini-open" id="mini-open" data-action="open-full-player" data-i18n-title="openPlayer">
+        <span class="art art-mini" id="mini-art" aria-hidden="true">♫</span>
+        <span class="mini-text"><b id="mini-title">—</b><small id="mini-channel"></small></span>
+      </button>
+      <div class="mini-controls">
+        <button type="button" class="mini-button" data-action="previous" data-i18n-aria="previous" data-i18n-title="previous" aria-label="Предыдущий">⏮</button>
+        <button type="button" class="mini-button mini-play" data-action="toggle" aria-label="Воспроизвести" disabled>▶</button>
+        <button type="button" class="mini-button" data-action="next" data-i18n-aria="next" data-i18n-title="next" aria-label="Следующий">⏭</button>
+      </div>
+    </div>
   </div>
   <dialog id="modal" class="modal"><form method="dialog" id="modal-form"><div id="modal-content"></div></form></dialog>
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
-  <script src="i18n.js?v=11"></script>
-  <script type="module" src="/js/main.js?v=23"></script>
+  <script src="i18n.js?v=12"></script>
+  <script type="module" src="/js/main.js?v=24"></script>
 </body>
 </html>

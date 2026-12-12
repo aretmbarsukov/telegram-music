@@ -29,6 +29,13 @@
   --player-height: 88px;
   --gap: 8px;
   --app-height: 100vh;
+  --mini-height: 64px;
+  --mini-width: 360px;
+  /* Device safe area and Telegram's own insets (set by telegram-bridge.js). */
+  --safe-top: max(env(safe-area-inset-top, 0px), var(--tg-safe-top, 0px));
+  --safe-right: max(env(safe-area-inset-right, 0px), var(--tg-safe-right, 0px));
+  --safe-bottom: max(env(safe-area-inset-bottom, 0px), var(--tg-safe-bottom, 0px));
+  --safe-left: max(env(safe-area-inset-left, 0px), var(--tg-safe-left, 0px));
 }
 
 :root[data-theme="light"] {

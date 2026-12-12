@@ -11,14 +11,25 @@ export function initializeTelegramWebApp(webApp, doc = document) {
     const height = Number(webApp?.viewportStableHeight || webApp?.viewportHeight || 0);
     if (height > 0) root.style.setProperty('--app-height', `${Math.round(height)}px`);
     else root.style.removeProperty('--app-height');
+    // Telegram's own insets (Bot API 8.0+): the device safe area plus the
+    // area covered by Telegram's header. CSS combines them with env(safe-area-inset-*).
+    for (const side of ['top', 'right', 'bottom', 'left']) {
+      const inset = Number(webApp?.safeAreaInset?.[side] || 0) + Number(webApp?.contentSafeAreaInset?.[side] || 0);
+      if (inset > 0) root.style.setProperty(`--tg-safe-${side}`, `${Math.round(inset)}px`);
+      else root.style.removeProperty(`--tg-safe-${side}`);
+    }
+    const view = doc.defaultView;
+    if (view?.Event) view.dispatchEvent(new view.Event('luna:viewport'));
   };
   if (webApp) {
     try { webApp.ready?.(); } catch { /* Older clients. */ }
     try { webApp.expand?.(); } catch { /* Older clients. */ }
     root.dataset.platform = String(webApp.platform || 'unknown');
     try {
-      webApp.onEvent?.('viewportChanged', syncViewport);
-      cleanups.push(() => webApp.offEvent?.('viewportChanged', syncViewport));
+      for (const name of ['viewportChanged', 'safeAreaChanged', 'contentSafeAreaChanged']) {
+        webApp.onEvent?.(name, syncViewport);
+        cleanups.push(() => webApp.offEvent?.(name, syncViewport));
+      }
     } catch { /* Optional API. */ }
   }
   syncViewport();
