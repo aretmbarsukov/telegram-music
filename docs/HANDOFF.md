@@ -1,5 +1,12 @@
 # Handoff — 2026-12-12
 
+## Endless My Vibe — 2026-12-12
+
+- Owner request: My Vibe must not stop after a batch; it should keep playing without the listener doing anything.
+- Server: `seedPlan()` orders every seed into tiers (tier 0 = the top seeds, then the remaining artists/channels and keyword pairs, then the regional chart, then `CURATED_QUERIES` genres). Pages concatenate tier rankings, so earlier pages never shift; a tier is loaded only when paging reaches it, and at most 2 tiers may call YouTube per request. Empty YouTube answers are cached as a marker row (`youtubeVideoId = '-'`, `position = -1`). Once every tier is used, pages start over from the top (`cycled: true`). `nextCursor` is always set while anything exists.
+- Mini App: when the vibe queue has ≤3 tracks left it appends the next page (two tries); at the very end with nothing new it restarts the vibe list instead of stopping.
+- Verified: `npm test` (96), lint, typecheck; demo: "More" advances the cursor and cycles. Demo-only note: the PGlite socket sometimes returns `08P01` on parallel requests at page load (also hits `/api/playlists`); real Postgres is unaffected.
+
 ## My Vibe recommendation engine — 2026-12-12
 
 - Owner spec: a recommendation engine for the "My Vibe" tab. New `src/recommendations.ts`, route `GET /api/recommendations/my-vibe` (`limit` 1–50, `cursor` or `page`, Zod, strict) and `POST`/`DELETE /api/tracks/:id/like` (`:id` is the YouTube video ID, like the other track routes).

@@ -51,7 +51,7 @@ export interface PreferenceProfile {
   playlistTrackCount: number;
 }
 
-export type SeedKind = 'artist' | 'channel' | 'keywords' | 'trending';
+export type SeedKind = 'artist' | 'channel' | 'keywords' | 'trending' | 'curated';
 
 export interface RecommendationSeed {
   sourceKey: string;
@@ -261,6 +261,65 @@ export function deriveSeeds(profile: PreferenceProfile, options: { maxSeeds?: nu
   return seeds.length ? seeds : [trendingSeed(options.regionCode)];
 }
 
+/**
+ * Broad music queries used once every personal seed and the regional chart
+ * are used up, so My Vibe never runs dry. Shared across users and cached.
+ */
+export const CURATED_QUERIES = [
+  'українська музика', 'ukrainian pop', 'indie pop', 'chill hits', 'rock hits', 'hip hop hits',
+  'electronic music', 'dance hits', 'lofi beats', 'acoustic covers', 'r&b hits', 'synthwave',
+  'alternative rock', 'deep house', 'jazz', 'classical music', 'soul music', 'pop hits',
+];
+
+function curatedSeed(query: string): RecommendationSeed {
+  return { sourceKey: `curated:${normalizeText(query)}`.slice(0, 200), kind: 'curated', label: query, query, weight: 0.5 };
+}
+
+/**
+ * The whole, ordered list of seed tiers for endless paging. Tier 0 is
+ * `deriveSeeds`; then the remaining artists/channels and keyword pairs in
+ * groups of `tierSize`, then the regional chart, then curated genres.
+ * Every tier is fetched only when paging reaches it.
+ */
+export function seedPlan(profile: PreferenceProfile, options: { regionCode?: string; tierSize?: number } = {}): RecommendationSeed[][] {
+  const tierSize = Math.max(1, options.tierSize ?? MAX_SEEDS);
+  const first = deriveSeeds(profile, options.regionCode ? { regionCode: options.regionCode } : {});
+  const used = new Set(first.map(seed => seed.sourceKey));
+  const coveredNames = new Set(first.filter(seed => seed.kind === 'artist' || seed.kind === 'channel').map(seed => normalizeText(seed.label)));
+  const rest: RecommendationSeed[] = [];
+
+  const topArtist = profile.artists[0]?.weight ?? 1;
+  const topChannel = profile.channelIds[0]?.weight ?? 1;
+  const pool = [
+    ...profile.artists.map(feature => ({ kind: 'artist' as const, feature, weight: feature.weight / topArtist })),
+    ...profile.channelIds.map(feature => ({ kind: 'channel' as const, feature, weight: feature.weight / topChannel })),
+  ].sort((a, b) => b.feature.weight - a.feature.weight || a.feature.key.localeCompare(b.feature.key)).slice(0, 40);
+  for (const entry of pool) {
+    const name = normalizeText(entry.feature.label);
+    if (coveredNames.has(name)) continue;
+    coveredNames.add(name);
+    rest.push(entry.kind === 'artist'
+      ? { sourceKey: `artist:${entry.feature.key}`.slice(0, 200), kind: 'artist', label: entry.feature.label, query: entry.feature.label, weight: entry.weight }
+      : { sourceKey: `channel:${entry.feature.key}`.slice(0, 200), kind: 'channel', label: entry.feature.label, query: '', channelId: entry.feature.key, weight: entry.weight });
+  }
+  const topKeyword = profile.keywords[0]?.weight ?? 1;
+  const keywords = profile.keywords.slice(0, 12);
+  for (let index = 0; index < keywords.length; index += 2) {
+    const pair = keywords.slice(index, index + 2);
+    const words = pair.map(feature => feature.key).sort();
+    rest.push({ sourceKey: `keywords:${words.join('+')}`.slice(0, 200), kind: 'keywords', label: words.join(' '), query: words.join(' '), weight: (pair[pair.length - 1]?.weight ?? topKeyword) / topKeyword });
+  }
+  // Mix artists and keywords so every tier has some variety.
+  const unique = rest.filter(seed => !used.has(seed.sourceKey) && used.add(seed.sourceKey));
+  const tiers: RecommendationSeed[][] = [first];
+  for (let index = 0; index < unique.length; index += tierSize) tiers.push(unique.slice(index, index + tierSize));
+  const trending = trendingSeed(options.regionCode);
+  if (!used.has(trending.sourceKey)) tiers.push([trending]);
+  const curated = CURATED_QUERIES.map(curatedSeed);
+  for (let index = 0; index < curated.length; index += tierSize) tiers.push(curated.slice(index, index + tierSize));
+  return tiers;
+}
+
 function reasonFor(seed: RecommendationSeed | undefined, matchedArtist: string | null): string {
   if (matchedArtist) return `Бо ти слухаєш ${matchedArtist}`;
   switch (seed?.kind) {
@@ -268,6 +327,7 @@ function reasonFor(seed: RecommendationSeed | undefined, matchedArtist: string |
     case 'channel': return `Схоже на ${seed.label}`;
     case 'keywords': return 'Схоже на твій вайб';
     case 'trending': return 'Популярне зараз';
+    case 'curated': return `Нове для тебе: ${seed.label}`;
     default: return 'Нова музика для тебе';
   }
 }
@@ -366,6 +426,8 @@ const defaultYouTube: RecommendationYouTube = { searchVideos, getVideos, getTren
 export interface SeedLoadResult {
   candidates: RecommendationCandidate[];
   fetchedSeeds: string[];
+  /** Seeds without valid cache that were not fetched (fetch budget used up). */
+  skippedSeeds: string[];
   degraded: boolean;
   notice?: string;
 }
@@ -461,12 +523,18 @@ async function fetchSeedsFromYouTube(seeds: RecommendationSeed[], youtube: Recom
   return results;
 }
 
+/** Marks a seed that YouTube answered with nothing playable, so it is not searched again until the TTL ends. */
+const EMPTY_MARKER_ID = '-';
+
 async function storeSeedCandidates(db: PrismaClient, sourceKey: string, candidates: RecommendationCandidate[], expiresAt: Date): Promise<void> {
+  const rows = candidates.length
+    ? candidates
+    : [{ sourceKey, youtubeVideoId: EMPTY_MARKER_ID, title: '', artist: null, channelId: null, thumbnailUrl: null, duration: null, position: -1 }];
   try {
     await db.$transaction([
       db.cachedRecommendation.deleteMany({ where: { sourceKey } }),
       db.cachedRecommendation.createMany({
-        data: candidates.map(candidate => ({ ...candidate, expiresAt })),
+        data: rows.map(candidate => ({ ...candidate, expiresAt })),
         skipDuplicates: true,
       }),
     ]);
@@ -483,7 +551,7 @@ async function storeSeedCandidates(db: PrismaClient, sourceKey: string, candidat
 export async function loadSeedCandidates(
   db: PrismaClient,
   seeds: RecommendationSeed[],
-  options: { now?: Date; ttlMs?: number; youtube?: RecommendationYouTube } = {},
+  options: { now?: Date; ttlMs?: number; youtube?: RecommendationYouTube; allowFetch?: boolean } = {},
 ): Promise<SeedLoadResult> {
   const now = options.now ?? new Date();
   const ttlMs = options.ttlMs ?? config.RECOMMENDATIONS_CACHE_TTL_HOURS * 3_600_000;
@@ -506,14 +574,19 @@ export async function loadSeedCandidates(
   for (const { expiresAt, ...row } of rows) {
     const target = expiresAt.getTime() > now.getTime() ? fresh : expired;
     const list = target.get(row.sourceKey) ?? [];
-    list.push(row);
+    if (row.youtubeVideoId !== EMPTY_MARKER_ID) list.push(row);
     target.set(row.sourceKey, list);
   }
 
   const candidates: RecommendationCandidate[] = [...fresh.values()].flat();
   const missing = seeds.filter(seed => !fresh.has(seed.sourceKey));
-  const result: SeedLoadResult = { candidates, fetchedSeeds: [], degraded: false };
+  const result: SeedLoadResult = { candidates, fetchedSeeds: [], degraded: false, skippedSeeds: [] };
   if (!missing.length) return result;
+  if (options.allowFetch === false) {
+    result.skippedSeeds = missing.map(seed => seed.sourceKey);
+    for (const seed of missing) candidates.push(...(expired.get(seed.sourceKey) ?? []));
+    return result;
+  }
 
   // Join a fetch another request already started for the same seed.
   const joined: { seed: RecommendationSeed; promise: Promise<RecommendationCandidate[]> }[] = [];
@@ -586,9 +659,13 @@ export async function loadPreferenceTracks(db: PrismaClient, userId: string): Pr
 
 export interface MyVibePage {
   tracks: Omit<RankedRecommendation, 'score'>[];
+  /** Always set while there is anything to play: My Vibe pages endlessly. */
   nextCursor: string | null;
   hasMore: boolean;
+  /** Tracks ranked so far (grows as paging reaches new seed tiers). */
   total: number;
+  /** True when every seed tier is used up and the page starts over from the top. */
+  cycled: boolean;
   coldStart: boolean;
   degraded: boolean;
   notice?: string;
@@ -602,11 +679,14 @@ export function encodeCursor(offset: number): string {
 export function decodeCursor(cursor: string): number | null {
   try {
     const value = JSON.parse(Buffer.from(cursor, 'base64url').toString('utf8')) as { o?: unknown };
-    return typeof value.o === 'number' && Number.isInteger(value.o) && value.o >= 0 && value.o <= 10_000 ? value.o : null;
+    return typeof value.o === 'number' && Number.isInteger(value.o) && value.o >= 0 && value.o <= 10_000_000 ? value.o : null;
   } catch {
     return null;
   }
 }
+
+/** At most this many seed tiers may hit YouTube in one request (quota guard). */
+const FETCH_TIERS_PER_REQUEST = 2;
 
 export async function getMyVibe(
   db: PrismaClient,
@@ -617,41 +697,57 @@ export async function getMyVibe(
   const offset = Math.max(0, options.offset ?? 0);
   const loadOptions = { ...(options.now ? { now: options.now } : {}), ...(options.youtube ? { youtube: options.youtube } : {}) };
   const profile = buildPreferenceProfile(userId ? await loadPreferenceTracks(db, userId) : []);
-  const seeds = deriveSeeds(profile, options.regionCode ? { regionCode: options.regionCode } : {});
-  const coldStart = seeds.length === 1 && seeds[0]?.kind === 'trending';
+  const tiers = seedPlan(profile, options.regionCode ? { regionCode: options.regionCode } : {});
+  const coldStart = isColdStart(profile);
+  const needed = offset + limit;
 
-  let loaded = await loadSeedCandidates(db, seeds, loadOptions);
-  let ranking = scoreRecommendations(loaded.candidates, seeds, profile);
-  let usedSeeds = seeds;
-
-  // Personal seeds gave nothing new (all known, or YouTube failed): fall back
-  // to the regional chart rather than an empty tab.
-  if (!ranking.length && !coldStart) {
-    const fallback = trendingSeed(options.regionCode);
-    const extra = await loadSeedCandidates(db, [fallback], loadOptions);
-    usedSeeds = [...seeds, fallback];
-    loaded = {
-      candidates: [...loaded.candidates, ...extra.candidates],
-      fetchedSeeds: [...loaded.fetchedSeeds, ...extra.fetchedSeeds],
-      degraded: loaded.degraded || extra.degraded,
-      ...(loaded.notice ?? extra.notice ? { notice: (loaded.notice ?? extra.notice) as string } : {}),
-    };
-    ranking = scoreRecommendations(loaded.candidates, usedSeeds, profile);
+  // Rankings of consecutive tiers are concatenated, so earlier pages never
+  // move when later tiers are added. A tier is only loaded once paging needs it.
+  const ranking: Omit<RankedRecommendation, 'score'>[] = [];
+  const seen = new Set<string>();
+  const sources: string[] = [];
+  let degraded = false;
+  let notice: string | undefined;
+  let fetchedTiers = 0;
+  let incomplete = false;
+  for (const tier of tiers) {
+    if (ranking.length >= needed) {
+      incomplete = true;
+      break;
+    }
+    const loaded = await loadSeedCandidates(db, tier, { ...loadOptions, allowFetch: fetchedTiers < FETCH_TIERS_PER_REQUEST });
+    if (loaded.fetchedSeeds.length) fetchedTiers++;
+    if (loaded.skippedSeeds.length) incomplete = true;
+    degraded ||= loaded.degraded;
+    notice ??= loaded.notice;
+    sources.push(...tier.map(seed => seed.sourceKey));
+    for (const { score: _score, ...track } of scoreRecommendations(loaded.candidates, tier, profile)) {
+      if (seen.has(track.videoId)) continue;
+      seen.add(track.videoId);
+      ranking.push(track);
+    }
   }
 
-  const tracks = ranking.slice(offset, offset + limit).map(({ score: _score, ...track }) => track);
-  const nextOffset = offset + tracks.length;
-  const hasMore = nextOffset < ranking.length;
+  let tracks = ranking.slice(offset, offset + limit);
+  let cycled = false;
+  if (!tracks.length && !incomplete && ranking.length) {
+    // Everything has been served: start again from the top.
+    cycled = true;
+    const start = offset % ranking.length;
+    tracks = [...ranking.slice(start), ...ranking.slice(0, start)].slice(0, limit);
+  }
+  const hasMore = ranking.length > 0 || incomplete;
   const page: MyVibePage = {
     tracks,
-    nextCursor: hasMore ? encodeCursor(nextOffset) : null,
+    nextCursor: hasMore ? encodeCursor(offset + tracks.length) : null,
     hasMore,
     total: ranking.length,
+    cycled,
     coldStart,
-    degraded: loaded.degraded,
-    seeds: { likes: profile.likedCount, playlistTracks: profile.playlistTrackCount, sources: usedSeeds.map(seed => seed.sourceKey) },
+    degraded,
+    seeds: { likes: profile.likedCount, playlistTracks: profile.playlistTrackCount, sources },
   };
-  if (loaded.notice) page.notice = loaded.notice;
+  if (notice) page.notice = notice;
   else if (coldStart) page.notice = 'Постав ♥ кільком трекам або імпортуй плейлист, і вайб стане твоїм.';
   return page;
 }

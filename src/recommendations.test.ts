@@ -8,6 +8,8 @@ import {
   extractArtist,
   LIKE_WEIGHT,
   loadSeedCandidates,
+  seedPlan,
+  CURATED_QUERIES,
   PLAYLIST_WEIGHT,
   scoreRecommendations,
   titleKeywords,
@@ -238,4 +240,38 @@ test('drops videos that cannot play in the embedded player', async () => {
   };
   const result = await loadSeedCandidates(db, [seeds[0]!], { youtube: filtered });
   assert.equal(result.candidates.length, 1, 'a two-hour video is not a track');
+});
+
+test('plans endless seed tiers: personal seeds, then the chart, then curated genres', () => {
+  const profile = buildPreferenceProfile([
+    ...['Alpha', 'Beta', 'Gamma', 'Delta', 'Epsilon'].map((artist, index) => track({ videoId: `art00000${index}0`, title: `${artist} - Song ${artist}word`, channel: artist, channelId: null, liked: index === 0 })),
+  ]);
+  const tiers = seedPlan(profile, { regionCode: 'UA' });
+  const keys = tiers.flat().map(seed => seed.sourceKey);
+  assert.deepEqual(tiers[0]?.map(seed => seed.sourceKey), deriveSeeds(profile, { regionCode: 'UA' }).map(seed => seed.sourceKey));
+  assert.equal(new Set(keys).size, keys.length, 'every seed appears once');
+  assert.ok(keys.includes('artist:epsilon'), 'weaker artists get their turn in later tiers');
+  const trendingIndex = keys.indexOf('trending:UA');
+  assert.ok(trendingIndex > keys.indexOf('artist:epsilon'), 'the chart comes after personal seeds');
+  assert.equal(keys.filter(key => key.startsWith('curated:')).length, CURATED_QUERIES.length);
+  assert.ok(tiers.every(tier => tier.length >= 1 && tier.length <= 3));
+
+  const cold = seedPlan(buildPreferenceProfile([]), { regionCode: 'PL' });
+  assert.deepEqual(cold[0]?.map(seed => seed.sourceKey), ['trending:PL']);
+  assert.ok(cold.slice(1).every(tier => tier.every(seed => seed.kind === 'curated')));
+});
+
+test('caches an empty YouTube answer and skips fetching when the budget is spent', async () => {
+  const db = lazyDb();
+  const { youtube, calls } = fakeYouTube();
+  const empty: RecommendationYouTube = { ...youtube, searchVideos: async () => { calls.search++; return { items: [], nextPageToken: null }; } };
+  const first = await loadSeedCandidates(db, [seeds[0]!], { youtube: empty });
+  assert.deepEqual(first.candidates, []);
+  assert.equal(db.rows.length, 1, 'an empty marker row is stored');
+  await loadSeedCandidates(db, [seeds[0]!], { youtube: empty });
+  assert.equal(calls.search, 1, 'the empty answer is served from cache');
+
+  const skipped = await loadSeedCandidates(db, [seeds[1]!], { youtube, allowFetch: false });
+  assert.deepEqual(skipped.skippedSeeds, ['artist:beta']);
+  assert.equal(calls.search, 1);
 });
