@@ -140,7 +140,21 @@
     "streamRefreshing": "Обновляем аудиопоток (попытка {attempt})…",
     "autoplayBlocked": "Нажми ▶, чтобы начать воспроизведение.",
     "usingYoutubeFallback": "Аудиопоток недоступен — играем через плеер YouTube.",
-    "trackFailed": "«{title}» не воспроизводится — пропускаем."
+    "trackFailed": "«{title}» не воспроизводится — пропускаем.",
+    "settings": "Настройки",
+    "done": "Готово",
+    "minimize": "Свернуть",
+    "openPlayer": "Открыть плеер",
+    "miniPlayer": "Мини-плеер",
+    "miniPlayerLayout": "Где показывать плеер",
+    "miniPlayer_bottom-docked": "Снизу",
+    "miniPlayerHint_bottom-docked": "Полная панель под списками, как раньше.",
+    "miniPlayer_top-docked": "Сверху",
+    "miniPlayerHint_top-docked": "Та же панель над боковым меню и контентом.",
+    "miniPlayer_nav-integrated": "В боковом меню",
+    "miniPlayerHint_nav-integrated": "Компактная карточка под навигацией, весь экран — под контент.",
+    "miniPlayer_floating": "Плавающий",
+    "miniPlayerHint_floating": "Перетаскиваемая капсула, прилипает к левому или правому краю."
   },
   "uk": {
     "appTitle": "Луна — плеєр",
@@ -273,7 +287,21 @@
     "streamRefreshing": "Оновлюємо аудіопотік (спроба {attempt})…",
     "autoplayBlocked": "Натисни ▶, щоб почати відтворення.",
     "usingYoutubeFallback": "Аудіопотік недоступний — граємо через плеєр YouTube.",
-    "trackFailed": "«{title}» не відтворюється — пропускаємо."
+    "trackFailed": "«{title}» не відтворюється — пропускаємо.",
+    "settings": "Налаштування",
+    "done": "Готово",
+    "minimize": "Згорнути",
+    "openPlayer": "Відкрити плеєр",
+    "miniPlayer": "Міні-плеєр",
+    "miniPlayerLayout": "Де показувати плеєр",
+    "miniPlayer_bottom-docked": "Знизу",
+    "miniPlayerHint_bottom-docked": "Повна панель під списками, як раніше.",
+    "miniPlayer_top-docked": "Згори",
+    "miniPlayerHint_top-docked": "Та сама панель над бічним меню і контентом.",
+    "miniPlayer_nav-integrated": "У бічному меню",
+    "miniPlayerHint_nav-integrated": "Компактна картка під навігацією, весь екран — під контент.",
+    "miniPlayer_floating": "Плаваючий",
+    "miniPlayerHint_floating": "Капсула, яку можна перетягувати; прилипає до лівого або правого краю."
   },
   "fr": {
     "appTitle": "Luna — lecteur",
@@ -406,7 +434,21 @@
     "streamRefreshing": "Actualisation du flux audio (essai {attempt})…",
     "autoplayBlocked": "Clique sur ▶ pour lancer la lecture.",
     "usingYoutubeFallback": "Flux audio indisponible — lecture via le lecteur YouTube.",
-    "trackFailed": "« {title} » ne peut pas être lu — titre suivant."
+    "trackFailed": "« {title} » ne peut pas être lu — titre suivant.",
+    "settings": "Réglages",
+    "done": "Terminé",
+    "minimize": "Réduire",
+    "openPlayer": "Ouvrir le lecteur",
+    "miniPlayer": "Mini-lecteur",
+    "miniPlayerLayout": "Position du lecteur",
+    "miniPlayer_bottom-docked": "En bas",
+    "miniPlayerHint_bottom-docked": "La barre complète sous les listes, comme avant.",
+    "miniPlayer_top-docked": "En haut",
+    "miniPlayerHint_top-docked": "La même barre au-dessus du menu et du contenu.",
+    "miniPlayer_nav-integrated": "Dans le menu",
+    "miniPlayerHint_nav-integrated": "Une carte compacte sous la navigation, tout l’écran pour le contenu.",
+    "miniPlayer_floating": "Flottant",
+    "miniPlayerHint_floating": "Une pastille déplaçable qui se colle au bord gauche ou droit."
   }
 };
 

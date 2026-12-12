@@ -9,6 +9,7 @@ import { YouTubePlayer } from './youtube-player.js';
 import { bindPlaybackShortcuts } from './keyboard.js';
 import { bindMediaSession } from './media-keys.js';
 import { initializeTelegramWebApp, applyTelegramTheme } from './telegram-bridge.js';
+import { MINI_PLAYER_POSITIONS, bindFloatingDrag, floatingClearance, floatingPoint, normalizeFloating, normalizePosition } from './mini-player.js';
 import { createApiClient } from './api.js';
 import { escapeHtml as esc, formatDuration, formatTime, paletteFor, parsePlaylistId, parseVideoId, safeThumbnail } from './format.js';
 
@@ -33,9 +34,11 @@ function loadSettings() {
       theme: ['light', 'dark', 'system'].includes(saved.theme) ? saved.theme : 'system',
       volume: Number.isFinite(saved.volume) ? Math.min(100, Math.max(0, saved.volume)) : 80,
       muted: Boolean(saved.muted),
+      miniPlayer: normalizePosition(saved.miniPlayer),
+      miniFloating: normalizeFloating(saved.miniFloating),
     };
   } catch {
-    return { theme: 'system', volume: 80, muted: false };
+    return { theme: 'system', volume: 80, muted: false, miniPlayer: normalizePosition(), miniFloating: normalizeFloating() };
   }
 }
 const settings = loadSettings();
@@ -60,6 +63,7 @@ const state = {
   route: { name: 'home', id: null },
   connection: { status: 'loading', message: '' },
   queueOpen: false,
+  fullPlayerOpen: false,
   playback: { playing: false, loading: false, currentTime: 0, duration: 0 },
   rows: [],
 };
@@ -615,7 +619,8 @@ function onRouteChange() {
   renderView();
   $('#main-scroll')?.scrollTo?.({ top: 0 });
   const back = telegram?.BackButton;
-  if (back) state.route.name === 'home' ? back.hide() : back.show();
+  if (back) state.route.name === 'home' && !state.fullPlayerOpen ? back.hide() : back.show();
+  if (state.fullPlayerOpen) setFullPlayer(false);
   if (state.route.name === 'playlist' && state.route.id) {
     // Always refetch: tracks added on YouTube arrive through the server sync.
     const hadCache = playlistDetails.has(state.route.id);
@@ -833,75 +838,120 @@ function highlightRows() {
 function renderNowPlaying() {
   const id = queue.current;
   const track = id ? state.tracks[id] : null;
+  const favorite = Boolean(id && state.favorites.includes(id));
   const box = $('#now-playing');
   if (box) {
+    // Art and title open the full player; the heart keeps its own action.
     box.innerHTML = track
-      ? `${cover(track.thumbnail, id, 'art-now')}<span class="now-text"><b title="${esc(track.title)}">${esc(track.title)}</b><small>${esc(track.channel || 'YouTube')}</small></span><button type="button" class="icon-button heart${state.favorites.includes(id) ? ' is-active' : ''}" data-action="favorite-current" aria-label="${esc(tr(state.favorites.includes(id) ? 'removeFavorite' : 'addFavorite'))}">${state.favorites.includes(id) ? '♥' : '♡'}</button>`
+      ? `<button type="button" class="now-open" data-action="open-full-player" title="${esc(tr('openPlayer'))}">${cover(track.thumbnail, id, 'art-now')}<span class="now-text"><b>${esc(track.title)}</b><small>${esc(track.channel || 'YouTube')}</small></span></button><button type="button" class="icon-button heart${favorite ? ' is-active' : ''}" data-action="favorite-current" aria-label="${esc(tr(favorite ? 'removeFavorite' : 'addFavorite'))}">${favorite ? '♥' : '♡'}</button>`
       : `<span class="art art-now" aria-hidden="true">♫</span><span class="now-text"><b>${esc(tr('nothingPlaying'))}</b><small>${esc(tr('pickTrack'))}</small></span>`;
   }
   const { playing, loading } = state.playback;
-  const toggle = $('#play-toggle');
-  if (toggle) {
+  const status = !id ? 'empty' : loading ? 'loading' : playing ? 'playing' : 'paused';
+  // Every play/pause button: player bar, mini-player and full player.
+  $$('[data-action="toggle"]').forEach(toggle => {
     toggle.textContent = playing ? '❚❚' : '▶';
     toggle.setAttribute('aria-label', tr(playing ? 'pause' : 'play'));
     toggle.title = `${tr(playing ? 'pause' : 'play')} (Space)`;
     toggle.classList.toggle('is-loading', loading);
     toggle.disabled = !id;
-  }
+  });
+  $$('[data-action="previous"], [data-action="next"]').forEach(button => { button.disabled = !id; });
   $('#player-bar')?.classList.toggle('is-empty', !id);
-  const shuffle = $('#shuffle-toggle');
-  if (shuffle) {
+  $$('[data-action="shuffle"]').forEach(shuffle => {
     shuffle.classList.toggle('is-active', queue.shuffle);
     shuffle.setAttribute('aria-pressed', String(queue.shuffle));
-  }
-  const repeat = $('#repeat-toggle');
-  if (repeat) {
+  });
+  $$('[data-action="repeat"]').forEach(repeat => {
     repeat.classList.toggle('is-active', queue.repeat !== 'off');
     repeat.dataset.mode = queue.repeat;
     repeat.textContent = queue.repeat === 'one' ? '↻¹' : '↻';
     repeat.setAttribute('aria-label', tr(`repeat_${queue.repeat}`));
     repeat.title = tr(`repeat_${queue.repeat}`);
-  }
+  });
+  renderMiniPlayer(id, track, status);
+  renderFullPlayer(id, track, favorite);
   renderProgress();
   highlightRows();
 }
 
+function renderMiniPlayer(id, track, status) {
+  const mini = $('#mini-player');
+  if (!mini) return;
+  mini.dataset.state = status;
+  mini.classList.toggle('is-empty', !id);
+  $('#mini-title').textContent = track ? track.title : tr('nothingPlaying');
+  $('#mini-channel').textContent = track ? (status === 'loading' ? tr('loading') : track.channel || 'YouTube') : tr('pickTrack');
+  const open = $('#mini-open');
+  open.disabled = !id;
+  open.setAttribute('aria-label', track ? `${tr('openPlayer')}: ${track.title}` : tr('nothingPlaying'));
+  const art = $('#mini-art');
+  const key = id ? `${id}|${track?.thumbnail || ''}` : '';
+  if (art.dataset.key !== key) {
+    art.dataset.key = key;
+    art.outerHTML = (id ? cover(track?.thumbnail, id, 'art-mini') : '<span class="art art-mini" aria-hidden="true">♫</span>').replace('<span class="art', `<span id="mini-art" data-key="${esc(key)}" class="art`);
+  }
+}
+
+function renderFullPlayer(id, track, favorite) {
+  const panel = $('#full-player');
+  if (!panel) return;
+  if (!id && state.fullPlayerOpen) setFullPlayer(false);
+  $('#full-title').textContent = track ? track.title : tr('nothingPlaying');
+  $('#full-channel').textContent = track ? track.channel || 'YouTube' : tr('pickTrack');
+  const art = $('#full-art');
+  const key = id ? `${id}|${track?.thumbnail || ''}` : '';
+  if (art.dataset.key !== key) {
+    art.dataset.key = key;
+    art.innerHTML = id ? cover(track?.thumbnail, id, 'art-full') : '<span class="art art-full" aria-hidden="true">♫</span>';
+  }
+  const heart = panel.querySelector('[data-action="favorite-current"]');
+  heart.disabled = !id;
+  heart.classList.toggle('is-active', favorite);
+  heart.textContent = favorite ? '♥' : '♡';
+  heart.setAttribute('aria-label', tr(favorite ? 'removeFavorite' : 'addFavorite'));
+  heart.setAttribute('aria-pressed', String(favorite));
+}
+
 function renderProgress() {
   const { currentTime, duration } = state.playback;
-  $('#time-current').textContent = formatTime(currentTime);
-  $('#time-total').textContent = formatTime(duration);
-  const seek = $('#seek');
-  if (!seek) return;
-  seek.max = String(Math.max(1, Math.floor(duration)));
-  seek.disabled = !duration;
-  if (!seeking) seek.value = String(Math.floor(currentTime));
-  seek.style.setProperty('--fill', `${duration ? (Math.min(currentTime, duration) / duration) * 100 : 0}%`);
-  seek.setAttribute('aria-valuetext', `${formatTime(currentTime)} / ${formatTime(duration)}`);
+  $$('[data-time="current"], #time-current').forEach(node => { if (!seeking) node.textContent = formatTime(currentTime); });
+  $$('[data-time="total"], #time-total').forEach(node => { node.textContent = formatTime(duration); });
+  const ratio = duration ? Math.min(currentTime, duration) / duration : 0;
+  $$('.slider.seek').forEach(seek => {
+    seek.max = String(Math.max(1, Math.floor(duration)));
+    seek.disabled = !duration;
+    if (!seeking) {
+      seek.value = String(Math.floor(currentTime));
+      seek.style.setProperty('--fill', `${ratio * 100}%`);
+    }
+    seek.setAttribute('aria-valuetext', `${formatTime(currentTime)} / ${formatTime(duration)}`);
+  });
+  // The slim mini-player bar moves with a transform: no layout work per tick.
+  const fill = $('#mini-progress-fill');
+  if (fill) fill.style.transform = `scaleX(${ratio})`;
 }
 
 function renderVolume() {
-  const range = $('#volume');
-  const mute = $('#mute-toggle');
   const level = settings.muted ? 0 : settings.volume;
-  if (range) {
+  $$('.slider.volume').forEach(range => {
     range.value = String(level);
     range.style.setProperty('--fill', `${level}%`);
-  }
-  if (mute) {
+  });
+  $$('[data-action="mute"]').forEach(mute => {
     mute.textContent = level === 0 ? '🔇' : level < 50 ? '🔉' : '🔊';
     mute.setAttribute('aria-label', tr(settings.muted ? 'unmute' : 'mute'));
     mute.setAttribute('aria-pressed', String(settings.muted));
-  }
+  });
 }
 
 function renderQueue() {
   const pane = $('#queue-pane');
-  const toggle = $('#queue-toggle');
   document.body.classList.toggle('queue-open', state.queueOpen);
-  if (toggle) {
+  $$('[data-action="queue"]').forEach(toggle => {
     toggle.classList.toggle('is-active', state.queueOpen);
     toggle.setAttribute('aria-expanded', String(state.queueOpen));
-  }
+  });
   if (!pane) return;
   pane.hidden = !state.queueOpen;
   if (!state.queueOpen) return;
@@ -1005,6 +1055,9 @@ function handleAction(button, event) {
     case 'queue-down': queue.move(queueIndex, queueIndex + 1); break;
     case 'queue-remove': queue.remove(queueIndex); break;
     case 'theme': chooseTheme(button.dataset.theme); break;
+    case 'open-full-player': if (queue.current) setFullPlayer(true); break;
+    case 'close-full-player': setFullPlayer(false); break;
+    case 'settings': settingsModal(); break;
     case 'reload': location.reload(); break;
     default: return;
   }
@@ -1059,18 +1112,33 @@ document.addEventListener('dragend', () => {
   $$('.queue-item.is-dragging, .queue-item.drop-target').forEach(node => node.classList.remove('is-dragging', 'drop-target'));
 }, { signal });
 
-// Seek and volume sliders.
-const seekInput = $('#seek');
-seekInput.addEventListener('input', () => {
+// Seek and volume sliders (player bar and full player share the handlers).
+document.addEventListener('input', event => {
+  const input = event.target;
+  if (input.matches?.('.slider.volume')) {
+    setVolume(Number(input.value));
+    renderVolume();
+    return;
+  }
+  if (!input.matches?.('.slider.seek')) return;
   seeking = true;
-  $('#time-current').textContent = formatTime(Number(seekInput.value));
-  seekInput.style.setProperty('--fill', `${(Number(seekInput.value) / Math.max(1, Number(seekInput.max))) * 100}%`);
+  const value = Number(input.value);
+  $$('[data-time="current"], #time-current').forEach(node => { node.textContent = formatTime(value); });
+  $$('.slider.seek').forEach(seek => {
+    seek.value = String(value);
+    seek.style.setProperty('--fill', `${(value / Math.max(1, Number(seek.max))) * 100}%`);
+  });
 }, { signal });
-seekInput.addEventListener('change', () => {
+document.addEventListener('change', event => {
+  // The layout picker in Settings applies the new place immediately.
+  if (event.target.name === 'mini-player-position') {
+    chooseMiniPlayerPosition(event.target.value);
+    return;
+  }
+  if (!event.target.matches?.('.slider.seek')) return;
   seeking = false;
-  engine.seek(Number(seekInput.value));
+  engine.seek(Number(event.target.value));
 }, { signal });
-$('#volume').addEventListener('input', event => setVolume(Number(event.target.value)), { signal });
 
 // Warm up the YouTube player API on the first interaction so the first Play is quick.
 const warmUp = () => { void engine.ensurePlayer().catch(() => {}); };
@@ -1109,9 +1177,140 @@ window.addEventListener('hashchange', onRouteChange, { signal });
 window.addEventListener('focus', () => { void refreshPlaylists({ includeCurrent: true }); }, { signal });
 window.addEventListener('luna:lang', () => render(), { signal });
 
-const backButtonHandler = () => history.back();
+// Escape (or Telegram's Back button) folds the full player back into the mini-player.
+document.addEventListener('keydown', event => {
+  if (event.key !== 'Escape' || !state.fullPlayerOpen || $('#modal')?.open) return;
+  event.preventDefault();
+  setFullPlayer(false);
+}, { signal });
+
+const backButtonHandler = () => { if (state.fullPlayerOpen) setFullPlayer(false); else history.back(); };
 try { telegram?.BackButton?.onClick?.(backButtonHandler); } catch { /* Optional API. */ }
 cleanups.push(() => { try { telegram?.BackButton?.offClick?.(backButtonHandler); } catch { /* Optional API. */ } });
+
+// ---------- full player ----------
+function setFullPlayer(open) {
+  const panel = $('#full-player');
+  if (!panel || state.fullPlayerOpen === open) return;
+  state.fullPlayerOpen = open;
+  panel.hidden = !open;
+  document.documentElement.classList.toggle('full-player-open', open);
+  const back = telegram?.BackButton;
+  if (back) open || state.route.name !== 'home' ? back.show() : back.hide();
+  if (open) {
+    renderNowPlaying();
+    renderVolume();
+    panel.querySelector('[data-action="close-full-player"]')?.focus();
+  } else if (panel.contains(document.activeElement) || document.activeElement === document.body) {
+    // Give focus back to whatever opened the full player.
+    (settings.miniPlayer === 'nav-integrated' || settings.miniPlayer === 'floating' ? $('#mini-open') : $('#play-toggle'))?.focus();
+  }
+}
+
+// ---------- mini-player placement ----------
+const miniPlayer = $('#mini-player');
+const miniSlot = $('#mini-slot');
+const appShell = $('#app');
+// Resolves env(safe-area-inset-*) together with Telegram's insets into pixels.
+const safeProbe = document.createElement('div');
+safeProbe.className = 'safe-probe';
+safeProbe.setAttribute('aria-hidden', 'true');
+document.body.append(safeProbe);
+
+function safeInsets() {
+  const style = window.getComputedStyle(safeProbe);
+  return {
+    top: parseFloat(style.paddingTop) || 0,
+    right: parseFloat(style.paddingRight) || 0,
+    bottom: parseFloat(style.paddingBottom) || 0,
+    left: parseFloat(style.paddingLeft) || 0,
+  };
+}
+
+// Telegram's viewport (it shrinks while the Mini App is collapsed) and the
+// visual viewport (a soft keyboard) both bound the floating pill.
+function viewportSize() {
+  const heights = [window.innerHeight, window.visualViewport?.height, Number(telegram?.viewportHeight) || 0].filter(value => value > 0);
+  return { width: document.documentElement.clientWidth || window.innerWidth, height: Math.min(...heights) };
+}
+
+let miniSize = { width: 0, height: 0 };
+function placeFloating(point) {
+  miniPlayer.style.transform = `translate3d(${Math.round(point.x)}px, ${Math.round(point.y)}px, 0)`;
+}
+
+function layoutFloating() {
+  if (settings.miniPlayer !== 'floating') return;
+  const rect = miniPlayer.getBoundingClientRect();
+  miniSize = { width: rect.width, height: rect.height };
+  placeFloating(floatingPoint(settings.miniFloating, miniSize, viewportSize(), safeInsets()));
+  document.documentElement.style.setProperty('--mini-clearance', `${floatingClearance(miniSize)}px`);
+}
+
+function applyMiniPlayerPosition(position) {
+  settings.miniPlayer = normalizePosition(position);
+  const root = document.documentElement;
+  root.dataset.miniPlayer = settings.miniPlayer;
+  const compact = settings.miniPlayer === 'nav-integrated' || settings.miniPlayer === 'floating';
+  // Docked modes use the full player bar; the compact modes use the mini-player.
+  $('#player-bar').hidden = compact;
+  miniPlayer.hidden = !compact;
+  if (settings.miniPlayer === 'nav-integrated') miniSlot.append(miniPlayer);
+  else appShell.append(miniPlayer);
+  if (settings.miniPlayer === 'floating') {
+    layoutFloating();
+  } else {
+    miniPlayer.style.transform = '';
+    root.style.removeProperty('--mini-clearance');
+  }
+  $$('[name="mini-player-position"]').forEach(input => { input.checked = input.value === settings.miniPlayer; });
+}
+
+function chooseMiniPlayerPosition(position) {
+  applyMiniPlayerPosition(position);
+  saveSettings();
+}
+
+cleanups.push(bindFloatingDrag(miniPlayer, {
+  isEnabled: () => settings.miniPlayer === 'floating',
+  getViewport: viewportSize,
+  getInsets: safeInsets,
+  onMove: placeFloating,
+  onDrop: ({ side, y, point }) => {
+    settings.miniFloating = { side, y };
+    placeFloating(point);
+    saveSettings();
+  },
+}));
+
+let layoutFrame = 0;
+const scheduleLayout = () => {
+  if (layoutFrame) return;
+  layoutFrame = window.requestAnimationFrame(() => { layoutFrame = 0; layoutFloating(); });
+};
+cleanups.push(() => window.cancelAnimationFrame(layoutFrame));
+window.addEventListener('resize', scheduleLayout, { signal });
+window.addEventListener('luna:viewport', scheduleLayout, { signal });
+window.visualViewport?.addEventListener('resize', scheduleLayout, { signal });
+if (typeof window.ResizeObserver === 'function') {
+  const observer = new window.ResizeObserver(scheduleLayout);
+  observer.observe(miniPlayer);
+  cleanups.push(() => observer.disconnect());
+}
+
+function settingsModal() {
+  const options = MINI_PLAYER_POSITIONS.map(position => `<label class="layout-option">
+      <input type="radio" name="mini-player-position" value="${position}" ${position === settings.miniPlayer ? 'checked' : ''}>
+      <span class="layout-preview layout-${position}" aria-hidden="true"><i></i></span>
+      <span class="layout-text"><b>${esc(tr(`miniPlayer_${position}`))}</b><small>${esc(tr(`miniPlayerHint_${position}`))}</small></span>
+    </label>`).join('');
+  openModal({
+    title: tr('settings'),
+    body: `<fieldset class="layout-picker"><legend class="field-label">${esc(tr('miniPlayerLayout'))}</legend>${options}</fieldset>`,
+    submit: tr('done'),
+    onSubmit: async () => true,
+  });
+}
 
 // ---------- theme ----------
 function chooseTheme(choice) {
@@ -1141,6 +1340,7 @@ window.addEventListener('pagehide', event => { if (!event.persisted) unmount(); 
 
 engine.setVolume(settings.volume / 100);
 engine.setMuted(settings.muted);
+applyMiniPlayerPosition(settings.miniPlayer);
 state.route = parseRoute();
 render();
 onRouteChange();
