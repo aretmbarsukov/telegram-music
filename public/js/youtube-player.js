@@ -1,8 +1,6 @@
-// Fallback audio source: the official YouTube IFrame Player API, kept in a
-// small off-screen stage and driven entirely by Luna's own player bar. Used
-// when the server audio stream can't be played (provider unavailable, URL
-// bound to another IP, etc.). Exposes the same events as AudioEngine:
-// state, time, ended, error.
+// The Mini App's audio source: the official YouTube IFrame Player API, kept in
+// a small off-screen stage and driven entirely by Luna's own player bar.
+// Events: state, time, ended, error, volume. destroy() removes the player.
 
 const API_SRC = 'https://www.youtube.com/iframe_api';
 const STATE = { ENDED: 0, PLAYING: 1, PAUSED: 2, BUFFERING: 3, CUED: 5 };
@@ -22,8 +20,8 @@ function loadApi(win, doc) {
   return apiPromise;
 }
 
-export class YouTubeFallback {
-  constructor({ win = window, doc = document, hostId = 'yt-fallback' } = {}) {
+export class YouTubePlayer {
+  constructor({ win = window, doc = document, hostId = 'yt-player' } = {}) {
     this.win = win;
     this.doc = doc;
     this.hostId = hostId;
@@ -57,7 +55,7 @@ export class YouTubeFallback {
       if (!host) {
         host = this.doc.createElement('div');
         host.id = this.hostId;
-        host.className = 'yt-fallback';
+        host.className = 'yt-player';
         host.setAttribute('aria-hidden', 'true');
         host.append(this.doc.createElement('div'));
         this.doc.body.append(host);
@@ -186,6 +184,7 @@ export class YouTubeFallback {
   }
 
   applyVolume() {
+    this.emit('volume', { volume: this.volume, muted: this.muted });
     try {
       this.player?.setVolume?.(Math.round(this.volume * 100));
       if (this.muted) this.player?.mute?.();
