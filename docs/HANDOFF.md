@@ -1,5 +1,12 @@
 # Handoff — 2026-12-12
 
+## Desktop media keys — 2026-12-12
+
+- Owner report: headset buttons and the Windows media overlay could pause but not skip. The YouTube iframe alone only exposes play/pause.
+- New `public/js/media-keys.js` (`bindMediaSession`) registers Media Session handlers in the top frame: play, pause, stop, next, previous, seek. They drive Luna's queue (`step(±1)`; previous restarts the track after 3 s, like the Prev button). It also publishes title/channel/thumbnail, playback state and position. Handlers are cleared on `unmount()`.
+- This is for desktop media keys only; the mobile background hacks stay removed (no visibility/deactivated pauses, wake lock, etc.).
+- Verified: `npm test` (100), lint; headless demo with a stubbed `YT`: nexttrack/previoustrack/pause handlers moved the queue and updated `playbackState`. Not tested on real Windows/Telegram Desktop hardware keys.
+
 ## Endless My Vibe — 2026-12-12
 
 - Owner request: My Vibe must not stop after a batch; it should keep playing without the listener doing anything.

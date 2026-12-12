@@ -4,7 +4,7 @@ import { test } from 'node:test';
 
 const read = path => readFile(path, 'utf8');
 const miniAppScripts = [
-  'public/js/main.js', 'public/js/player-queue.js',
+  'public/js/main.js', 'public/js/player-queue.js', 'public/js/media-keys.js',
   'public/js/keyboard.js', 'public/js/telegram-bridge.js', 'public/js/theme-boot.js', 'public/js/format.js', 'public/js/api.js',
 ];
 
@@ -20,7 +20,7 @@ test('Mini App has the desktop layout: sidebar, main view, queue pane and sticky
   assert.match(html, /<input id="seek"[^>]*type="range"/);
   assert.match(html, /<input id="volume"[^>]*type="range"/);
   assert.doesNotMatch(html, /<iframe|<audio/i, 'audio elements and the fallback player are created by script');
-  assert.match(html, /src="\/js\/main\.js\?v=22"/);
+  assert.match(html, /src="\/js\/main\.js\?v=23"/);
 });
 
 test('every element main.js looks up by id exists in the served HTML', async () => {
@@ -35,7 +35,7 @@ test('every element main.js looks up by id exists in the served HTML', async () 
 test('mobile background playback hacks are gone from the Mini App', async () => {
   const sources = await Promise.all(miniAppScripts.map(read));
   const joined = sources.join('\n');
-  for (const pattern of [/mediaSession/, /MediaMetadata/, /wakeLock/i, /audioSession/, /visibilitychange/, /"deactivated"|'deactivated'/, /isActive === false/, /YT\.Player|loadVideoById|youtube\.com\/iframe_api/, /serviceWorker\.register/, /loop\s*=\s*true/]) {
+  for (const pattern of [/wakeLock/i, /audioSession/, /visibilitychange/, /"deactivated"|'deactivated'/, /isActive === false/, /YT\.Player|loadVideoById|youtube\.com\/iframe_api/, /serviceWorker\.register/, /loop\s*=\s*true/]) {
     assert.doesNotMatch(joined, pattern, `unexpected ${pattern}`);
   }
   for (const removed of ['public/web.html', 'public/js/web-player.js', 'public/manifest.webmanifest']) {
