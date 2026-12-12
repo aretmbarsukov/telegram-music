@@ -7,7 +7,7 @@
   "scripts": {
     "dev": "tsx watch src/server.ts",
     "dev:demo": "npm run build && node scripts/dev-demo.mjs",
-    "start": "node dist/server.js",
+    "start": "node scripts/migrate-deploy.mjs && node dist/server.js",
     "build": "tsc -p tsconfig.json",
     "ytdlp": "node scripts/ensure-ytdlp.mjs",
     "setup": "npm run db:generate && npm run ytdlp",
