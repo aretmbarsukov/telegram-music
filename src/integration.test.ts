@@ -663,12 +663,29 @@ test('My Vibe recommends new tracks from likes and playlists, caches them in Pos
 
   const second = await app.inject({ method: 'GET', url: `/api/recommendations/my-vibe?limit=2&cursor=${firstPage.nextCursor}`, headers });
   assert.equal(second.statusCode, 200, second.body);
-  const all = [...firstPage.tracks, ...second.json().tracks].map((item: { videoId: string }) => item.videoId);
-  assert.equal(second.json().hasMore, false);
-  assert.equal(second.json().nextCursor, null);
-  assert.deepEqual([...all].sort(), ['RECA0000001', 'RECA0000002', 'RECK0000001'], 'known tracks are excluded and duplicates removed');
-  assert.equal(new Set(all).size, all.length);
+  const secondIds = second.json().tracks.map((item: { videoId: string }) => item.videoId);
+  const personal = [...firstPage.tracks.map((item: { videoId: string }) => item.videoId), secondIds[0]];
+  assert.deepEqual([...personal].sort(), ['RECA0000001', 'RECA0000002', 'RECK0000001'], 'known tracks are excluded and duplicates removed');
+  assert.equal(secondIds[1], 'TRND0000001', 'when personal seeds run out, the next tier (regional chart) continues the list');
+  assert.equal(second.json().hasMore, true, 'My Vibe never ends');
+  assert.ok(second.json().nextCursor);
   assert.ok(firstPage.tracks.every((item: { reason: string; thumbnail: string }) => item.reason && item.thumbnail));
+
+  // Far beyond everything: the server gathers the remaining tiers (two per
+  // request at most) and then starts over from the top instead of stopping.
+  const deepCursor = Buffer.from(JSON.stringify({ o: 1000 })).toString('base64url');
+  let deep = await app.inject({ method: 'GET', url: `/api/recommendations/my-vibe?limit=3&cursor=${deepCursor}`, headers });
+  for (let attempt = 0; attempt < 10 && !deep.json().tracks.length; attempt++) {
+    assert.equal(deep.json().hasMore, true);
+    deep = await app.inject({ method: 'GET', url: `/api/recommendations/my-vibe?limit=3&cursor=${deep.json().nextCursor}`, headers });
+  }
+  assert.equal(deep.statusCode, 200, deep.body);
+  assert.equal(deep.json().cycled, true);
+  assert.equal(deep.json().tracks.length, 3);
+  assert.ok(deep.json().nextCursor);
+  const afterCycle = { ...recommendationCalls };
+  await app.inject({ method: 'GET', url: `/api/recommendations/my-vibe?limit=3&cursor=${deep.json().nextCursor}`, headers });
+  assert.deepEqual(recommendationCalls, afterCycle, 'seeds with no results are cached too, so the cycle costs no quota');
 
   const cachedRows = await database.cachedRecommendation.findMany({ where: { sourceKey: { in: firstPage.seeds.sources } } });
   assert.ok(cachedRows.length >= 4);

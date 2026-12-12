@@ -204,10 +204,12 @@ async function loadPlaylist(id, { force = false } = {}) {
   return detail;
 }
 
-async function loadVibe({ refresh = false, append = false } = {}) {
+async function loadVibe({ refresh = false, append = false, quiet = false } = {}) {
   if (state.vibeLoading) return [];
-  if (append && state.vibe && !state.vibe.nextCursor) {
-    notify(tr('vibeNoMore'));
+  // After a failed first load there is nothing to append to, so load from the top.
+  if (append && !state.vibe?.rows?.length) append = false;
+  if (append && !state.vibe.nextCursor) {
+    if (!quiet) notify(tr('vibeNoMore'));
     return [];
   }
   state.vibeLoading = true;
@@ -226,7 +228,7 @@ async function loadVibe({ refresh = false, append = false } = {}) {
     const unique = [...new Map(rows.map(row => [row.id, row])).values()];
     state.vibe = { rows: unique, ids: unique.map(row => row.id), notice: data?.notice || '', nextCursor: data?.nextCursor || null };
     state.vibeFetchedAt = Date.now();
-    if (append && !incoming.length) notify(tr('vibeNoMore'));
+    if (append && !incoming.length && !quiet) notify(tr('vibeNoMore'));
     return incoming.map(row => row.id);
   } catch (error) {
     notify(tr('vibeFailed', { message: error.message }));
@@ -306,21 +308,30 @@ function step(direction, reason = 'manual') {
   renderNowPlaying();
 }
 
+// My Vibe plays endlessly: when the queue gets close to its end, the next
+// page of recommendations is appended. The server keeps producing new pages
+// (and starts over from the top once everything was played).
 async function maybeExtendVibe(advance = false) {
   if (queue.context?.type !== 'vibe' || vibeExtending) return;
   if (!advance && queue.snapshot().upcoming.length > 3) return;
-  if (state.vibe && !state.vibe.nextCursor) {
-    if (advance) notify(tr('vibeNoMore'));
-    return;
-  }
   vibeExtending = true;
   try {
     const before = queue.length;
-    const fresh = await loadVibe({ append: true });
-    queue.enqueue(fresh);
-    if (advance && queue.length > before) {
+    // Two tries: a page can come back empty while the server is still
+    // gathering the next batch from YouTube.
+    for (let attempt = 0; attempt < 2 && queue.length === before; attempt++) {
+      if (state.vibe && !state.vibe.nextCursor) break;
+      queue.enqueue(await loadVibe({ append: true, quiet: true }));
+    }
+    if (!advance) return;
+    if (queue.length > before) {
       const id = queue.next('manual');
       if (id) startTrack(id);
+    } else if (state.vibe?.ids?.length) {
+      // Nothing new to add: start the vibe over instead of stopping.
+      playIds(state.vibe.ids, null, { type: 'vibe' });
+    } else {
+      notify(tr('vibeNoMore'));
     }
   } finally {
     vibeExtending = false;
