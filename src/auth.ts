@@ -107,7 +107,12 @@ export function authenticate(request: FastifyRequest, options: { allowQueryInitD
     if (!telegramBotToken) throw new AuthError('Telegram authentication is not configured', 503);
     return validateInitData(initData, telegramBotToken);
   }
-  if (config.DEV_AUTH_ENABLED && config.NODE_ENV !== 'production' && request.headers['x-dev-user-id'] === config.DEV_AUTH_USER_ID) {
+  // Local development only: <audio> cannot send headers, so the dev identity may
+  // also come from `devUserId` on routes that accept query authentication.
+  const devQueryUser = options.allowQueryInitData
+    ? new URL(request.raw.url ?? '/', 'http://localhost').searchParams.get('devUserId')
+    : null;
+  if (config.DEV_AUTH_ENABLED && config.NODE_ENV !== 'production' && (request.headers['x-dev-user-id'] === config.DEV_AUTH_USER_ID || devQueryUser === config.DEV_AUTH_USER_ID)) {
     return { telegramId: BigInt(config.DEV_AUTH_USER_ID), username: 'local_demo', firstName: 'Local listener', lastName: null, languageCode: 'uk' };
   }
   throw new AuthError('Provide a valid Telegram Web App initData token');

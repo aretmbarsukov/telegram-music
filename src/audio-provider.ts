@@ -67,9 +67,23 @@ async function resolveFromProvider(providerTemplate: string, trackId: string): P
   return mimeType ? { url: resolvedUrl.toString(), mimeType } : { url: resolvedUrl.toString() };
 }
 
-export async function resolveDirectAudio(trackId: string): Promise<{ url: string; mimeType?: string }> {
+/**
+ * Forget the cached stream URL for a track. Signed YouTube stream URLs expire
+ * (usually after a few hours); the player asks for a fresh one after a
+ * playback error, and the proxy does the same when the upstream rejects it.
+ */
+export function invalidateDirectAudio(trackId: string): void {
+  cache.delete(trackId);
+}
+
+export async function resolveDirectAudio(trackId: string, options: { fresh?: boolean } = {}): Promise<{ url: string; mimeType?: string }> {
   if (!/^[\w-]{11}$/.test(trackId)) throw new AudioProviderError('Invalid track ID', 400);
 
+  if (options.fresh) {
+    cache.delete(trackId);
+    // A forced refresh should not wait out a cooldown caused by an older failure.
+    providerCooldownUntil = 0;
+  }
   const now = Date.now();
   const cached = cache.get(trackId);
   if (cached && cached.expiresAt > now) return { url: cached.url, ...(cached.mimeType ? { mimeType: cached.mimeType } : {}) };

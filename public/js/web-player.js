@@ -1,10 +1,5 @@
 const $ = selector => document.querySelector(selector);
 const audio = $('#audio');
-// Keep the browser's native media session in playback mode where supported.
-// This improves lock-screen/background behavior on browsers that expose AudioSession.
-try {
-  if ('audioSession' in navigator) navigator.audioSession.type = 'playback';
-} catch { /* Older browsers may not expose a writable audio session. */ }
 const status = $('#status');
 const playlistsView = $('#view-playlists');
 const playlistView = $('#view-playlist');
@@ -261,7 +256,6 @@ function setPlayingUi(playing) {
   button.textContent = playing ? 'Ⅱ' : '▶';
   button.setAttribute('aria-label', playing ? 'Пауза' : 'Відтворити');
   button.classList.remove('is-loading');
-  updateMediaSession();
   renderTracks();
 }
 
@@ -279,7 +273,6 @@ async function playAt(index) {
   playerBar.hidden = false;
   $('#play-btn').classList.add('is-loading');
   setStatus('Запускаю фоновий аудіопотік…');
-  updateMediaSession();
   updateFavorite();
   renderTracks();
   void prefetchTrack(queue[index + 1]);
@@ -368,32 +361,6 @@ function playThroughYouTube(track) {
     }, 100);
     setTimeout(() => window.clearInterval(readyTimer), 10_000);
   }
-}
-
-function updateMediaSession() {
-  if (!('mediaSession' in navigator)) return;
-  const track = queue[queueIndex];
-  if (track && typeof MediaMetadata !== 'undefined') {
-    const artwork = safeArtwork(track.thumbnail);
-    navigator.mediaSession.metadata = new MediaMetadata({
-      title: track.title || 'Luna',
-      artist: track.channel || 'YouTube',
-      album: $('#playlist-name').textContent || 'Luna',
-      artwork: artwork ? [{ src: artwork, sizes: '512x512', type: 'image/jpeg' }] : [],
-    });
-  }
-  navigator.mediaSession.playbackState = isPlaying() ? 'playing' : 'paused';
-  const handler = (action, callback) => {
-    try { navigator.mediaSession.setActionHandler(action, callback); } catch { /* Not supported by this browser. */ }
-  };
-  handler('play', resumeCurrentPlayback);
-  handler('pause', pauseCurrentPlayback);
-  handler('stop', () => { pauseCurrentPlayback(); if (!youtubeFallbackActive) audio.currentTime = 0; });
-  handler('previoustrack', () => void playAt(Math.max(0, queueIndex - 1)));
-  handler('nexttrack', () => void nextTrack());
-  handler('seekto', details => { if (Number.isFinite(details.seekTime)) youtubeFallbackActive ? youtubePlayer?.seekTo(details.seekTime, true) : audio.currentTime = details.seekTime; });
-  handler('seekbackward', details => { const offset = details.seekOffset || 10; youtubeFallbackActive ? youtubePlayer?.seekTo(Math.max(0, (youtubePlayer.getCurrentTime?.() || 0) - offset), true) : audio.currentTime = Math.max(0, audio.currentTime - offset); });
-  handler('seekforward', details => { const offset = details.seekOffset || 10; youtubeFallbackActive ? youtubePlayer?.seekTo((youtubePlayer.getCurrentTime?.() || 0) + offset, true) : audio.currentTime = Math.min(audio.duration || Infinity, audio.currentTime + offset); });
 }
 
 function updateFavorite() {

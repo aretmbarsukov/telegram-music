@@ -1,3 +1,6 @@
+// Pure queue helpers plus a small stateful PlayerQueue used by the desktop
+// player. Nothing here touches the DOM, so it is unit-tested under Node.
+
 export function buildQueue(ids, startId = null, shouldShuffle = false, random = Math.random) {
   const queue = [...new Set(ids)];
   if (!queue.length) return { queue, currentIndex: -1 };
@@ -47,6 +50,208 @@ export function firstPlayableIndex(queue, fromIndex, unavailable = new Set()) {
     if (!unavailable.has(queue[index])) return index;
   }
   return null;
+}
+
+export function moveItem(list, from, to) {
+  const copy = [...list];
+  if (from < 0 || from >= copy.length) return copy;
+  const target = Math.max(0, Math.min(copy.length - 1, to));
+  const [item] = copy.splice(from, 1);
+  copy.splice(target, 0, item);
+  return copy;
+}
+
+export const REPEAT_MODES = Object.freeze(['off', 'queue', 'one']);
+
+/**
+ * Stateful play queue. `items` is the play order; when shuffle is on the
+ * original order is remembered so turning it off restores it around the
+ * current track. Listeners get a snapshot after every change.
+ */
+export class PlayerQueue {
+  constructor({ random = Math.random } = {}) {
+    this.random = random;
+    this.items = [];
+    this.original = [];
+    this.index = -1;
+    this.shuffle = false;
+    this.repeat = 'off';
+    this.unavailable = new Set();
+    this.context = null;
+    this.listeners = new Set();
+  }
+
+  get current() {
+    return this.items[this.index] ?? null;
+  }
+
+  get length() {
+    return this.items.length;
+  }
+
+  subscribe(listener) {
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
+  }
+
+  snapshot() {
+    return {
+      items: [...this.items],
+      index: this.index,
+      current: this.current,
+      shuffle: this.shuffle,
+      repeat: this.repeat,
+      context: this.context,
+      upcoming: this.index < 0 ? [...this.items] : this.items.slice(this.index + 1),
+    };
+  }
+
+  emit() {
+    const snap = this.snapshot();
+    for (const listener of this.listeners) listener(snap);
+  }
+
+  /** Replace the queue. Returns the first playable id or null. */
+  load(ids, { startId = null, shuffle = this.shuffle, context = null } = {}) {
+    const unique = [...new Set(ids.filter(Boolean))];
+    this.original = unique;
+    this.shuffle = Boolean(shuffle);
+    this.context = context;
+    const built = buildQueue(unique, startId, this.shuffle, this.random);
+    this.items = built.queue;
+    this.index = built.queue.length ? firstPlayableIndex(built.queue, 0, this.unavailable) ?? -1 : -1;
+    this.emit();
+    return this.current;
+  }
+
+  jumpTo(index) {
+    if (index < 0 || index >= this.items.length) return null;
+    this.index = index;
+    this.emit();
+    return this.current;
+  }
+
+  /** Index the queue would move to, without moving. */
+  peekNextIndex(reason = 'manual') {
+    if (this.index < 0) return null;
+    return nextPlayableIndex(this.items, this.index, this.unavailable, this.repeat, reason);
+  }
+
+  /** Track worth preloading: what plays after the current one ends naturally. */
+  peekNext() {
+    const index = this.peekNextIndex('ended');
+    if (index === null || index === this.index) return null;
+    return this.items[index] ?? null;
+  }
+
+  next(reason = 'manual') {
+    const index = this.peekNextIndex(reason);
+    if (index === null) return null;
+    this.index = index;
+    this.emit();
+    return this.current;
+  }
+
+  previous() {
+    const index = previousPlayableIndex(this.items, this.index, this.unavailable, this.repeat);
+    if (index === null) return null;
+    this.index = index;
+    this.emit();
+    return this.current;
+  }
+
+  /** Move an item; the current track keeps playing and stays current. */
+  move(from, to) {
+    if (from === to || from < 0 || from >= this.items.length) return;
+    const currentId = this.current;
+    this.items = moveItem(this.items, from, to);
+    if (!this.shuffle) this.original = [...this.items];
+    this.index = currentId ? this.items.indexOf(currentId) : -1;
+    this.emit();
+  }
+
+  remove(index) {
+    if (index < 0 || index >= this.items.length) return;
+    const [removed] = this.items.splice(index, 1);
+    this.original = this.original.filter(id => id !== removed);
+    if (index < this.index) this.index -= 1;
+    else if (index === this.index) this.index = Math.min(this.index, this.items.length - 1);
+    this.emit();
+  }
+
+  /** Append tracks that are not already queued. */
+  enqueue(ids) {
+    const fresh = ids.filter(id => id && !this.items.includes(id));
+    if (!fresh.length) return 0;
+    this.items.push(...fresh);
+    this.original.push(...fresh);
+    if (this.index < 0) this.index = 0;
+    this.emit();
+    return fresh.length;
+  }
+
+  /** Put a track right after the current one. */
+  playNext(id) {
+    if (!id) return;
+    const existing = this.items.indexOf(id);
+    if (existing === this.index && existing !== -1) return;
+    if (existing !== -1) this.items.splice(existing, 1);
+    if (existing !== -1 && existing < this.index) this.index -= 1;
+    this.items.splice(this.index + 1, 0, id);
+    if (!this.original.includes(id)) this.original.push(id);
+    if (this.index < 0) this.index = 0;
+    this.emit();
+  }
+
+  setShuffle(enabled) {
+    const on = Boolean(enabled);
+    if (on === this.shuffle) return;
+    this.shuffle = on;
+    const currentId = this.current;
+    if (on) {
+      this.original = [...this.items];
+      this.items = shuffleUpcoming(this.items, this.index, this.random);
+    } else {
+      const restored = this.original.filter(id => this.items.includes(id));
+      for (const id of this.items) if (!restored.includes(id)) restored.push(id);
+      this.items = restored;
+      this.index = currentId ? this.items.indexOf(currentId) : -1;
+    }
+    this.emit();
+  }
+
+  toggleShuffle() {
+    this.setShuffle(!this.shuffle);
+    return this.shuffle;
+  }
+
+  setRepeat(mode) {
+    this.repeat = REPEAT_MODES.includes(mode) ? mode : 'off';
+    this.emit();
+  }
+
+  cycleRepeat() {
+    this.setRepeat(REPEAT_MODES[(REPEAT_MODES.indexOf(this.repeat) + 1) % REPEAT_MODES.length]);
+    return this.repeat;
+  }
+
+  markUnavailable(id) {
+    if (!id) return;
+    this.unavailable.add(id);
+    this.emit();
+  }
+
+  isUnavailable(id) {
+    return this.unavailable.has(id);
+  }
+
+  clear() {
+    this.items = [];
+    this.original = [];
+    this.index = -1;
+    this.context = null;
+    this.emit();
+  }
 }
 
 function shuffleList(items, random) {

@@ -201,6 +201,71 @@ test('audio stream accepts signed initData in query and preserves Range forwardi
   }
 });
 
+test('audio stream re-resolves expired signed URLs and honours fresh=1 from the player', async () => {
+  const { config } = await import('./config.js');
+  const { clearAudioProviderCache } = await import('./audio-provider.js');
+  const originalProvider = config.AUDIO_STREAM_PROVIDER_URL;
+  const fetchBeforeTest = globalThis.fetch;
+  config.AUDIO_STREAM_PROVIDER_URL = 'https://provider.example/resolve?id={id}';
+  clearAudioProviderCache();
+  let resolutions = 0;
+  const expired = new Set<string>();
+  globalThis.fetch = (async (input: URL | RequestInfo) => {
+    const url = new URL(typeof input === 'string' || input instanceof URL ? input : input.url);
+    if (url.hostname === 'provider.example') {
+      resolutions += 1;
+      return Response.json({ url: `https://audio.example/stream-${resolutions}.m4a`, mimeType: 'audio/mp4' });
+    }
+    if (url.hostname === 'audio.example') {
+      if (expired.has(url.pathname)) return new Response('expired', { status: 403 });
+      return new Response(new Uint8Array([1, 2, 3]), { status: 200, headers: { 'Content-Type': 'audio/mp4', 'Content-Length': '3' } });
+    }
+    throw new Error(`Unexpected fetch URL: ${url.origin}`);
+  }) as typeof fetch;
+  try {
+    const initData = encodeURIComponent(telegramInitData(300000004));
+    const first = await app.inject({ method: 'GET', url: `/api/tracks/${videoB}/audio-stream?initData=${initData}` });
+    assert.equal(first.statusCode, 200);
+    assert.equal(resolutions, 1);
+
+    // Cached URL is reused until it expires...
+    const cached = await app.inject({ method: 'GET', url: `/api/tracks/${videoB}/audio-stream?initData=${initData}` });
+    assert.equal(cached.statusCode, 200);
+    assert.equal(resolutions, 1);
+
+    // ...then the upstream 403 triggers one fresh resolution inside the same request.
+    expired.add('/stream-1.m4a');
+    const renewed = await app.inject({ method: 'GET', url: `/api/tracks/${videoB}/audio-stream?initData=${initData}` });
+    assert.equal(renewed.statusCode, 200, renewed.body);
+    assert.equal(resolutions, 2);
+
+    // The player's retry (`fresh=1`) bypasses the cache even when it still looks valid.
+    const forced = await app.inject({ method: 'GET', url: `/api/tracks/${videoB}/audio-stream?initData=${initData}&fresh=1&attempt=1` });
+    assert.equal(forced.statusCode, 200);
+    assert.equal(resolutions, 3);
+
+    // If the fresh URL is rejected too, the client gets an error and will skip after its retries.
+    expired.add('/stream-3.m4a');
+    expired.add('/stream-4.m4a');
+    const failing = await app.inject({ method: 'GET', url: `/api/tracks/${videoB}/audio-stream?initData=${initData}` });
+    assert.equal(failing.statusCode, 502);
+    assert.equal(resolutions, 4);
+  } finally {
+    globalThis.fetch = fetchBeforeTest;
+    config.AUDIO_STREAM_PROVIDER_URL = originalProvider;
+    clearAudioProviderCache();
+  }
+});
+
+test('local dev identity can authorize the <audio> stream via query only when dev auth is on', async () => {
+  const response = await app.inject({ method: 'GET', url: `/api/tracks/${videoA}/audio-stream?devUserId=100000001` });
+  assert.notEqual(response.statusCode, 401);
+  const wrong = await app.inject({ method: 'GET', url: `/api/tracks/${videoA}/audio-stream?devUserId=42` });
+  assert.equal(wrong.statusCode, 401);
+  const notQueryRoute = await app.inject({ method: 'GET', url: '/api/me?devUserId=100000001' });
+  assert.equal(notQueryRoute.statusCode, 401);
+});
+
 test('serves downloaded audio locally with Range support and flags it in the playlist detail', async () => {
   const { config } = await import('./config.js');
   const originalStorage = config.AUDIO_STORAGE_DIR;
