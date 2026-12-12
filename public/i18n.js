@@ -139,6 +139,7 @@
     "unavailable": "Недоступно",
     "streamRefreshing": "Обновляем аудиопоток (попытка {attempt})…",
     "autoplayBlocked": "Нажми ▶, чтобы начать воспроизведение.",
+    "usingYoutubeFallback": "Аудиопоток недоступен — играем через плеер YouTube.",
     "trackFailed": "«{title}» не воспроизводится — пропускаем."
   },
   "uk": {
@@ -271,6 +272,7 @@
     "unavailable": "Недоступно",
     "streamRefreshing": "Оновлюємо аудіопотік (спроба {attempt})…",
     "autoplayBlocked": "Натисни ▶, щоб почати відтворення.",
+    "usingYoutubeFallback": "Аудіопотік недоступний — граємо через плеєр YouTube.",
     "trackFailed": "«{title}» не відтворюється — пропускаємо."
   },
   "fr": {
@@ -403,6 +405,7 @@
     "unavailable": "Indisponible",
     "streamRefreshing": "Actualisation du flux audio (essai {attempt})…",
     "autoplayBlocked": "Clique sur ▶ pour lancer la lecture.",
+    "usingYoutubeFallback": "Flux audio indisponible — lecture via le lecteur YouTube.",
     "trackFailed": "« {title} » ne peut pas être lu — titre suivant."
   }
 };

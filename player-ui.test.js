@@ -19,7 +19,7 @@ test('Mini App has the desktop layout: sidebar, main view, queue pane and sticky
   }
   assert.match(html, /<input id="seek"[^>]*type="range"/);
   assert.match(html, /<input id="volume"[^>]*type="range"/);
-  assert.doesNotMatch(html, /youtube-player|<iframe|<audio/i, 'audio elements are created by the engine; no YouTube iframe');
+  assert.doesNotMatch(html, /<iframe|<audio/i, 'audio elements and the fallback player are created by script');
   assert.match(html, /src="\/js\/main\.js\?v=22"/);
 });
 

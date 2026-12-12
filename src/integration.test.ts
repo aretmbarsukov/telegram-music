@@ -78,13 +78,13 @@ before(async () => {
   const csp = home.headers['content-security-policy'];
   assert.ok(csp);
   assert.match(csp, /media-src 'self' blob:/);
-  assert.doesNotMatch(csp, /script-src[^;]*youtube/);
+  assert.match(csp, /script-src[^;]*https:\/\/www\.youtube\.com/);
   assert.match(csp, /script-src[^;]*https:\/\/telegram\.org/);
-  assert.match(csp, /frame-src 'none'/);
+  assert.match(csp, /frame-src[^;]*https:\/\/www\.youtube\.com/);
   assert.match(csp, /img-src[^;]*https:\/\/i\.ytimg\.com[^;]*data:/);
   assert.match(csp, /connect-src[^;]*'self'[^;]*https:\/\/telegram\.org/);
   assert.match(csp, /frame-ancestors[^;]*web\.telegram\.org/);
-  assert.equal(home.headers['permissions-policy'], 'autoplay=(self)');
+  assert.match(String(home.headers['permissions-policy']), /autoplay=\(self "https:\/\/www\.youtube\.com"/);
   assert.equal(home.headers['referrer-policy'], 'strict-origin-when-cross-origin');
   assert.equal(home.headers['x-frame-options'], undefined);
 
