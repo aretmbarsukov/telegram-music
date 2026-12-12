@@ -25,13 +25,13 @@ const contentSecurityPolicy = [
   "object-src 'none'",
   "form-action 'self'",
   "frame-ancestors 'self' https://web.telegram.org https://*.web.telegram.org",
-  "script-src 'self' https://telegram.org https://www.youtube.com https://s.ytimg.com",
+  "script-src 'self' https://telegram.org",
   "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
   "font-src 'self' https://fonts.gstatic.com data:",
   "img-src 'self' https://i.ytimg.com https://*.ytimg.com https://img.youtube.com data:",
-  "connect-src 'self' https://telegram.org https://www.youtube.com https://youtube.com https://*.youtube.com",
-  "frame-src 'self' https://www.youtube.com https://www.youtube-nocookie.com",
-  "media-src 'self' blob: data: https:",
+  "connect-src 'self' https://telegram.org",
+  "frame-src 'none'",
+  "media-src 'self' blob:",
 ].join('; ');
 
 export async function createApp(options: { telegramBot?: Bot; runBackgroundSync?: boolean } = {}) {
@@ -40,7 +40,7 @@ export async function createApp(options: { telegramBot?: Bot; runBackgroundSync?
 
   app.addHook('onSend', async (_request, reply, payload) => {
     reply.header('Content-Security-Policy', contentSecurityPolicy);
-    reply.header('Permissions-Policy', 'autoplay=(self "https://www.youtube.com" "https://www.youtube-nocookie.com"), encrypted-media=(self "https://www.youtube.com" "https://www.youtube-nocookie.com")');
+    reply.header('Permissions-Policy', 'autoplay=(self)');
     reply.header('Referrer-Policy', 'strict-origin-when-cross-origin');
     reply.header('X-Content-Type-Options', 'nosniff');
     return payload;
@@ -57,9 +57,7 @@ export async function createApp(options: { telegramBot?: Bot; runBackgroundSync?
       const publicPath = relative(publicRoot, filePath).replace(/\\/g, '/');
       if (
         publicPath === 'index.html' ||
-        publicPath === 'web.html' ||
         publicPath === 'sw.js' ||
-        publicPath === 'manifest.webmanifest' ||
         publicPath.startsWith('js/')
       ) {
         reply.header('Cache-Control', 'no-store, no-cache, must-revalidate');

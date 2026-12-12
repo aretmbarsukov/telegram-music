@@ -5,6 +5,7 @@ export default [
     files: ['public/js/*.js'],
     languageOptions: {
       globals: {
+        AbortController: 'readonly',
         Audio: 'readonly',
         CustomEvent: 'readonly',
         HTMLImageElement: 'readonly',

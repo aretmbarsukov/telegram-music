@@ -3,7 +3,6 @@ import type { Context } from 'grammy';
 import type { UserFromGetMe } from 'grammy/types';
 import type { PrismaClient } from './generated/prisma/client.js';
 import { config, telegramBotToken } from './config.js';
-import { createWebToken } from './auth.js';
 import type { TelegramIdentity } from './auth.js';
 import { getDatabase, closeDatabase } from './database.js';
 import { syncYouTubeSource } from './sync.js';
@@ -24,7 +23,6 @@ export interface BotDependencies {
   appOrigin?: string;
   sync?: SyncFn;
   notify?: (db: PrismaClient, sourceId: string, tracks: { videoId: string; title: string }[]) => Promise<void>;
-  createWebToken?: (identity: TelegramIdentity) => string;
   botInfo?: UserFromGetMe;
 }
 
@@ -39,7 +37,6 @@ export function createMusicBot(token: string, dependencies: BotDependencies = {}
   const appKeyboard = () => makeAppKeyboard(appOrigin);
   const syncSource = dependencies.sync ?? syncYouTubeSource;
   const notify = dependencies.notify ?? notifyAddedTracks;
-  const issueWebToken = dependencies.createWebToken ?? createWebToken;
 
   async function ensureUser(from: TelegramUser) {
     const db = dbFor();
@@ -125,30 +122,8 @@ export function createMusicBot(token: string, dependencies: BotDependencies = {}
     if (ctx.from) await ensureUser(ctx.from);
     await ctx.reply(`Привіт${ctx.from?.first_name ? `, ${ctx.from.first_name}` : ''}! Твоя музика чекає на тебе.`, { reply_markup: appKeyboard() });
   });
-  bot.command('help', ctx => ctx.reply('Команди: /app — відкрити застосунок; /web — легкий потоковий плеєр для ПК і телефона (можна встановити як додаток); /playlists — список плейлистів і посилання .m3u; /vibe — персональна добірка на основі улюблених треків; /sync — синхронізувати YouTube-плейлисти; /add — додати музику; /settings — інтервал і сповіщення.', { reply_markup: appKeyboard() }));
+  bot.command('help', ctx => ctx.reply('Команди: /app — відкрити застосунок; /playlists — список плейлистів і посилання .m3u; /vibe — персональна добірка на основі улюблених треків; /sync — синхронізувати YouTube-плейлисти; /add — додати музику; /settings — інтервал і сповіщення.', { reply_markup: appKeyboard() }));
   bot.command('app', ctx => ctx.reply('Відкрий музичну бібліотеку:', { reply_markup: appKeyboard() }));
-  bot.command('web', async ctx => {
-    if (!ctx.from || ctx.chat.type !== 'private') {
-      await ctx.reply('Надішли /web у приватному чаті з ботом.');
-      return;
-    }
-    try {
-      const token = issueWebToken({
-        telegramId: BigInt(ctx.from.id),
-        username: ctx.from.username ?? null,
-        firstName: ctx.from.first_name,
-        lastName: ctx.from.last_name ?? null,
-        languageCode: ctx.from.language_code ?? null,
-      });
-      const url = `${appOrigin.replace(/\/$/, '')}/web.html#tk=${encodeURIComponent(token)}`;
-      await ctx.reply(`Легкий плеєр для ПК і телефона. Відкрий посилання нижче. За потреби натисни «Встановити додаток», щоб додати його на робочий стіл або головний екран.\n\n${url}`, {
-        reply_markup: new InlineKeyboard().url('Відкрити легкий плеєр', url),
-      });
-    } catch (error) {
-      console.warn('Could not create a web player link:', error instanceof Error ? error.message : String(error));
-      await ctx.reply('Не вдалося створити посилання на легкий плеєр. Спробуй ще раз; якщо не допоможе — користуйся /app.');
-    }
-  });
   bot.command('playlists', ctx => sendPlaylistList(ctx));
   bot.command('vibe', ctx => sendVibe(ctx));
   bot.callbackQuery('vibe:refresh', async ctx => {
@@ -259,7 +234,6 @@ export async function configureMenuButton(bot: Bot, appOrigin = config.APP_ORIGI
     { command: 'start', description: 'Почати роботу' },
     { command: 'help', description: 'Довідка та команди' },
     { command: 'app', description: 'Відкрити музичний застосунок' },
-    { command: 'web', description: 'Легкий плеєр для ПК і телефона' },
     { command: 'playlists', description: 'Мої плейлисти' },
     { command: 'vibe', description: 'Мій вайб — персональна добірка' },
     { command: 'sync', description: 'Синхронізувати плейлисти' },

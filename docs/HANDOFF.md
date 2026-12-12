@@ -1,3 +1,17 @@
+# Handoff — 2026-12-12
+
+## Desktop player rebuild of the Mini App — 2026-12-12
+
+- Owner spec: turn the Mini App into a Spotify-style desktop player for Telegram Desktop/Web, drop mobile background playback workarounds, use plain HTML5 audio with a queue.
+- `public/index.html`, `public/css/app.css`, `public/css/tokens.css` were rewritten: CSS Grid shell (sidebar · main · optional queue pane / sticky player bar), dark default theme with optional light, breakpoints at 1280 (queue floats), 1100, 900 (icon rail) and 680 px (two-row player bar). `--app-height` follows `Telegram.WebApp.viewportStableHeight`.
+- `public/js/main.js` was rewritten around hash routes (`#/home`, `#/vibe`, `#/search`, `#/playlists`, `#/playlist/<id>`, `#/favorites`, `#/recent`). Audio state lives outside the views, so navigation never interrupts playback. All DOM listeners are delegated and registered once with one AbortSignal; `unmount()` aborts them and destroys the engine.
+- New modules: `audio-engine.js` (two `<audio>` elements, preload + swap, fresh-URL retry with resume position, autoplay unlock on first gesture, `destroy()`), `stream-resolver.js` (proxy URL builder, retry budget of 2 per track), `keyboard.js` (Space / ←→ / M), `format.js`. `player-queue.js` gained the stateful `PlayerQueue` (shuffle with order restore, repeat off/queue/one, move/remove/playNext/enqueue, unavailable tracks).
+- Removed: YouTube IFrame player, haptic feedback and `disableVerticalSwipes`, Media Session handlers, `visibilitychange`/`pagehide`/`deactivated` pause hacks and the 1 s `isActive` poll, service-worker registration from the Mini App, settings sheet (glass/video sliders), `player.js`, `player-errors.js`, `player-volume.js`, `seek-bar.js`, `store.js`, `ui-render.js`. `web-player.js` lost its `navigator.audioSession` and Media Session lock-screen code. The bot's "🎧 Слухати у фоні" link, `.m3u` export, Prisma schema and playlist API are unchanged.
+- Server: `resolveDirectAudio(id, { fresh })` + `invalidateDirectAudio(id)`; `/api/tracks/:id/audio-stream` honours `fresh=1` and re-resolves once when the upstream answers 401/403/410. In local dev (`DEV_AUTH_ENABLED`, non-production) the stream also accepts `?devUserId=` because `<audio>` cannot send headers.
+- Follow-up (owner decision): the standalone `/web` phone PWA was removed entirely: `web.html`, `web-player.js/.css`, manifest, icons, the bot `/web` command, and web-token auth (`Bearer` / `?webToken=`). `sw.js` is now a kill switch that clears caches and unregisters itself for browsers that installed the PWA. Haptics and `disableVerticalSwipes` were removed from the Mini App. The CSP no longer allows YouTube frames/scripts.
+- **Playback now requires `AUDIO_STREAM_PROVIDER_URL`** (or downloaded audio). Without it the Mini App shows a warning banner and tracks fail; there is no IFrame fallback in the Mini App any more.
+- Verification: `npm test` 95/95, lint, typecheck. Headless Chromium against `npm run dev:demo` with a local fake provider serving a WAV: layout at 1024×768, 1280×800, 1920×1080, 800×700, 420×720 with no horizontal overflow; playback continued across Home → Vibe → Search → Favorites → Playlists with the same element; Space/→ worked; queue reorder, preloaded next, and a simulated media error recovering via `fresh=1`. Not verified inside Telegram Desktop itself or with a real YouTube resolver.
+
 # Handoff — 2026-11-29
 
 ## Clean video stage and Liquid Glass settings — 2026-12-01

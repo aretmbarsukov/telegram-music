@@ -2,8 +2,13 @@ import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { getDatabase } from '../database.js';
 import { authHook, identity, queryInitDataAuthHook, videoIdSchema } from './shared.js';
-import { AudioProviderError, isAudioStreamAvailable, resolveDirectAudio } from '../audio-provider.js';
+import { AudioProviderError, invalidateDirectAudio, isAudioStreamAvailable, resolveDirectAudio } from '../audio-provider.js';
 import { createLocalAudioStream, findLocalAudio } from '../audio-store.js';
+
+/** Upstream statuses that mean the signed stream URL is no longer valid. */
+export function isExpiredStreamStatus(status: number): boolean {
+  return status === 401 || status === 403 || status === 410;
+}
 
 export function registerTrackRoutes(app: FastifyInstance): void {
   const audioStreamAuthHook = async (request: Parameters<typeof queryInitDataAuthHook>[0], reply: Parameters<typeof queryInitDataAuthHook>[1]) => {
@@ -34,8 +39,7 @@ export function registerTrackRoutes(app: FastifyInstance): void {
       return reply.code(400).send({ error: 'Invalid track ID' });
     }
     const streamUrl = new URL(request.raw.url ?? '/', 'http://localhost');
-    const isWebPlayerRequest = streamUrl.searchParams.has('webToken');
-    const localAudio = isWebPlayerRequest ? null : findLocalAudio(params.data.id);
+    const localAudio = findLocalAudio(params.data.id);
     if (localAudio) {
       const range = typeof request.headers.range === 'string' ? request.headers.range : undefined;
       const local = createLocalAudioStream(localAudio, range);
@@ -51,9 +55,12 @@ export function registerTrackRoutes(app: FastifyInstance): void {
       return reply.code(404).send({ error: 'Direct audio provider is not configured' });
     }
 
+    // `fresh=1` comes from the player after a playback error: the cached signed
+    // URL has probably expired, so resolve a new one.
+    const forceFresh = streamUrl.searchParams.get('fresh') === '1';
     let resolved: { url: string; mimeType?: string };
     try {
-      resolved = await resolveDirectAudio(params.data.id);
+      resolved = await resolveDirectAudio(params.data.id, { fresh: forceFresh });
     } catch (error) {
       const statusCode = error instanceof AudioProviderError ? error.statusCode : 502;
       request.log.warn({ statusCode }, 'Audio stream URL resolution failed');
@@ -76,12 +83,27 @@ export function registerTrackRoutes(app: FastifyInstance): void {
     let upstream: Response;
     try {
       upstream = await fetch(resolved.url, { headers: upstreamHeaders, redirect: 'follow', signal: upstreamController.signal });
+      if (isExpiredStreamStatus(upstream.status)) {
+        // The signed stream URL expired (or was revoked): resolve once more and retry.
+        request.log.warn({ upstreamStatus: upstream.status }, 'Audio stream URL expired, resolving a fresh one');
+        await upstream.body?.cancel().catch(() => {});
+        invalidateDirectAudio(params.data.id);
+        try {
+          resolved = await resolveDirectAudio(params.data.id, { fresh: true });
+        } catch (error) {
+          cleanupUpstream();
+          const statusCode = error instanceof AudioProviderError ? error.statusCode : 502;
+          return reply.code(statusCode).send({ error: 'Audio stream URL resolution failed' });
+        }
+        upstream = await fetch(resolved.url, { headers: upstreamHeaders, redirect: 'follow', signal: upstreamController.signal });
+      }
     } catch {
       cleanupUpstream();
       request.log.warn('Audio stream upstream request failed');
       return reply.code(502).send({ error: 'Could not reach direct audio provider' });
     }
     clearTimeout(headerTimeout);
+    if (isExpiredStreamStatus(upstream.status)) invalidateDirectAudio(params.data.id);
     if (!upstream.ok && upstream.status !== 206) {
       cleanupUpstream();
       request.log.warn({ upstreamStatus: upstream.status }, 'Audio stream upstream returned an error');

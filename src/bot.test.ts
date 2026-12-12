@@ -17,7 +17,6 @@ const playlist = {
 };
 
 function setup(overrides: {
-  createWebToken?: (identity: import('./auth.js').TelegramIdentity) => string;
 } = {}) {
   const calls: { method: string; payload: Record<string, unknown> }[] = [];
   const state = { interval: 30, notificationsEnabled: true, settingsWrites: 0, playlistOwner: ownerId, sourceUpdates: [] as unknown[] };
@@ -67,7 +66,6 @@ function setup(overrides: {
     appOrigin: 'https://music.example.test',
     sync: async () => ({ added: 2, removed: 0, reordered: false, unavailable: 0, total: 2, syncedAt: new Date(), addedTracks: [{ videoId: 'AAAA0000001', title: 'New One' }, { videoId: 'BBBB0000002', title: 'New Two' }] }),
     notify: async (_database, sourceId, tracks) => { notifications.push({ sourceId, tracks }); },
-    ...(overrides.createWebToken ? { createWebToken: overrides.createWebToken } : {}),
   });
   bot.api.config.use((async (_previous: unknown, method: string, payload: unknown) => {
     calls.push({ method, payload: payload as Record<string, unknown> });
@@ -100,23 +98,6 @@ test('registers users and replies to start, help, app, and add with an HTTPS Min
   assert.equal(keyboard.inline_keyboard[0]![0]!.web_app?.url, 'https://music.example.test');
 });
 
-test('/web sends a magic link that opens the standalone player', async () => {
-  const { bot, calls } = setup({ createWebToken: () => 'signed-web-token' });
-  await handle(bot, messageUpdate('/web'));
-  const message = calls.filter(call => call.method === 'sendMessage').at(-1)!;
-  const keyboard = message.payload.reply_markup as { inline_keyboard: { text: string; url?: string }[][] };
-  assert.equal(keyboard.inline_keyboard[0]![0]!.text, 'Відкрити легкий плеєр');
-  assert.match(keyboard.inline_keyboard[0]![0]!.url ?? '', /\/web\.html#tk=signed-web-token$/);
-  assert.match(String(message.payload.text), /https:\/\/music\.example\.test\/web\.html#tk=signed-web-token/);
-});
-
-test('/web reports a clear error when a link cannot be created', async () => {
-  const { bot, calls } = setup({ createWebToken: () => { throw new Error('no token'); } });
-  await handle(bot, messageUpdate('/web'));
-  const message = calls.filter(call => call.method === 'sendMessage').at(-1)!;
-  assert.match(String(message.payload.text), /Не вдалося створити посилання/);
-});
-
 test('replies to /vibe with a personal selection and a Mini App button', async () => {
   const { bot, calls } = setup();
   await handle(bot, messageUpdate('/vibe'));
@@ -134,7 +115,7 @@ test('configures Telegram chat menu as the HTTPS Mini App', async () => {
   await configureMenuButton(bot, 'https://music.example.test');
   const commands = calls.find(entry => entry.method === 'setMyCommands');
   assert.ok(commands);
-  assert.ok((commands.payload.commands as { command: string }[]).some(item => item.command === 'web'));
+  assert.ok(!(commands.payload.commands as { command: string }[]).some(item => item.command === 'web'), 'the /web player was removed');
   const call = calls.find(entry => entry.method === 'setChatMenuButton');
   assert.ok(call);
   const button = call.payload.menu_button as { type: string; text: string; web_app: { url: string } };
