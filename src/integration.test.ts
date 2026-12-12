@@ -77,14 +77,14 @@ before(async () => {
   assert.equal(mainScript.headers['cache-control'], 'no-store, no-cache, must-revalidate');
   const csp = home.headers['content-security-policy'];
   assert.ok(csp);
-  assert.match(csp, /media-src[^;]*'self'[^;]*blob:[^;]*data:[^;]*https:/);
-  assert.match(csp, /script-src[^;]*https:\/\/www\.youtube\.com/);
+  assert.match(csp, /media-src 'self' blob:/);
+  assert.doesNotMatch(csp, /script-src[^;]*youtube/);
   assert.match(csp, /script-src[^;]*https:\/\/telegram\.org/);
-  assert.match(csp, /frame-src[^;]*https:\/\/www\.youtube\.com[^;]*https:\/\/www\.youtube-nocookie\.com/);
+  assert.match(csp, /frame-src 'none'/);
   assert.match(csp, /img-src[^;]*https:\/\/i\.ytimg\.com[^;]*data:/);
   assert.match(csp, /connect-src[^;]*'self'[^;]*https:\/\/telegram\.org/);
   assert.match(csp, /frame-ancestors[^;]*web\.telegram\.org/);
-  assert.equal(home.headers['permissions-policy'], 'autoplay=(self "https://www.youtube.com" "https://www.youtube-nocookie.com"), encrypted-media=(self "https://www.youtube.com" "https://www.youtube-nocookie.com")');
+  assert.equal(home.headers['permissions-policy'], 'autoplay=(self)');
   assert.equal(home.headers['referrer-policy'], 'strict-origin-when-cross-origin');
   assert.equal(home.headers['x-frame-options'], undefined);
 
@@ -116,26 +116,11 @@ after(async () => {
   if (pg) await pg.close();
 });
 
-test('web magic-link token authenticates the API and the audio stream query', async () => {
-  const { telegramBotToken } = await import('./config.js');
-  const { createWebToken } = await import('./auth.js');
-  const token = createWebToken({
-    telegramId: BigInt(100000001),
-    username: 'web_listener',
-    firstName: 'Web listener',
-    lastName: null,
-    languageCode: 'uk',
-  }, 60, telegramBotToken ?? botToken);
-
-  const me = await app.inject({ method: 'GET', url: '/api/me', headers: { authorization: `Bearer ${token}` } });
-  assert.equal(me.statusCode, 200, me.body);
-  assert.equal(me.json().telegramId, '100000001');
-
-  const playlists = await app.inject({ method: 'GET', url: '/api/playlists', headers: { authorization: `Bearer ${token}` } });
-  assert.equal(playlists.statusCode, 200, playlists.body);
-
-  const badAudio = await app.inject({ method: 'GET', url: `/api/tracks/${videoA}/audio-stream?webToken=tampered` });
-  assert.equal(badAudio.statusCode, 401);
+test('the removed web magic-link credentials are rejected', async () => {
+  const bearer = await app.inject({ method: 'GET', url: '/api/me', headers: { authorization: 'Bearer anything' } });
+  assert.equal(bearer.statusCode, 401);
+  const queryToken = await app.inject({ method: 'GET', url: `/api/tracks/${videoA}/audio-stream?webToken=anything` });
+  assert.equal(queryToken.statusCode, 401);
 });
 
 test('audio stream accepts signed initData in query and preserves Range forwarding', async () => {

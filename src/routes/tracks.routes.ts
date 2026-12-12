@@ -39,8 +39,7 @@ export function registerTrackRoutes(app: FastifyInstance): void {
       return reply.code(400).send({ error: 'Invalid track ID' });
     }
     const streamUrl = new URL(request.raw.url ?? '/', 'http://localhost');
-    const isWebPlayerRequest = streamUrl.searchParams.has('webToken');
-    const localAudio = isWebPlayerRequest ? null : findLocalAudio(params.data.id);
+    const localAudio = findLocalAudio(params.data.id);
     if (localAudio) {
       const range = typeof request.headers.range === 'string' ? request.headers.range : undefined;
       const local = createLocalAudioStream(localAudio, range);

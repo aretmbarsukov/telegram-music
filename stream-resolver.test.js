@@ -4,7 +4,6 @@ import { MEDIA_ERROR, buildStreamUrl, classifyMediaError, createStreamResolver }
 
 test('buildStreamUrl targets the Fastify proxy with the right credential', () => {
   assert.equal(buildStreamUrl('AAAA0000001', { initData: 'a=1&b=2' }), '/api/tracks/AAAA0000001/audio-stream?initData=a%3D1%26b%3D2');
-  assert.equal(buildStreamUrl('AAAA0000001', { webToken: 'tok' }), '/api/tracks/AAAA0000001/audio-stream?webToken=tok');
   assert.equal(buildStreamUrl('AAAA0000001', { devUserId: '100000001' }), '/api/tracks/AAAA0000001/audio-stream?devUserId=100000001');
   assert.equal(buildStreamUrl('AAAA0000001'), '/api/tracks/AAAA0000001/audio-stream');
   assert.equal(buildStreamUrl('AAAA0000001', { initData: 'x' }, { fresh: true, attempt: 2 }), '/api/tracks/AAAA0000001/audio-stream?initData=x&fresh=1&attempt=2');

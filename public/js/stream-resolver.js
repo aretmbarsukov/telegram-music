@@ -11,7 +11,6 @@ export function buildStreamUrl(videoId, auth = {}, { fresh = false, attempt = 0 
   if (!VIDEO_ID.test(String(videoId))) throw new Error('Invalid track ID');
   const params = new URLSearchParams();
   if (auth.initData) params.set('initData', auth.initData);
-  else if (auth.webToken) params.set('webToken', auth.webToken);
   else if (auth.devUserId) params.set('devUserId', String(auth.devUserId));
   if (fresh) params.set('fresh', '1');
   // A changing query makes the browser drop its cached failed response.

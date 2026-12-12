@@ -41,7 +41,7 @@ The home page also provides track search through the official Data API. Search i
 
 ## Telegram bot and Mini App
 
-Send `/web` to the bot to get a direct magic link and an “Open player” button for the lightweight standalone player. It opens `/web.html`, signs the user in with a 30-day token kept in the URL fragment/localStorage, and offers playlist selection and background playback. The responsive installable PWA includes search, favorites (stored on that device), shuffle/repeat, a sleep timer, keyboard shortcuts, and in-page playback controls. The web player streams audio and does not download tracks. Desktop browsers can install it as a window, and phones/tablets can add it to the home screen. Playback uses the server audio stream; no YouTube iframe is opened.
+The former standalone `/web` phone player (PWA) was removed on 2026-12-12; the Telegram Mini App is the only player.
 
 See the step-by-step [Telegram setup guide](docs/TELEGRAM_SETUP.md) for creating the bot, setting `BOT_TOKEN`, configuring the Mini App menu button, exposing local development over HTTPS, and choosing polling or production webhook mode. Bot handlers and the Fastify Mini App use the same Prisma `DATABASE_URL` and `User` rows. The backend verifies Telegram Mini App `initData` using the bot token. Never enable development identity in production.
 

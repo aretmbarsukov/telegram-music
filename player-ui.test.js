@@ -38,8 +38,9 @@ test('mobile background playback hacks are gone from the Mini App', async () => 
   for (const pattern of [/mediaSession/, /MediaMetadata/, /wakeLock/i, /audioSession/, /visibilitychange/, /"deactivated"|'deactivated'/, /isActive === false/, /YT\.Player|loadVideoById|youtube\.com\/iframe_api/, /serviceWorker\.register/, /loop\s*=\s*true/]) {
     assert.doesNotMatch(joined, pattern, `unexpected ${pattern}`);
   }
-  const webPlayer = await read('public/js/web-player.js');
-  assert.doesNotMatch(webPlayer, /audioSession|mediaSession/);
+  for (const removed of ['public/web.html', 'public/js/web-player.js', 'public/manifest.webmanifest']) {
+    await assert.rejects(read(removed), `${removed} should be gone with the phone PWA`);
+  }
 });
 
 test('Telegram Mini App is expanded and keyboard shortcuts are bound', async () => {
