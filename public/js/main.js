@@ -1,14 +1,11 @@
 // Luna desktop player for Telegram Desktop / Telegram Web.
-// One long-lived AudioEngine + PlayerQueue sit outside the views, so moving
+// One long-lived YouTube player + PlayerQueue sit outside the views, so moving
 // between Home, Vibe, Search and playlists never interrupts playback. Views are
 // re-rendered as HTML strings; all interaction goes through a handful of
 // delegated listeners registered once with a shared AbortSignal.
 
 import { PlayerQueue } from './player-queue.js';
-import { createStreamResolver } from './stream-resolver.js';
-import { AudioEngine } from './audio-engine.js';
-import { YouTubeFallback } from './youtube-fallback.js';
-import { Playback } from './playback.js';
+import { YouTubePlayer } from './youtube-player.js';
 import { bindPlaybackShortcuts } from './keyboard.js';
 import { initializeTelegramWebApp, applyTelegramTheme } from './telegram-bridge.js';
 import { createApiClient } from './api.js';
@@ -16,7 +13,6 @@ import { escapeHtml as esc, formatDuration, formatTime, paletteFor, parsePlaylis
 
 const SETTINGS_KEY = 'luna:settings-v1';
 const VIBE_STALE_MS = 15 * 60_000;
-const PRELOAD_AFTER_SECONDS = 8;
 
 const telegram = window.Telegram?.WebApp;
 const localApi = ['localhost', '127.0.0.1'].includes(location.hostname);
@@ -90,19 +86,9 @@ const api = createApiClient({
   setConnection: (message, status) => setConnection(status, message),
 });
 
-function streamAuth() {
-  if (telegram?.initData) return { initData: telegram.initData };
-  if (localApi && health?.devAuthEnabled) return { devUserId: health.devAuthUserId };
-  return {};
-}
-
 const queue = new PlayerQueue();
-const resolver = createStreamResolver({ getAuth: streamAuth, maxRetries: 2 });
-function sessionStore() {
-  try { return window.sessionStorage; } catch { return null; }
-}
-// HTML5 stream first; the official YouTube player takes over when the stream can't start.
-const engine = new Playback({ engine: new AudioEngine({ resolver }), fallback: new YouTubeFallback(), storage: sessionStore() });
+// Playback goes through the official YouTube player; the server audio stream is not used.
+const engine = new YouTubePlayer();
 
 // ---------- helpers ----------
 function rememberTrack(row) {
@@ -188,8 +174,7 @@ async function bootstrap() {
     }));
     state.recent = [...new Set(history.map(rememberTrack).filter(Boolean))];
     state.favorites = favorites.map(rememberTrack).filter(Boolean);
-    if (!health.audioStreamEnabled) setConnection('warning', tr('streamNotConfigured'));
-    else setConnection('ready');
+    setConnection('ready');
   } catch (error) {
     setConnection('error', tr('libraryFailed', { message: error.message }));
   }
@@ -901,14 +886,10 @@ cleanups.push(engine.on('time', ({ currentTime, duration }) => {
   state.playback.currentTime = currentTime;
   state.playback.duration = duration;
   renderProgress();
-  if (currentTime > PRELOAD_AFTER_SECONDS || (duration && duration - currentTime < 30)) engine.preload(queue.peekNext());
 }));
 cleanups.push(engine.on('ended', () => step(1, 'ended')));
 cleanups.push(engine.on('volume', renderVolume));
-cleanups.push(engine.on('retry', ({ attempt }) => notify(tr('streamRefreshing', { attempt }))));
-cleanups.push(engine.on('blocked', () => notify(tr('autoplayBlocked'))));
-cleanups.push(engine.on('fallback', () => notify(tr('usingYoutubeFallback'))));
-cleanups.push(engine.on('fatal', ({ trackId }) => {
+cleanups.push(engine.on('error', ({ trackId }) => {
   queue.markUnavailable(trackId);
   const track = state.tracks[trackId];
   notify(tr('trackFailed', { title: track?.title || trackId }));
@@ -916,11 +897,7 @@ cleanups.push(engine.on('fatal', ({ trackId }) => {
   if (next) startTrack(next);
   else renderNowPlaying();
 }));
-cleanups.push(queue.subscribe(() => {
-  renderQueue();
-  // The preloaded track may no longer be next after a reorder/shuffle.
-  if (engine.standbyId && engine.standbyId !== queue.peekNext()) engine.dropStandby();
-}));
+cleanups.push(queue.subscribe(() => renderQueue()));
 
 // ---------- DOM events (registered once) ----------
 const domController = new AbortController();
@@ -1047,11 +1024,9 @@ seekInput.addEventListener('change', () => {
 }, { signal });
 $('#volume').addEventListener('input', event => setVolume(Number(event.target.value)), { signal });
 
-// Autoplay policies (Telegram Desktop's embedded browser included) need a user
-// gesture before audio can start: unlock the engine on the first one.
-const unlock = () => engine.unlock();
-document.addEventListener('pointerdown', unlock, { signal, once: true, capture: true });
-document.addEventListener('keydown', unlock, { signal, once: true, capture: true });
+// Warm up the YouTube player API on the first interaction so the first Play is quick.
+const warmUp = () => { void engine.ensurePlayer().catch(() => {}); };
+document.addEventListener('pointerdown', warmUp, { signal, once: true, capture: true });
 
 cleanups.push(bindPlaybackShortcuts(document, {
   toggle: () => { if (queue.current) engine.toggle(); },

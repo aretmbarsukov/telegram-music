@@ -4,7 +4,7 @@ import { test } from 'node:test';
 
 const read = path => readFile(path, 'utf8');
 const miniAppScripts = [
-  'public/js/main.js', 'public/js/audio-engine.js', 'public/js/player-queue.js', 'public/js/stream-resolver.js',
+  'public/js/main.js', 'public/js/player-queue.js',
   'public/js/keyboard.js', 'public/js/telegram-bridge.js', 'public/js/theme-boot.js', 'public/js/format.js', 'public/js/api.js',
 ];
 
@@ -51,7 +51,8 @@ test('Telegram Mini App is expanded and keyboard shortcuts are bound', async () 
   assert.match(bridge, /--app-height/);
   assert.match(source, /initializeTelegramWebApp\(telegram\)/);
   assert.match(source, /bindPlaybackShortcuts\(document/);
-  assert.match(source, /engine\.unlock\(\)/);
+  assert.match(source, /new YouTubePlayer\(\)/);
+  assert.doesNotMatch(source, /audio-stream|AudioEngine|stream-resolver/, 'the Mini App no longer uses the server audio stream');
 });
 
 test('DOM listeners are registered once with an AbortSignal and torn down on unmount', async () => {

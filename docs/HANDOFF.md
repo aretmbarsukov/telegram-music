@@ -1,5 +1,11 @@
 # Handoff — 2026-12-12
 
+## Audio stream turned off in the Mini App — 2026-12-12
+
+- Owner request: the server audio stream is not needed. The Mini App now plays only through the official YouTube IFrame Player API (`public/js/youtube-player.js`, off-screen 200×200 stage driven by Luna's player bar). `audio-engine.js`, `stream-resolver.js`, `playback.js` and their tests were removed; there is no next-track preloading or fresh-URL retry any more. Queue, shuffle/repeat, reorder, keyboard shortcuts and listener cleanup are unchanged.
+- The server `/api/tracks/:id/audio-stream` endpoint and `AUDIO_STREAM_PROVIDER_URL` support were left in place (unused by the UI); the owner can unset the variable on Render.
+
+
 ## YouTube fallback after the desktop deploy — 2026-12-12
 
 - After PR #10 was deployed, the owner reported that every track skipped in Telegram. Production `/api/health` showed `audioProviderConfigured: true` and `audioStreamEnabled: true`, so the provider is set but its streams don't play (most likely the resolved googlevideo URL is bound to the resolver's IP or the resolver is bot-checked). Render logs were not available to confirm.
