@@ -7,6 +7,7 @@
 import { PlayerQueue } from './player-queue.js';
 import { YouTubePlayer } from './youtube-player.js';
 import { bindPlaybackShortcuts } from './keyboard.js';
+import { bindMediaSession } from './media-keys.js';
 import { initializeTelegramWebApp, applyTelegramTheme } from './telegram-bridge.js';
 import { createApiClient } from './api.js';
 import { escapeHtml as esc, formatDuration, formatTime, paletteFor, parsePlaylistId, parseVideoId, safeThumbnail } from './format.js';
@@ -290,6 +291,7 @@ function startTrack(id) {
   lastRecorded = null;
   engine.load(id, { autoplay: true });
   renderNowPlaying();
+  syncMediaSession();
   renderQueue();
   highlightRows();
 }
@@ -1079,6 +1081,28 @@ cleanups.push(bindPlaybackShortcuts(document, {
   seek: ({ delta }) => engine.seekBy(delta),
   mute: () => toggleMute(),
 }));
+
+// Headset buttons, keyboard media keys and the Windows media overlay.
+const mediaKeys = bindMediaSession(navigator, {
+  play: () => { if (queue.current) engine.play(); },
+  pause: () => engine.pause(),
+  next: () => { if (queue.current) step(1); },
+  previous: () => { if (queue.current) step(-1); },
+  seekBy: delta => engine.seekBy(delta),
+  seekTo: seconds => engine.seek(seconds),
+});
+cleanups.push(mediaKeys.dispose);
+function syncMediaSession() {
+  const id = queue.current;
+  mediaKeys.update({
+    track: id ? { id, ...state.tracks[id] } : null,
+    playing: state.playback.playing,
+    currentTime: state.playback.currentTime,
+    duration: state.playback.duration,
+  });
+}
+cleanups.push(engine.on('state', syncMediaSession));
+cleanups.push(engine.on('time', syncMediaSession));
 
 window.addEventListener('hashchange', onRouteChange, { signal });
 // Coming back to the Telegram window (e.g. after adding tracks on YouTube): refresh the library.
