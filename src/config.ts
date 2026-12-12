@@ -15,6 +15,8 @@ const schema = z.object({
   DEV_AUTH_ENABLED: z.enum(['true', 'false']).default('false').transform(value => value === 'true'),
   YOUTUBE_MOCK_MODE: z.enum(['true', 'false']).default('false').transform(value => value === 'true'),
   YOUTUBE_DAILY_QUOTA_LIMIT: z.coerce.number().int().min(1).max(10_000).default(9_000),
+  RECOMMENDATIONS_CACHE_TTL_HOURS: z.coerce.number().int().min(1).max(24 * 90).default(24 * 7),
+  RECOMMENDATIONS_REGION: z.string().regex(/^[A-Z]{2}$/).default('UA'),
   AUDIO_STREAM_PROVIDER_URL: z.string().trim().optional(),
   AUDIO_STORAGE_DIR: z.string().trim().optional(),
   AUDIO_MAX_TRACK_MB: z.coerce.number().int().min(1).max(200).default(25),

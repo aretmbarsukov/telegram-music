@@ -3,7 +3,7 @@ import { getDatabase } from './database.js';
 import { isoDurationToSeconds } from './playlist-export.js';
 
 export type YouTubeLink = { kind: 'playlist'; id: string } | { kind: 'video'; id: string };
-export interface YouTubeTrack { sourceItemId: string; videoId: string | null; title: string; channel: string | null; thumbnail: string | null; duration: string | null; availability: string; embeddable?: boolean; privacyStatus?: string | null; liveBroadcastContent?: string | null; }
+export interface YouTubeTrack { sourceItemId: string; videoId: string | null; title: string; channel: string | null; channelId?: string | null; thumbnail: string | null; duration: string | null; availability: string; embeddable?: boolean; privacyStatus?: string | null; liveBroadcastContent?: string | null; }
 export interface YouTubePlaylist { id: string; title: string; thumbnail: string | null; itemCount: number; }
 export class YouTubeError extends Error {
   constructor(message: string, readonly statusCode = 502, readonly reason = 'youtube_error') { super(message); }
@@ -83,9 +83,9 @@ async function request<T>(path: string, params: Record<string, string>, cost = 1
 }
 
 interface PlaylistListResponse { items?: { id: string; snippet?: { title?: string; thumbnails?: Record<string, { url?: string }> }; contentDetails?: { itemCount?: number }; status?: { privacyStatus?: string } }[]; }
-interface PlaylistItemsResponse { nextPageToken?: string; items?: { id?: string; snippet?: { title?: string; channelTitle?: string; thumbnails?: Record<string, { url?: string }>; resourceId?: { videoId?: string } }; contentDetails?: { videoId?: string; duration?: string } }[]; }
-interface VideosResponse { items?: { id: string; snippet?: { title?: string; channelTitle?: string; thumbnails?: Record<string, { url?: string }>; liveBroadcastContent?: string }; contentDetails?: { duration?: string }; status?: { embeddable?: boolean; privacyStatus?: string } }[]; }
-interface SearchListResponse { nextPageToken?: string; items?: { id?: { videoId?: string }; snippet?: { title?: string; channelTitle?: string; thumbnails?: Record<string, { url?: string }> } }[]; }
+interface PlaylistItemsResponse { nextPageToken?: string; items?: { id?: string; snippet?: { title?: string; channelTitle?: string; videoOwnerChannelTitle?: string; videoOwnerChannelId?: string; thumbnails?: Record<string, { url?: string }>; resourceId?: { videoId?: string } }; contentDetails?: { videoId?: string; duration?: string } }[]; }
+interface VideosResponse { items?: { id: string; snippet?: { title?: string; channelTitle?: string; channelId?: string; thumbnails?: Record<string, { url?: string }>; liveBroadcastContent?: string }; contentDetails?: { duration?: string }; status?: { embeddable?: boolean; privacyStatus?: string } }[]; }
+interface SearchListResponse { nextPageToken?: string; items?: { id?: { videoId?: string }; snippet?: { title?: string; channelTitle?: string; channelId?: string; thumbnails?: Record<string, { url?: string }> } }[]; }
 export interface YouTubeSearchPage { items: YouTubeTrack[]; nextPageToken: string | null; }
 const thumbnail = (t?: Record<string, { url?: string }>) => t?.maxres?.url ?? t?.standard?.url ?? t?.high?.url ?? t?.medium?.url ?? t?.default?.url ?? null;
 
@@ -106,6 +106,7 @@ export async function getPlaylistItems(id: string): Promise<YouTubeTrack[]> {
       sourceItemId: item.id ?? `unavailable-${tracks.length}`,
       videoId: item.contentDetails?.videoId ?? item.snippet?.resourceId?.videoId ?? null,
       title: item.snippet?.title || 'Unavailable video', channel: item.snippet?.channelTitle ?? null,
+      ...(item.snippet?.videoOwnerChannelId ? { channelId: item.snippet.videoOwnerChannelId } : {}),
       thumbnail: thumbnail(item.snippet?.thumbnails),
       duration: item.contentDetails?.duration ?? null,
       availability: /^(deleted|private) video$/i.test(item.snippet?.title ?? '') ? 'UNAVAILABLE' : 'AVAILABLE',
@@ -128,7 +129,9 @@ export async function getVideo(id: string) {
 }
 
 
-export async function getVideos(ids: string[]) {
+export interface YouTubeVideoDetail { videoId: string; title: string; channel: string | null; channelId?: string | null; thumbnail: string | null; duration: string | null; embeddable?: boolean; privacyStatus?: string | null; liveBroadcastContent?: string | null; }
+
+export async function getVideos(ids: string[]): Promise<YouTubeVideoDetail[]> {
   if (!ids.length || ids.length > 50) throw new YouTubeError('videos.list accepts batches of 1 to 50 video IDs', 400, 'invalid_batch');
   if (config.YOUTUBE_MOCK_MODE) return ids.map(id => {
     const known = mockVideos.find(video => video.videoId === id);
@@ -140,6 +143,7 @@ export async function getVideos(ids: string[]) {
     videoId: item.id,
     title: item.snippet?.title || 'YouTube video',
     channel: item.snippet?.channelTitle ?? null,
+    channelId: item.snippet?.channelId ?? null,
     thumbnail: thumbnail(item.snippet?.thumbnails),
     duration: item.contentDetails?.duration ?? null,
     ...(item.status?.embeddable !== undefined ? { embeddable: item.status.embeddable } : {}),
@@ -152,7 +156,7 @@ export async function getVideos(ids: string[]) {
  * Official YouTube search used to discover tracks similar to the user's liked channels.
  * `search.list` costs 100 quota units, so callers must cache results.
  */
-export async function searchVideos(query: string, maxResults = 10, pageToken?: string): Promise<YouTubeSearchPage> {
+export async function searchVideos(query: string, maxResults = 10, pageToken?: string, options: { channelId?: string } = {}): Promise<YouTubeSearchPage> {
   const limit = Math.max(1, Math.min(25, maxResults));
   if (config.YOUTUBE_MOCK_MODE) {
     return {
@@ -170,7 +174,8 @@ export async function searchVideos(query: string, maxResults = 10, pageToken?: s
   }
   const params: Record<string, string> = {
     part: 'snippet',
-    q: query,
+    ...(query ? { q: query } : {}),
+    ...(options.channelId ? { channelId: options.channelId } : {}),
     type: 'video',
     videoCategoryId: '10',
     videoEmbeddable: 'true',
@@ -187,6 +192,7 @@ export async function searchVideos(query: string, maxResults = 10, pageToken?: s
       videoId,
       title: item.snippet?.title || 'YouTube video',
       channel: item.snippet?.channelTitle ?? null,
+      channelId: item.snippet?.channelId ?? null,
       thumbnail: thumbnail(item.snippet?.thumbnails),
       duration: null,
       availability: 'AVAILABLE',
@@ -213,4 +219,27 @@ export async function searchMusicTracks(query: string, maxResults = 20): Promise
     if (durationSeconds < 60 || durationSeconds > 600 || NON_MUSIC_TITLE.test(candidate.title)) return [];
     return [candidate];
   });
+}
+
+/**
+ * Regional music chart (`videos.list chart=mostPopular`, category 10). Costs 1
+ * quota unit, so it backs the cold start of "My Vibe".
+ */
+export async function getTrendingMusic(regionCode: string, maxResults = 50): Promise<YouTubeVideoDetail[]> {
+  const limit = Math.max(1, Math.min(50, maxResults));
+  if (config.YOUTUBE_MOCK_MODE) {
+    return mockSearchCatalog.slice(0, limit).map(video => ({ ...video, channelId: null, embeddable: true, privacyStatus: 'public', liveBroadcastContent: 'none' }));
+  }
+  const result = await request<VideosResponse>('videos', { part: 'snippet,contentDetails,status', chart: 'mostPopular', videoCategoryId: '10', regionCode, maxResults: String(limit) });
+  return (result.items ?? []).map(item => ({
+    videoId: item.id,
+    title: item.snippet?.title || 'YouTube video',
+    channel: item.snippet?.channelTitle ?? null,
+    channelId: item.snippet?.channelId ?? null,
+    thumbnail: thumbnail(item.snippet?.thumbnails),
+    duration: item.contentDetails?.duration ?? null,
+    ...(item.status?.embeddable !== undefined ? { embeddable: item.status.embeddable } : {}),
+    privacyStatus: item.status?.privacyStatus ?? null,
+    liveBroadcastContent: item.snippet?.liveBroadcastContent ?? null,
+  }));
 }

@@ -19,6 +19,7 @@ try {
   await database.exec(await readFile('prisma/migrations/0001_init/migration.sql', 'utf8'));
   await database.exec(await readFile('prisma/migrations/0002_separate_youtube_cache/migration.sql', 'utf8'));
   await database.exec(await readFile('prisma/migrations/0003_bot_notifications/migration.sql', 'utf8'));
+  await database.exec(await readFile('prisma/migrations/0004_my_vibe_recommendations/migration.sql', 'utf8'));
   await server.start();
 
   process.env.NODE_ENV = 'development';

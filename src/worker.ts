@@ -22,7 +22,7 @@ export async function maintainYouTubeMetadata(db: ReturnType<typeof getDatabase>
           await db.youTubeMetadata.update({ where: { videoId: item.videoId }, data: { title: null, channelTitle: null, thumbnailUrl: null, duration: null, status: 'UNAVAILABLE', refreshedAt: now, lastAttemptAt: now, retryAt: null, lastErrorCode: 'video_unavailable' } });
           continue;
         }
-        await db.youTubeMetadata.update({ where: { videoId: item.videoId }, data: { title: current.title, channelTitle: current.channel, thumbnailUrl: current.thumbnail, duration: current.duration, status: 'FRESH', refreshedAt: now, lastAttemptAt: now, retryAt: null, lastErrorCode: null } });
+        await db.youTubeMetadata.update({ where: { videoId: item.videoId }, data: { title: current.title, channelTitle: current.channel, ...(current.channelId ? { channelId: current.channelId } : {}), thumbnailUrl: current.thumbnail, duration: current.duration, status: 'FRESH', refreshedAt: now, lastAttemptAt: now, retryAt: null, lastErrorCode: null } });
       }
     } catch (error) {
       for (const item of batch) {
