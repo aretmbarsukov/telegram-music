@@ -25,12 +25,12 @@ const contentSecurityPolicy = [
   "object-src 'none'",
   "form-action 'self'",
   "frame-ancestors 'self' https://web.telegram.org https://*.web.telegram.org",
-  "script-src 'self' https://telegram.org",
+  "script-src 'self' https://telegram.org https://www.youtube.com https://s.ytimg.com",
   "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
   "font-src 'self' https://fonts.gstatic.com data:",
   "img-src 'self' https://i.ytimg.com https://*.ytimg.com https://img.youtube.com data:",
-  "connect-src 'self' https://telegram.org",
-  "frame-src 'none'",
+  "connect-src 'self' https://telegram.org https://www.youtube.com",
+  "frame-src https://www.youtube.com https://www.youtube-nocookie.com",
   "media-src 'self' blob:",
 ].join('; ');
 
@@ -40,7 +40,7 @@ export async function createApp(options: { telegramBot?: Bot; runBackgroundSync?
 
   app.addHook('onSend', async (_request, reply, payload) => {
     reply.header('Content-Security-Policy', contentSecurityPolicy);
-    reply.header('Permissions-Policy', 'autoplay=(self)');
+    reply.header('Permissions-Policy', 'autoplay=(self "https://www.youtube.com" "https://www.youtube-nocookie.com"), encrypted-media=(self "https://www.youtube.com" "https://www.youtube-nocookie.com")');
     reply.header('Referrer-Policy', 'strict-origin-when-cross-origin');
     reply.header('X-Content-Type-Options', 'nosniff');
     return payload;

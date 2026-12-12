@@ -7,6 +7,8 @@
 import { PlayerQueue } from './player-queue.js';
 import { createStreamResolver } from './stream-resolver.js';
 import { AudioEngine } from './audio-engine.js';
+import { YouTubeFallback } from './youtube-fallback.js';
+import { Playback } from './playback.js';
 import { bindPlaybackShortcuts } from './keyboard.js';
 import { initializeTelegramWebApp, applyTelegramTheme } from './telegram-bridge.js';
 import { createApiClient } from './api.js';
@@ -96,7 +98,11 @@ function streamAuth() {
 
 const queue = new PlayerQueue();
 const resolver = createStreamResolver({ getAuth: streamAuth, maxRetries: 2 });
-const engine = new AudioEngine({ resolver });
+function sessionStore() {
+  try { return window.sessionStorage; } catch { return null; }
+}
+// HTML5 stream first; the official YouTube player takes over when the stream can't start.
+const engine = new Playback({ engine: new AudioEngine({ resolver }), fallback: new YouTubeFallback(), storage: sessionStore() });
 
 // ---------- helpers ----------
 function rememberTrack(row) {
@@ -901,6 +907,7 @@ cleanups.push(engine.on('ended', () => step(1, 'ended')));
 cleanups.push(engine.on('volume', renderVolume));
 cleanups.push(engine.on('retry', ({ attempt }) => notify(tr('streamRefreshing', { attempt }))));
 cleanups.push(engine.on('blocked', () => notify(tr('autoplayBlocked'))));
+cleanups.push(engine.on('fallback', () => notify(tr('usingYoutubeFallback'))));
 cleanups.push(engine.on('fatal', ({ trackId }) => {
   queue.markUnavailable(trackId);
   const track = state.tracks[trackId];

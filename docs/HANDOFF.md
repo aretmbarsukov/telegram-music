@@ -1,5 +1,13 @@
 # Handoff — 2026-12-12
 
+## YouTube fallback after the desktop deploy — 2026-12-12
+
+- After PR #10 was deployed, the owner reported that every track skipped in Telegram. Production `/api/health` showed `audioProviderConfigured: true` and `audioStreamEnabled: true`, so the provider is set but its streams don't play (most likely the resolved googlevideo URL is bound to the resolver's IP or the resolver is bot-checked). Render logs were not available to confirm.
+- New `public/js/youtube-fallback.js` (official IFrame Player API in an off-screen 200×200 stage, driven by Luna's player bar) and `public/js/playback.js` (chooses the source per track). If the HTML5 stream errors before anything played, the track switches to the YouTube player instead of skipping, and the rest of the browser session (sessionStorage `luna:prefer-youtube`) goes straight to YouTube. A stream that expires mid-track is still retried with `fresh=1` first. YouTube errors (e.g. 101/150 embedding disabled) skip the track.
+- CSP/Permissions-Policy again allow `www.youtube.com` scripts/frames for this fallback.
+- Verified with `npm test` (97/97) and headless Chromium against the demo with a broken provider and a stubbed `YT` API: fallback starts, Next loads the next video, Space pauses. Real YouTube playback inside Telegram is not verified.
+
+
 ## Desktop player rebuild of the Mini App — 2026-12-12
 
 - Owner spec: turn the Mini App into a Spotify-style desktop player for Telegram Desktop/Web, drop mobile background playback workarounds, use plain HTML5 audio with a queue.

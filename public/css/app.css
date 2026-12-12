@@ -252,6 +252,9 @@ button:disabled { cursor: default; opacity: .45; }
 .slider:hover::-moz-range-thumb, .slider:focus-visible::-moz-range-thumb { opacity: 1; }
 .slider:disabled { cursor: default; }
 
+/* Off-screen stage for the YouTube fallback player (driven by the player bar). */
+.yt-fallback { position: fixed; left: -10000px; top: 0; width: 200px; height: 200px; overflow: hidden; pointer-events: none; }
+
 /* ---------- modal & toast ---------- */
 .modal { width: min(460px, calc(100vw - 32px)); padding: 24px; border: 1px solid var(--color-line); border-radius: var(--radius-lg); background: var(--color-panel-raised); color: var(--color-text); box-shadow: var(--shadow-lg); }
 .modal::backdrop { background: rgba(0, 0, 0, .55); }
