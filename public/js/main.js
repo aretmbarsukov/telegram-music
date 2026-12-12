@@ -164,14 +164,8 @@ async function bootstrap() {
       api('/api/favorites'),
     ]);
     state.me = me;
-    state.playlists = playlists.map(p => ({
-      id: p.id,
-      name: p.name,
-      artwork: p.artworkUrl || '',
-      trackCount: p.trackCount || 0,
-      updated: new Date(p.updatedAt).getTime(),
-      youtube: p.youtube || null,
-    }));
+    state.playlists = playlists.map(mapPlaylistSummary);
+    playlistsRefreshedAt = Date.now();
     state.recent = [...new Set(history.map(rememberTrack).filter(Boolean))];
     state.favorites = favorites.map(rememberTrack).filter(Boolean);
     setConnection('ready');
@@ -183,6 +177,37 @@ async function bootstrap() {
   if (deepLink.get('view') === 'vibe' && !location.hash) navigate('#/vibe');
   const playId = deepLink.get('play');
   if (playId) void playPlaylist(playId);
+}
+
+function mapPlaylistSummary(p) {
+  return {
+    id: p.id,
+    name: p.name,
+    artwork: p.artworkUrl || '',
+    trackCount: p.trackCount || 0,
+    updated: new Date(p.updatedAt).getTime(),
+    youtube: p.youtube || null,
+  };
+}
+
+let playlistsRefreshedAt = 0;
+// Re-read the playlist list (names, counts, sync state) so tracks synced from
+// YouTube show up without reopening the Mini App. Throttled.
+async function refreshPlaylists({ includeCurrent = false } = {}) {
+  if (state.connection.status === 'error' || !state.me || Date.now() - playlistsRefreshedAt < 15_000) return;
+  playlistsRefreshedAt = Date.now();
+  try {
+    const rows = await api('/api/playlists');
+    const before = new Map(state.playlists.map(p => [p.id, p]));
+    state.playlists = rows.map(mapPlaylistSummary);
+    for (const p of state.playlists) {
+      const old = before.get(p.id);
+      if (old && (old.trackCount !== p.trackCount || old.updated !== p.updated)) playlistDetails.delete(p.id);
+    }
+    if (includeCurrent && state.route.name === 'playlist' && state.route.id) await loadPlaylist(state.route.id, { force: true });
+    renderSidebar();
+    if (state.route.name !== 'search') renderView();
+  } catch { /* Keep the current list. */ }
 }
 
 async function loadPlaylist(id, { force = false } = {}) {
@@ -589,11 +614,15 @@ function onRouteChange() {
   $('#main-scroll')?.scrollTo?.({ top: 0 });
   const back = telegram?.BackButton;
   if (back) state.route.name === 'home' ? back.hide() : back.show();
-  if (state.route.name === 'playlist' && state.route.id && !playlistDetails.has(state.route.id)) {
-    loadPlaylist(state.route.id).then(renderView).catch(error => {
-      if (state.route.id) $('#view').innerHTML = emptyState(tr('playlistFailed', { message: error.message }));
+  if (state.route.name === 'playlist' && state.route.id) {
+    // Always refetch: tracks added on YouTube arrive through the server sync.
+    const hadCache = playlistDetails.has(state.route.id);
+    const id = state.route.id;
+    loadPlaylist(id, { force: true }).then(() => { if (state.route.id === id) { renderSidebar(); renderView(); } }).catch(error => {
+      if (!hadCache && state.route.id === id) $('#view').innerHTML = emptyState(tr('playlistFailed', { message: error.message }));
     });
   }
+  if (state.route.name === 'home' || state.route.name === 'playlists') void refreshPlaylists();
   if (state.route.name === 'vibe' && (!state.vibe || Date.now() - state.vibeFetchedAt > VIBE_STALE_MS) && state.connection.status !== 'error') {
     void loadVibe();
   }
@@ -1052,6 +1081,8 @@ cleanups.push(bindPlaybackShortcuts(document, {
 }));
 
 window.addEventListener('hashchange', onRouteChange, { signal });
+// Coming back to the Telegram window (e.g. after adding tracks on YouTube): refresh the library.
+window.addEventListener('focus', () => { void refreshPlaylists({ includeCurrent: true }); }, { signal });
 window.addEventListener('luna:lang', () => render(), { signal });
 
 const backButtonHandler = () => history.back();
