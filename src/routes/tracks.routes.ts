@@ -220,6 +220,37 @@ export function registerTrackRoutes(app: FastifyInstance): void {
     return reply.code(204).send();
   });
 
+  // Likes are stored in the existing Favorite table (unique per user and track),
+  // so the ♥ in the player and these endpoints always agree.
+  const likeParams = z.object({ id: videoIdSchema });
+
+  app.post('/api/tracks/:id/like', { preHandler: authHook }, async (request, reply) => {
+    const params = likeParams.safeParse(request.params);
+    if (!params.success) return reply.code(400).send({ error: 'Invalid track ID' });
+    const who = identity(request);
+    const db = getDatabase();
+    const user = await db.user.upsert({ where: { telegramId: who.telegramId }, create: { ...who, settings: { create: {} } }, update: {} });
+    const track = await db.track.upsert({ where: { youtubeVideoId: params.data.id }, create: { youtubeVideoId: params.data.id }, update: {}, select: { id: true } });
+    const like = await db.favorite.upsert({ where: { userId_trackId: { userId: user.id, trackId: track.id } }, create: { userId: user.id, trackId: track.id }, update: {}, select: { createdAt: true } });
+    const { invalidateVibe } = await import('../vibe.js');
+    invalidateVibe(user.id);
+    return { videoId: params.data.id, liked: true, likedAt: like.createdAt };
+  });
+
+  app.delete('/api/tracks/:id/like', { preHandler: authHook }, async (request, reply) => {
+    const params = likeParams.safeParse(request.params);
+    if (!params.success) return reply.code(400).send({ error: 'Invalid track ID' });
+    const who = identity(request);
+    const db = getDatabase();
+    const user = await db.user.findUnique({ where: { telegramId: who.telegramId }, select: { id: true } });
+    if (user) {
+      await db.favorite.deleteMany({ where: { userId: user.id, track: { youtubeVideoId: params.data.id } } });
+      const { invalidateVibe } = await import('../vibe.js');
+      invalidateVibe(user.id);
+    }
+    return { videoId: params.data.id, liked: false };
+  });
+
   app.delete('/api/favorites/:videoId', { preHandler: authHook }, async (request, reply) => {
     const params = z.object({ videoId: videoIdSchema }).safeParse(request.params);
     if (!params.success) return reply.code(400).send({ error: 'Invalid video ID' });

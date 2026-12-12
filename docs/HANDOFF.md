@@ -1,5 +1,17 @@
 # Handoff — 2026-12-12
 
+## My Vibe recommendation engine — 2026-12-12
+
+- Owner spec: a recommendation engine for the "My Vibe" tab. New `src/recommendations.ts`, route `GET /api/recommendations/my-vibe` (`limit` 1–50, `cursor` or `page`, Zod, strict) and `POST`/`DELETE /api/tracks/:id/like` (`:id` is the YouTube video ID, like the other track routes).
+- Likes reuse the existing `Favorite` table (it already has a `(userId, trackId)` key and `createdAt`), so no `UserTrackLike` model was added and the ♥ button and the new endpoints share one source of truth.
+- Scoring: liked track 2.0, playlist track 1.0 (a track counts once per source). Features: artist (title "Artist - Song" or channel name without "- Topic"/"VEVO"), channel ID, title keywords. Up to 3 seeds (top artists/channels + one keyword pair). Output excludes everything in the user's playlists and likes, deduplicates across seeds, and slightly penalises repeated artists.
+- Cache: `CachedRecommendation` rows per user-independent `sourceKey` (`artist:…`, `channel:…`, `keywords:…`, `trending:UA`). Valid rows (`expiresAt > now`) never hit YouTube; missing seeds are searched in parallel (`search.list type=video videoCategoryId=10`) and resolved with one `videos.list` per 50 IDs, then stored for `RECOMMENDATIONS_CACHE_TTL_HOURS` (default 168). Concurrent requests for the same seed share one fetch. If YouTube fails, expired rows for that seed are served and the response is `degraded`.
+- Cold start (no likes, no playlists, or no metadata for them) and "nothing new" fall back to the regional chart (`videos.list chart=mostPopular videoCategoryId=10`, `RECOMMENDATIONS_REGION`, default `UA`, 1 quota unit). Errors return an empty list with a notice, never a 500.
+- `YouTubeMetadata` gained a nullable `channelId`, filled from `videos.list`, `search.list` and `playlistItems` (`videoOwnerChannelId`) when YouTube returns it.
+- Migration `0004_my_vibe_recommendations` is additive only (new table + nullable column). Owner chose automatic migrations: `npm start` now runs `scripts/migrate-deploy.mjs` (`prisma migrate deploy`, Neon direct host, exits non-zero on failure so Render keeps the old deploy). Verified on a local PostgreSQL 16 seeded with 0001–0003 from main: 0004 applied, a second run is a no-op, an unreachable DB stops `npm start`.
+- The Mini App's My Vibe tab now uses the new endpoint with cursor paging ("More" and the queue auto-extend). The old `/api/vibe` route stays for now.
+- Verification: `npm test` (unit tests for weighting/scoring/seeds/cache; integration test with mocked YouTube for cold start, likes, exclusion, dedup, one-batch fetching, cache hit with zero YouTube calls under 300 ms, cursor/page paging, validation), typecheck, lint; demo screenshot of the tab. Not verified against the real YouTube API or the production database.
+
 ## Audio stream turned off in the Mini App — 2026-12-12
 
 - Owner request: the server audio stream is not needed. The Mini App now plays only through the official YouTube IFrame Player API (`public/js/youtube-player.js`, off-screen 200×200 stage driven by Luna's player bar). `audio-engine.js`, `stream-resolver.js`, `playback.js` and their tests were removed; there is no next-track preloading or fresh-URL retry any more. Queue, shuffle/repeat, reorder, keyboard shortcuts and listener cleanup are unchanged.

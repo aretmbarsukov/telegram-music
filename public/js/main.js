@@ -205,30 +205,32 @@ async function loadPlaylist(id, { force = false } = {}) {
 }
 
 async function loadVibe({ refresh = false, append = false } = {}) {
-  if (state.vibeLoading) return;
+  if (state.vibeLoading) return [];
+  if (append && state.vibe && !state.vibe.nextCursor) {
+    notify(tr('vibeNoMore'));
+    return [];
+  }
   state.vibeLoading = true;
   if (state.route.name === 'vibe') renderView();
   try {
-    const params = new URLSearchParams();
-    if (refresh) params.set('refresh', '1');
-    if (append) {
-      const exclude = (state.vibe?.ids || []).slice(-500);
-      if (exclude.length) params.set('exclude', exclude.join(','));
-    }
-    const data = await api(`/api/vibe${params.size ? `?${params}` : ''}`);
+    // My Vibe recommendations: new tracks only (nothing from the user's own
+    // playlists or likes), ranked on the server and paged with a cursor.
+    const params = new URLSearchParams({ limit: '20' });
+    if (append && !refresh && state.vibe?.nextCursor) params.set('cursor', state.vibe.nextCursor);
+    const data = await api(`/api/recommendations/my-vibe?${params}`);
     const incoming = (data?.tracks || []).map(row => {
       const id = rememberTrack(row);
       return id ? { id, reason: row.reason || '' } : null;
     }).filter(Boolean);
     const rows = append ? [...(state.vibe?.rows || []), ...incoming] : incoming;
     const unique = [...new Map(rows.map(row => [row.id, row])).values()];
-    state.vibe = { rows: unique, ids: unique.map(row => row.id), notice: data?.notice || '', exhausted: Boolean(data?.exhausted) };
+    state.vibe = { rows: unique, ids: unique.map(row => row.id), notice: data?.notice || '', nextCursor: data?.nextCursor || null };
     state.vibeFetchedAt = Date.now();
     if (append && !incoming.length) notify(tr('vibeNoMore'));
     return incoming.map(row => row.id);
   } catch (error) {
     notify(tr('vibeFailed', { message: error.message }));
-    state.vibe ||= { rows: [], ids: [], notice: error.message, exhausted: false };
+    state.vibe ||= { rows: [], ids: [], notice: error.message, nextCursor: null };
     return [];
   } finally {
     state.vibeLoading = false;
@@ -307,6 +309,10 @@ function step(direction, reason = 'manual') {
 async function maybeExtendVibe(advance = false) {
   if (queue.context?.type !== 'vibe' || vibeExtending) return;
   if (!advance && queue.snapshot().upcoming.length > 3) return;
+  if (state.vibe && !state.vibe.nextCursor) {
+    if (advance) notify(tr('vibeNoMore'));
+    return;
+  }
   vibeExtending = true;
   try {
     const before = queue.length;

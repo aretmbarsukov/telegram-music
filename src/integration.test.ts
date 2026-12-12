@@ -24,6 +24,16 @@ let pgServer: PGLiteSocketServer | undefined;
 let app: Awaited<ReturnType<typeof import('./server.js').createApp>>;
 let originalFetch: typeof fetch;
 let remoteIds = remotePlaylistItems;
+const recommendationCalls = { search: 0, videos: 0, trending: 0 };
+const recommendationVideo = (id: string, title: string, channel: string) => ({ id, snippet: { title, channelTitle: channel, channelId: `UC${channel.replace(/\W/g, '')}`, thumbnails: { high: { url: `https://i.ytimg.com/vi/${id}/hqdefault.jpg` } }, liveBroadcastContent: 'none' }, contentDetails: { duration: 'PT3M30S' }, status: { embeddable: true, privacyStatus: 'public' } });
+const recommendationCatalog = new Map([
+  ['RECA0000001', recommendationVideo('RECA0000001', 'Rec Artist - Brand New One', 'Rec Artist')],
+  ['RECA0000002', recommendationVideo('RECA0000002', 'Rec Artist - Brand New Two', 'Rec Artist')],
+  ['RECA0000003', recommendationVideo('RECA0000003', 'Rec Artist - Already Liked', 'Rec Artist')],
+  ['RECK0000001', recommendationVideo('RECK0000001', 'Other Band - Moonlight Ocean', 'Other Band')],
+  ['TRND0000001', recommendationVideo('TRND0000001', 'Chart Star - Number One', 'Chart Star')],
+  ['TRND0000002', recommendationVideo('TRND0000002', 'Chart Star - Number Two', 'Chart Star')],
+]);
 
 function telegramInitData(userId: number) {
   const params = new URLSearchParams({ auth_date: String(Math.floor(Date.now() / 1000)), user: JSON.stringify({ id: userId, first_name: `Test ${userId}` }) });
@@ -54,6 +64,7 @@ before(async () => {
     await pg.exec(await readFile('prisma/migrations/0001_init/migration.sql', 'utf8'));
     await pg.exec(await readFile('prisma/migrations/0002_separate_youtube_cache/migration.sql', 'utf8'));
     await pg.exec(await readFile('prisma/migrations/0003_bot_notifications/migration.sql', 'utf8'));
+    await pg.exec(await readFile('prisma/migrations/0004_my_vibe_recommendations/migration.sql', 'utf8'));
     pgServer = new PGLiteSocketServer({ db: pg, host: '127.0.0.1', port: 0, maxConnections: 10 });
     await pgServer.start();
     process.env.DATABASE_URL = `postgresql://postgres:postgres@${pgServer.getServerConn()}/postgres`;
@@ -98,6 +109,22 @@ before(async () => {
     }
     if (url.pathname.endsWith('/playlistItems')) {
       return Response.json({ items: remoteIds.map((id, index) => ({ id: `source-${index}-${id}`, snippet: { title: `Title ${id}`, channelTitle: 'Fixture Channel', resourceId: { videoId: id } }, contentDetails: { videoId: id } })) });
+    }
+    if (url.pathname.endsWith('/videos') && url.searchParams.get('chart') === 'mostPopular') {
+      recommendationCalls.trending++;
+      assert.equal(url.searchParams.get('videoCategoryId'), '10');
+      return Response.json({ items: ['TRND0000001', 'TRND0000002'].map(id => recommendationCatalog.get(id)) });
+    }
+    if (url.pathname.endsWith('/videos') && (url.searchParams.get('id') ?? '').split(',').every(id => recommendationCatalog.has(id))) {
+      recommendationCalls.videos++;
+      return Response.json({ items: (url.searchParams.get('id') ?? '').split(',').map(id => recommendationCatalog.get(id)) });
+    }
+    if (url.pathname.endsWith('/search') && /^(Rec Artist|moonlight ocean)$/.test(url.searchParams.get('q') ?? '')) {
+      recommendationCalls.search++;
+      assert.equal(url.searchParams.get('type'), 'video');
+      assert.equal(url.searchParams.get('videoCategoryId'), '10');
+      const ids = url.searchParams.get('q') === 'Rec Artist' ? ['RECA0000001', 'RECA0000002', 'RECA0000003', 'RECA0000001'] : ['RECK0000001', 'RECA0000002'];
+      return Response.json({ items: ids.map(id => ({ id: { videoId: id }, snippet: recommendationCatalog.get(id)?.snippet })) });
     }
     if (url.pathname.endsWith('/videos')) {
       const ids = (url.searchParams.get('id') ?? '').split(',');
@@ -585,4 +612,90 @@ test('notification setting defaults on and is persisted in the shared user setti
   assert.equal(settings.notificationsEnabled, true);
   const updated = await database.userSettings.update({ where: { userId: user.id }, data: { notificationsEnabled: false } });
   assert.equal(updated.notificationsEnabled, false);
+});
+
+test('My Vibe recommends new tracks from likes and playlists, caches them in PostgreSQL and paginates', async () => {
+  const telegramId = 400000004;
+  const headers = { authorization: telegramAuth(telegramId) };
+  const database = (await import('./database.js')).getDatabase();
+  await database.cachedRecommendation.deleteMany({});
+
+  // Cold start: no likes and no playlists still answers, from the regional chart.
+  const cold = await app.inject({ method: 'GET', url: '/api/recommendations/my-vibe?limit=5', headers });
+  assert.equal(cold.statusCode, 200, cold.body);
+  assert.equal(cold.json().coldStart, true);
+  assert.deepEqual(cold.json().tracks.map((item: { videoId: string }) => item.videoId), ['TRND0000001', 'TRND0000002']);
+  assert.equal(recommendationCalls.trending, 1);
+
+  // Like one Rec Artist track and keep another one plus a keyword-heavy track in a playlist.
+  const liked = await app.inject({ method: 'POST', url: '/api/tracks/RECA0000003/like', headers });
+  assert.equal(liked.statusCode, 200, liked.body);
+  assert.equal(liked.json().liked, true);
+  const likedAgain = await app.inject({ method: 'POST', url: '/api/tracks/RECA0000003/like', headers });
+  assert.equal(likedAgain.statusCode, 200, 'liking twice is idempotent');
+  const user = await database.user.findUniqueOrThrow({ where: { telegramId: BigInt(telegramId) } });
+  assert.equal(await database.favorite.count({ where: { userId: user.id } }), 1);
+  const playlist = await database.playlist.create({ data: { userId: user.id, title: 'Rec playlist' } });
+  const fixtures: [string, string, string][] = [
+    ['RECA0000003', 'Rec Artist - Ocean Moonlight', 'Rec Artist'],
+    ['RECP0000001', 'Rec Artist - Moonlight Ocean', 'Rec Artist'],
+    ['RECP0000002', 'Another Act - Moonlight Ocean Waves', 'Another Act'],
+  ];
+  for (const [index, [videoId, title, channel]] of fixtures.entries()) {
+    const trackRow = await database.track.upsert({ where: { youtubeVideoId: videoId }, create: { youtubeVideoId: videoId }, update: {} });
+    await database.playlistItem.create({ data: { playlistId: playlist.id, trackId: trackRow.id, origin: 'LOCAL', position: index } });
+    await database.youTubeMetadata.upsert({ where: { videoId }, create: { videoId, title, channelTitle: channel, duration: 'PT3M', status: 'FRESH', refreshedAt: new Date() }, update: { title, channelTitle: channel } });
+  }
+
+  const before = { ...recommendationCalls };
+  const first = await app.inject({ method: 'GET', url: '/api/recommendations/my-vibe?limit=2', headers });
+  assert.equal(first.statusCode, 200, first.body);
+  const firstPage = first.json();
+  assert.equal(firstPage.coldStart, false);
+  assert.equal(firstPage.seeds.likes, 1);
+  assert.equal(firstPage.seeds.playlistTracks, 3);
+  assert.deepEqual(firstPage.seeds.sources, ['artist:rec artist', 'artist:another act', 'keywords:moonlight+ocean']);
+  assert.equal(firstPage.tracks.length, 2);
+  assert.equal(firstPage.hasMore, true);
+  assert.ok(firstPage.nextCursor);
+  assert.equal(recommendationCalls.videos - before.videos, 1, 'all seed results are resolved in one videos.list batch');
+  assert.ok(recommendationCalls.search - before.search >= 2);
+
+  const second = await app.inject({ method: 'GET', url: `/api/recommendations/my-vibe?limit=2&cursor=${firstPage.nextCursor}`, headers });
+  assert.equal(second.statusCode, 200, second.body);
+  const all = [...firstPage.tracks, ...second.json().tracks].map((item: { videoId: string }) => item.videoId);
+  assert.equal(second.json().hasMore, false);
+  assert.equal(second.json().nextCursor, null);
+  assert.deepEqual([...all].sort(), ['RECA0000001', 'RECA0000002', 'RECK0000001'], 'known tracks are excluded and duplicates removed');
+  assert.equal(new Set(all).size, all.length);
+  assert.ok(firstPage.tracks.every((item: { reason: string; thumbnail: string }) => item.reason && item.thumbnail));
+
+  const cachedRows = await database.cachedRecommendation.findMany({ where: { sourceKey: { in: firstPage.seeds.sources } } });
+  assert.ok(cachedRows.length >= 4);
+  assert.ok(cachedRows.every(row => row.expiresAt.getTime() > Date.now() + 6 * 86_400_000), 'cached for the configured TTL (7 days)');
+
+  // Cache hit: no external request at all, and fast.
+  const cached = { ...recommendationCalls };
+  const started = performance.now();
+  const hit = await app.inject({ method: 'GET', url: '/api/recommendations/my-vibe?limit=2', headers });
+  const elapsed = performance.now() - started;
+  assert.equal(hit.statusCode, 200);
+  assert.deepEqual(recommendationCalls, cached, 'valid cache means no YouTube API request');
+  assert.deepEqual(hit.json().tracks, firstPage.tracks, 'ranking is stable between requests');
+  assert.ok(elapsed < 300, `cache hit took ${elapsed.toFixed(1)} ms`);
+
+  const byPage = await app.inject({ method: 'GET', url: '/api/recommendations/my-vibe?limit=2&page=2', headers });
+  assert.deepEqual(byPage.json().tracks, second.json().tracks);
+
+  // Unliking is reflected right away, and the route validates its input.
+  const unliked = await app.inject({ method: 'DELETE', url: '/api/tracks/RECA0000003/like', headers });
+  assert.equal(unliked.statusCode, 200);
+  assert.equal(unliked.json().liked, false);
+  assert.equal(await database.favorite.count({ where: { userId: user.id } }), 0);
+  assert.equal((await app.inject({ method: 'POST', url: '/api/tracks/bad/like', headers })).statusCode, 400);
+  assert.equal((await app.inject({ method: 'GET', url: '/api/recommendations/my-vibe?limit=0', headers })).statusCode, 400);
+  assert.equal((await app.inject({ method: 'GET', url: '/api/recommendations/my-vibe?limit=51', headers })).statusCode, 400);
+  assert.equal((await app.inject({ method: 'GET', url: '/api/recommendations/my-vibe?cursor=garbage', headers })).statusCode, 400);
+  assert.equal((await app.inject({ method: 'GET', url: '/api/recommendations/my-vibe?unknown=1', headers })).statusCode, 400);
+  assert.equal((await app.inject({ method: 'GET', url: '/api/recommendations/my-vibe' })).statusCode, 401);
 });

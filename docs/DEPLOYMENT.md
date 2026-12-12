@@ -47,6 +47,8 @@ Set these in the Render service's **Environment** page only. Use Render's genera
 | `DEV_AUTH_ENABLED` | `false` |
 | `YOUTUBE_MOCK_MODE` | `false` |
 | `YOUTUBE_DAILY_QUOTA_LIMIT` | Optional; default is `9000`. |
+| `RECOMMENDATIONS_CACHE_TTL_HOURS` | Optional; how long My Vibe YouTube results are cached; default `168` (7 days). |
+| `RECOMMENDATIONS_REGION` | Optional; two-letter region for the cold-start music chart; default `UA`. |
 | `DATABASE_URL` | Neon **direct/unpooled** PostgreSQL URL. Set this as a secret. |
 | `BOT_TOKEN` | Token for `@lunaa_musicbot`. Set this as a secret. |
 | `YOUTUBE_API_KEY` | Google Cloud server-side YouTube Data API v3 key. Set this as a secret. |
@@ -78,7 +80,7 @@ This is also an external availability monitor. If using cron-job.org instead, cr
 4. Start playback from a playlist. Confirm audio is audible in Telegram's Mini App and that the official YouTube iframe controls remain available. A successful build or HTTP health response does not prove YouTube playback.
 5. Check Render logs and UptimeRobot status for health only. Never paste secret values into support messages or logs.
 
-The current database already has migrations `0001`–`0003`. For a future schema change, review and back up data first, then run `npx prisma migrate deploy` against the intended Neon branch before releasing application code. Never run `prisma migrate reset` or `db push` against Neon.
+Since the My Vibe release, `npm start` runs `scripts/migrate-deploy.mjs` first: it applies pending migrations with `prisma migrate deploy` (never reset or push), using Neon's direct host instead of a `-pooler` host (or `DIRECT_DATABASE_URL` if set). If a migration fails the server does not start, so Render keeps the previous deploy live; check the deploy log. Set `SKIP_DB_MIGRATIONS=true` to turn this off. The current database already has migrations `0001`–`0003`; `0004_my_vibe_recommendations` is additive. For a future schema change, review and back up data first, then run `npx prisma migrate deploy` against the intended Neon branch before releasing application code. Never run `prisma migrate reset` or `db push` against Neon.
 
 ## Updating the deployment
 

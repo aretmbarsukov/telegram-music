@@ -10,7 +10,8 @@ The concrete Prisma schema is `prisma/schema.prisma`. The initial structure is c
 - `YouTubeSource`: one source per local playlist; `(ownerUserId, youtubeId)` is unique so different users can import the same public playlist independently. Cached source title/artwork and cache freshness are separate from a user's optional playlist title/artwork.
 - `SyncHistory`: attempt status, timestamps, addition/removal/reorder counts, and safe error code.
 - `UserSettings`: language, theme and configurable 30-minute default interval.
-- `Favorite`, `PlaybackHistory`: user-scoped joins to tracks.
+- `Favorite`, `PlaybackHistory`: user-scoped joins to tracks. `Favorite` is also the "like" used by My Vibe (`/api/tracks/:id/like`).
+- `CachedRecommendation`: shared My Vibe results per seed `sourceKey`, with `expiresAt` (TTL `RECOMMENDATIONS_CACHE_TTL_HOURS`). No foreign keys; deleting it only costs YouTube quota.
 - `YouTubeQuotaDay`: atomic daily unit reservation for all outbound Data API calls, keyed by UTC date.
 
 The metadata worker refreshes cache data before day 30. A failed refresh marks cache status `STALE`; after 30 days it clears only cached metadata columns and records `EXPIRED`. Unavailable videos clear cached fields and become `UNAVAILABLE`. No cache maintenance query deletes `Track`, `PlaylistItem`, `Favorite`, or `PlaybackHistory` rows. A successful playlist sync or video preview upserts cache metadata by stable video ID, restoring display data without rebuilding or losing user links.

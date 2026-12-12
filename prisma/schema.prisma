@@ -167,6 +167,7 @@ model YouTubeMetadata {
   channelTitle   String?
   thumbnailUrl   String?
   duration       String?
+  channelId      String?           @db.VarChar(64)
   status         YouTubeCacheStatus @default(FRESH)
   refreshedAt    DateTime?
   lastAttemptAt  DateTime?
@@ -174,4 +175,27 @@ model YouTubeMetadata {
   lastErrorCode  String?
 
   @@index([status, refreshedAt, retryAt])
+}
+
+// Shared YouTube recommendation results for one seed (an artist, a channel, a
+// keyword set, or the cold-start trending chart). Shared across users, so a
+// popular seed costs YouTube quota once per TTL. Likes reuse the existing
+// `Favorite` model (unique per user and track), so there is no separate like table.
+// Deliberately has no foreign key to Track, like YouTubeMetadata.
+model CachedRecommendation {
+  id             String   @id @default(cuid())
+  sourceKey      String   @db.VarChar(200)
+  youtubeVideoId String   @db.VarChar(20)
+  title          String   @db.VarChar(300)
+  artist         String?  @db.VarChar(200)
+  channelId      String?  @db.VarChar(64)
+  thumbnailUrl   String?
+  duration       String?  @db.VarChar(32)
+  position       Int      @default(0)
+  expiresAt      DateTime
+  createdAt      DateTime @default(now())
+
+  @@unique([sourceKey, youtubeVideoId])
+  @@index([sourceKey, expiresAt])
+  @@index([expiresAt])
 }

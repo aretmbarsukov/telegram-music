@@ -15,6 +15,7 @@ import { registerAuthRoutes } from './routes/auth.routes.js';
 import { registerTrackRoutes } from './routes/tracks.routes.js';
 import { registerPlaylistRoutes } from './routes/playlists.routes.js';
 import { registerVibeRoutes } from './routes/vibe.routes.js';
+import { registerRecommendationRoutes } from './routes/recommendations.routes.js';
 import { registerWebhookRoute } from './routes/webhook.routes.js';
 import { registerErrorHandler } from './routes/error-handler.js';
 import { isAudioStreamAvailable, prepareAudioProvider } from './audio-provider.js';
@@ -71,6 +72,7 @@ export async function createApp(options: { telegramBot?: Bot; runBackgroundSync?
   registerTrackRoutes(app);
   registerPlaylistRoutes(app);
   registerVibeRoutes(app);
+  registerRecommendationRoutes(app);
 
   prepareAudioProvider();
 
