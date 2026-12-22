@@ -94,6 +94,16 @@ test('handles a playlist longer than one page and one SQL statement', async () =
   assert.equal((await call('getPlaylist', { playlistId })).items.length, 5);
 });
 
+test('an endless YouTube mix takes one page and syncs once a day', async () => {
+  youtube.playlist = Array.from({ length: 800 }, (_, index) => `M${String(index).padStart(10, '0')}`);
+  const { id: playlistId, trackCount } = await call('importPlaylist', { url: 'https://www.youtube.com/watch?v=60ItHLz5WEA&list=RD60ItHLz5WEA' });
+  assert.equal(trackCount, 50);
+  youtube.calls.length = 0;
+  await call('syncPlaylist', { playlistId });
+  assert.deepEqual(youtube.calls.sort(), ['playlistItems', 'playlists']);
+  assert.ok((await db.select().from(schema.youtubeSources).get()).nextSyncAt > Date.now() + 23 * 3_600_000);
+});
+
 test('the schedule queues due playlists, and a failed sync keeps the tracks', async () => {
   const { id: playlistId } = await call('importPlaylist', { url: PLAYLIST_URL });
   await task('syncDue');

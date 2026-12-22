@@ -69,6 +69,10 @@ export async function getPlaylist(id) {
   return { id: item.id, title: item.snippet?.title || 'YouTube playlist', thumbnail: thumbnail(item.snippet?.thumbnails), itemCount: item.contentDetails?.itemCount ?? 0 };
 }
 
+/** YouTube's automatic mixes ("RD…") are endless and change on every request. */
+export const isMix = playlistId => playlistId.startsWith('RD');
+
+/** All items of a playlist; of a mix, only the first page (50 tracks). */
 export async function getPlaylistItems(id) {
   const tracks = [];
   let pageToken;
@@ -88,7 +92,7 @@ export async function getPlaylistItems(id) {
         availability: /^(deleted|private) video$/i.test(item.snippet?.title ?? '') ? 'UNAVAILABLE' : 'AVAILABLE',
       });
     }
-    pageToken = result.nextPageToken;
+    pageToken = isMix(id) ? undefined : result.nextPageToken;
     if (++pages >= 100 && pageToken) throw new YouTubeError('Playlist exceeds the current import page limit', 'playlist_too_large');
   } while (pageToken);
   return tracks;

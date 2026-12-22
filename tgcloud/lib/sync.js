@@ -4,8 +4,8 @@ import { AppError, YouTubeError } from './errors.js';
 import { failureStatus, markMetadataFailed, saveMetadata } from './metadata.js';
 import { notifyAddedTracks } from './notifications.js';
 import { getSource, ownPlaylist, touchPlaylist, uniqueTracks, writeSyncedItems } from './playlists.js';
-import { HOUR, iso, MINUTE } from './util.js';
-import { getPlaylist, getPlaylistItems } from './youtube.js';
+import { DAY, HOUR, iso, MINUTE } from './util.js';
+import { getPlaylist, getPlaylistItems, isMix } from './youtube.js';
 
 /** A sync that has been RUNNING longer than this died without cleaning up. */
 export const STUCK_AFTER = 30 * MINUTE;
@@ -26,11 +26,13 @@ export async function syncSource(source) {
   try {
     const [remote, items] = await Promise.all([getPlaylist(source.youtubeId), getPlaylistItems(source.youtubeId)]);
     const tracks = uniqueTracks(items);
+    // A mix is different every time, so it is refreshed once a day at most.
+    const interval = Math.max(source.intervalMins * MINUTE, isMix(source.youtubeId) ? DAY : 0);
     await saveMetadata(tracks, now);
     const result = await writeSyncedItems(source.playlistId, tracks, now);
     await db.update(youtubeSources).set({
       status: 'SUCCESS', cachedTitle: remote.title, cachedThumbnailUrl: remote.thumbnail, metadataStatus: 'FRESH', metadataAt: now,
-      lastSuccessAt: now, nextSyncAt: now + source.intervalMins * MINUTE, lastError: null,
+      lastSuccessAt: now, nextSyncAt: now + interval, lastError: null,
     }).where(eq(youtubeSources.id, source.id)).run();
     await touchPlaylist(source.playlistId);
     await notifyAddedTracks({ ...source, cachedTitle: remote.title }, result.added);
