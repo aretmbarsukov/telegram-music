@@ -19,7 +19,7 @@
 - Settings: activity, character, mood, language (saved in `luna:settings-v1.vibe`), plus "vibe by track" (✦ on a track row). YouTube reports neither mood nor language: mood and activity come from a search and tracks similar to its results, language from the letters of the title.
 - Similar tracks come from YouTube's automatic mix (`playlistItems` of `RD<videoId>`, 1 quota unit). Google does not document this, so an artist search (100 units) is the fallback, and My Vibe stops searching once 60 % of the daily quota is used.
 - New table `track_signals`; endpoints `addSignal` and a changed `getMyVibe` (POST, settings and session instead of a cursor). The old `src/` backend does not have them, so My Vibe works only on `tgcloud/`.
-- Verified with the local tests and headless Chromium against `npm run tg:dev` with a stubbed `YT`. Not verified: the real YouTube API (above all the mixes) and playback in Telegram.
+- Verified with the local tests and headless Chromium against `npm run tg:dev` with a stubbed `YT`. Deployed to the live bot on 2026-12-22 (`push` + `migrate`): the real YouTube API answers the mix requests and the stream returns tracks. Not verified: playback in Telegram.
 
 # Handoff — 2026-12-12
 
