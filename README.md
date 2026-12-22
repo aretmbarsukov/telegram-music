@@ -2,6 +2,8 @@
 
 A mobile-first Telegram music library for managing YouTube playlists. The original browser prototype is preserved and served by the new Fastify application.
 
+> The backend is moving to Telegram Serverless (`tgcloud/`). Setup, deployment and commands: [docs/TELEGRAM_SERVERLESS.md](docs/TELEGRAM_SERVERLESS.md). The sections below describe the Fastify version on Render.
+
 ## Local development
 
 Requirements: Node.js 22+ and npm. For a zero-setup preview with Fastify routes, Prisma, temporary PostgreSQL (PGlite), and mocked YouTube data:

@@ -1,3 +1,15 @@
+# Handoff — 2026-12-22
+
+## Port to Telegram Serverless — 2026-12-22
+
+- Owner request: move the project to "tg serverless" (Telegram's own hosting, https://core.telegram.org/bots/serverless) and continue development there. Guide: `docs/TELEGRAM_SERVERLESS.md`.
+- `tgcloud/` is a full port of the bot, API, sync and My Vibe to the platform SDK. `src/` (Fastify + Prisma on Render) is unchanged and still what production runs; make new backend changes in `tgcloud/`.
+- `public/` serves both: on `*.tgcloud.ai` (or when `/api/health` says `serverless`) `serverless-api.js` maps each REST request to an endpoint, elsewhere the REST API is used.
+- Schema changes against PostgreSQL: the Telegram ID is the user key, settings are columns of `users`, `Track` is gone (rows hold the video ID), the quota counter is in `kv`. `SyncHistory` was write-only and is not carried over.
+- Dropped: the server audio stream and yt-dlp downloads (unused by the UI, impossible on the platform) and the old `/api/vibe` engine; the bot's `/vibe` now uses the same engine as the Mini App.
+- Fixed on the way (new backend only): the bot's "Слухати у фоні" link used the database ID instead of the YouTube playlist ID; imported tracks showed the playlist owner instead of the artist's channel; sync no longer erases known durations.
+- Verified: `npm test`, lint, and the Mini App in headless Chromium against `npm run tg:dev`. The local SDK stand-in is drizzle-orm over node:sqlite. **Not verified on the real platform**: nothing has been deployed, no token was available.
+
 # Handoff — 2026-12-12
 
 ## Desktop media keys — 2026-12-12

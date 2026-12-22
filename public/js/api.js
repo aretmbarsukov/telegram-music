@@ -1,7 +1,18 @@
+import { serverlessRequest } from './serverless-api.js';
+
+/** What the backend is. Telegram's own hosting has no health endpoint to ask. */
+export async function fetchHealth() {
+  if (location.hostname.endsWith('.tgcloud.ai')) return { ok: true, serverless: true };
+  const response = await fetch('/api/health');
+  if (!response.ok) throw new Error(`API ${response.status}`);
+  return response.json();
+}
+
 export function createApiClient({ telegram, localApi, getHealth, setConnection }) {
   return async function apiRequest(path, options = {}) {
     const health = await getHealth();
     if (!health) throw new Error("Сесію API не авторизовано");
+    if (health.serverless) return serverlessRequest(telegram, path, options, setConnection);
     const headers = {
       ...(options.body !== undefined ? { "Content-Type": "application/json" } : {}),
       ...(options.headers || {}),

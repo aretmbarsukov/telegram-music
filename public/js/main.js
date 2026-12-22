@@ -9,7 +9,7 @@ import { YouTubePlayer } from './youtube-player.js';
 import { bindPlaybackShortcuts } from './keyboard.js';
 import { bindMediaSession } from './media-keys.js';
 import { initializeTelegramWebApp, applyTelegramTheme } from './telegram-bridge.js';
-import { createApiClient } from './api.js';
+import { createApiClient, fetchHealth } from './api.js';
 import { escapeHtml as esc, formatDuration, formatTime, paletteFor, parsePlaylistId, parseVideoId, safeThumbnail } from './format.js';
 
 const SETTINGS_KEY = 'luna:settings-v1';
@@ -73,10 +73,7 @@ let toastTimer = null;
 
 async function getHealth() {
   if (health) return health;
-  healthPromise ||= fetch('/api/health').then(response => {
-    if (!response.ok) throw new Error(`API ${response.status}`);
-    return response.json();
-  }).then(data => { health = data; return data; }).catch(() => { healthPromise = null; return null; });
+  healthPromise ||= fetchHealth().then(data => { health = data; return data; }).catch(() => { healthPromise = null; return null; });
   return healthPromise;
 }
 
