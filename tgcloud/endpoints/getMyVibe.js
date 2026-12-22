@@ -1,10 +1,11 @@
-import { endpoint } from '../lib/endpoint.js';
-import { AppError } from '../lib/errors.js';
-import { decodeCursor, getMyVibe } from '../lib/my-vibe.js';
+import { endpoint, requireVideoId } from '../lib/endpoint.js';
+import { getMyVibe } from '../lib/my-vibe.js';
+import { cleanSettings } from '../lib/wave.js';
 
-export default endpoint('getMyVibe', (user, input) => {
-  const offset = input.cursor ? decodeCursor(input.cursor) : 0;
-  if (offset === null) throw new AppError('Invalid cursor');
-  const limit = Math.min(50, Math.max(1, Math.trunc(Number(input.limit)) || 20));
-  return getMyVibe(user.id, { limit, offset });
-}, { limit: 30 });
+/** `session`: videos already played in this run of My Vibe, oldest first. */
+export default endpoint('getMyVibe', (user, input) => getMyVibe(user.id, {
+  limit: Math.min(20, Math.max(1, Math.trunc(Number(input.limit)) || 5)),
+  settings: cleanSettings(input.settings),
+  session: (Array.isArray(input.session) ? input.session : []).slice(-50).map(requireVideoId),
+  trackId: input.trackId ? requireVideoId(input.trackId) : null,
+}), { limit: 60 });

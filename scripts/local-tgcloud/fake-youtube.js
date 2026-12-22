@@ -7,17 +7,32 @@ const catalog = [
   ['podc0000001', 'Music podcast', 'Luna Demo', 'PT5M'],
   ['long0000001', 'Two hour mix', 'Luna Demo', 'PT2H'],
 ];
+// Songs for My Vibe: 32 made-up artists in three languages, three songs each.
+const NAMES = ['Північне сяйво', 'Тихий океан', 'Місто снів', 'Вільні птахи', 'Нічной эфир', 'Белый шум города', 'Чёрный кот', 'Синие крыши',
+  'Neon Harbor', 'Paper Moons', 'Velvet Static', 'Glass Rivers', 'Copper Sky', 'Lunar Tides', 'Echo Garden', 'Silver Pines',
+  'Amber Lane', 'Polar Lights', 'Wild Meadow', 'Static Bloom', 'Night Ferry', 'Golden Hour', 'Slow Comet', 'Tiny Planets',
+  'Red Canyon', 'Blue Lantern', 'Quiet Storm', 'Summer Radio Club', 'Fern & Fox', 'Coral Drive', 'Ivory Coastline', 'Second Dawn'];
+const SONGS = { uk: ['Світанок і ми', 'Дорога додому', 'Їхній голос'], ru: ['Ты и дождь', 'Рассвет был', 'Крылья'], en: ['Afterglow', 'Midnight Drive', 'Hold On'] };
+const songs = NAMES.flatMap((name, artist) => SONGS[artist < 4 ? 'uk' : artist < 8 ? 'ru' : 'en'].map((song, index) =>
+  [`song${String(artist).padStart(3, '0')}000${index}`, `${name} - ${song}`, name, `PT3M${10 + index}S`]));
+const everything = [...catalog, ...songs];
 const video = ([id, title, channelTitle, duration]) => ({
   id,
-  snippet: { title, channelTitle, channelId: `UC${channelTitle.replace(/\W/g, '')}`, liveBroadcastContent: 'none' },
+  snippet: { title, channelTitle, channelId: `UC${channelTitle.replace(/\s/g, '')}`, liveBroadcastContent: 'none' },
   contentDetails: { duration },
   status: { embeddable: true, privacyStatus: 'public' },
+  statistics: { viewCount: String(10_000 * (1 + (Number(id.slice(4, 7)) || 0) ** 3)) },
 });
 
 export function createFakeYouTube() {
   const fake = {
     calls: [],
     fail: null, // { status, reason } makes every request fail
+    // Ids of the mix of a video; null: YouTube has no mixes.
+    similar: videoId => {
+      const start = Math.max(0, songs.findIndex(([id]) => id === videoId));
+      return Array.from({ length: 48 }, (_, index) => songs[(start + 1 + index) % songs.length][0]);
+    },
     playlist: ['60ItHLz5WEA', '9bZkp7q19f0', 'kJQP7kiw5Fk'],
     async fetch(raw) {
       const url = new URL(raw);
@@ -29,19 +44,23 @@ export function createFakeYouTube() {
         case 'playlists':
           return respond(200, { items: [{ id: params.get('id'), snippet: { title: 'Luna demo playlist' }, contentDetails: { itemCount: fake.playlist.length }, status: { privacyStatus: 'public' } }] });
         case 'playlistItems': {
+          if (params.get('part') === 'contentDetails') { // the automatic mix of a video
+            if (!fake.similar) return respond(404, { error: { errors: [{ reason: 'playlistNotFound' }] } });
+            return respond(200, { items: fake.similar(params.get('playlistId').slice(2)).map(videoId => ({ contentDetails: { videoId } })) });
+          }
           const start = Number(params.get('pageToken') ?? 0);
           const items = fake.playlist.slice(start, start + 50).map(id => {
-            const [, title, channel] = catalog.find(entry => entry[0] === id) ?? [id, `Track ${id}`, 'Luna Demo'];
+            const [, title, channel] = everything.find(entry => entry[0] === id) ?? [id, `Track ${id}`, 'Luna Demo'];
             return { id: `item-${id}`, snippet: { title, channelTitle: 'Playlist owner', videoOwnerChannelTitle: channel, videoOwnerChannelId: `UC${channel.replace(/\W/g, '')}` }, contentDetails: { videoId: id } };
           });
           return respond(200, { items, ...(start + 50 < fake.playlist.length ? { nextPageToken: String(start + 50) } : {}) });
         }
         case 'videos': {
           const ids = params.get('id')?.split(',');
-          return respond(200, { items: catalog.filter(entry => !ids || ids.includes(entry[0])).map(video) });
+          return respond(200, { items: (ids ? everything : catalog).filter(entry => !ids || ids.includes(entry[0])).map(video) });
         }
         case 'search':
-          return respond(200, { items: catalog.map(([videoId]) => ({ id: { videoId } })) });
+          return respond(200, { items: (/[а-яіїєґ]/i.test(params.get('q')) ? songs.slice(0, 24) : [...catalog, ...songs.slice(24, 68)]).map(([videoId]) => ({ id: { videoId } })) });
         default:
           return respond(404, null);
       }

@@ -23,8 +23,13 @@ export function parseYouTubeUrl(raw) {
   return video && /^[\w-]{11}$/.test(video) ? { kind: 'video', id: video } : null;
 }
 
+const quotaKey = () => `youtube-quota:${new Date().toISOString().slice(0, 10)}`;
+
+/** False once My Vibe should stop searching, so sync and the search tab still work today. */
+export const hasSpareQuota = async () => (await kv.get(quotaKey()) ?? 0) < YOUTUBE_DAILY_QUOTA_LIMIT * 0.6;
+
 async function reserveQuota(cost) {
-  const key = `youtube-quota:${new Date().toISOString().slice(0, 10)}`;
+  const key = quotaKey();
   const used = await kv.incr(key, cost, { ttl: 3 * 86_400 });
   if (used <= YOUTUBE_DAILY_QUOTA_LIMIT) return;
   await kv.incr(key, -cost);
@@ -109,13 +114,15 @@ function videoDetail(item) {
     embeddable: item.status?.embeddable,
     privacyStatus: item.status?.privacyStatus ?? null,
     liveBroadcastContent: item.snippet?.liveBroadcastContent ?? null,
+    categoryId: item.snippet?.categoryId ?? null,
+    views: Number(item.statistics?.viewCount) || 0,
   };
 }
 
 /** Details of up to 50 videos; missing videos are left out. */
 export async function getVideos(ids) {
   if (!ids.length) return [];
-  const result = await request('videos', { part: 'snippet,contentDetails,status', id: ids.join(','), maxResults: '50' });
+  const result = await request('videos', { part: 'snippet,contentDetails,status,statistics', id: ids.join(','), maxResults: '50' });
   return (result.items ?? []).map(videoDetail);
 }
 
@@ -125,9 +132,23 @@ export async function getVideo(id) {
   return video;
 }
 
+/**
+ * Tracks YouTube plays after a video: the first page of its automatic mix.
+ * Costs 1 quota unit against 100 for a search. Not every video has a mix.
+ */
+export async function getSimilarIds(videoId) {
+  try {
+    const result = await request('playlistItems', { part: 'contentDetails', playlistId: `RD${videoId}`, maxResults: '50' });
+    return [...new Set((result.items ?? []).map(item => item.contentDetails?.videoId).filter(id => id && id !== videoId))];
+  } catch (error) {
+    if (error instanceof YouTubeError && ['playlistNotFound', 'playlistItemsNotAccessible', 'http_404'].includes(error.reason)) return [];
+    throw error;
+  }
+}
+
 /** Regional music chart. Costs 1 quota unit, so it backs the cold start of My Vibe. */
 export async function getTrendingMusic(regionCode) {
-  const result = await request('videos', { part: 'snippet,contentDetails,status', chart: 'mostPopular', videoCategoryId: '10', regionCode, maxResults: '50' });
+  const result = await request('videos', { part: 'snippet,contentDetails,status,statistics', chart: 'mostPopular', videoCategoryId: '10', regionCode, maxResults: '50' });
   return (result.items ?? []).map(videoDetail);
 }
 
@@ -154,7 +175,7 @@ export function isPlayable(video, { minSeconds, maxSeconds }) {
   return seconds >= minSeconds && seconds <= maxSeconds;
 }
 
-const NON_MUSIC_TITLE = /\b(?:podcasts?|reviews?|reactions?|interviews?|commentary|tutorials?|analysis|explained|documentar(?:y|ies)|movies?|films?|livestreams?|live\s+streams?|radio|full\s+albums?|compilations?|top\s+\d+)\b|(?:подкаст|обзор|реакци|интервью|стрим|эфир|разбор|документал|фильм|огляд|реакці|інтерв['’]ю|стрім|ефір|розбір|документал|фільм|критик|émission|critique|en\s+direct)/iu;
+export const NON_MUSIC_TITLE = /\b(?:podcasts?|reviews?|reactions?|interviews?|commentary|tutorials?|analysis|explained|documentar(?:y|ies)|movies?|films?|livestreams?|live\s+streams?|radio|full\s+albums?|compilations?|top\s+\d+)\b|(?:подкаст|обзор|реакци|интервью|стрим|эфир|разбор|документал|фильм|огляд|реакці|інтерв['’]ю|стрім|ефір|розбір|документал|фільм|критик|émission|critique|en\s+direct)/iu;
 
 /** Search for the Mini App: songs of 1 to 10 minutes, without podcasts, reviews and the like. */
 export async function searchMusicTracks(query) {

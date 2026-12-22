@@ -143,3 +143,17 @@ test('PlayerQueue skips unavailable tracks and notifies subscribers', () => {
   assert.equal(snapshots.length, 3, 'no events after unsubscribe');
   assert.deepEqual(snapshots.at(-1).upcoming, []);
 });
+
+test('PlayerQueue replaceUpcoming swaps the rest of the queue but keeps what the listener added', () => {
+  const queue = new PlayerQueue();
+  queue.load(['a', 'b', 'c', 'd']);
+  queue.next();
+  queue.playNext('mine');
+  queue.replaceUpcoming(['x', 'b', 'a', 'y']);
+  assert.equal(queue.current, 'b');
+  assert.deepEqual(queue.snapshot().upcoming, ['mine', 'x', 'a', 'y']);
+  assert.equal(queue.next(), 'mine');
+  queue.replaceUpcoming([]);
+  assert.equal(queue.current, 'mine');
+  assert.deepEqual(queue.snapshot().upcoming, []);
+});

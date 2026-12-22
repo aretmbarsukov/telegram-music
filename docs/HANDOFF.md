@@ -11,6 +11,16 @@
 - Verified: `npm test`, lint, and the Mini App in headless Chromium against `npm run tg:dev`. The local SDK stand-in is drizzle-orm over node:sqlite. Live on @lunaa_musicbot since 2026-12-22 (Render suspended, library copied from Neon); the bot chat and playback in Telegram are still for the owner to confirm.
 - YouTube mixes (`RD…`) are endless and made a sync run out of time, so they take the first 50 tracks and sync once a day.
 
+## My Vibe as an endless personal stream — 2026-12-22
+
+- Owner request: make "My Vibe" pick music the way Yandex Music's "Моя волна" does. The behaviour is modelled on Yandex's public articles (habr.com/ru/companies/yandex/articles/845680); their catalogue, models, name and artwork are not used.
+- `tgcloud/lib/wave.js` (pure) picks the next 5 tracks and the Mini App asks again after every track, like and dislike, replacing what waits in the queue (`PlayerQueue.replaceUpcoming`; tracks the listener queued stay). Inputs: likes, playlists, finished/skipped/disliked tracks, play history, the ids of this run and the settings.
+- Rules: 25 tracks between two of one artist, no repeats within 100 plays, about one loved track in four, two dislikes switch an artist off, seeds whose tracks were skipped fade within the run. The rules loosen step by step instead of stopping the stream.
+- Settings: activity, character, mood, language (saved in `luna:settings-v1.vibe`), plus "vibe by track" (✦ on a track row). YouTube reports neither mood nor language: mood and activity come from a search and tracks similar to its results, language from the letters of the title.
+- Similar tracks come from YouTube's automatic mix (`playlistItems` of `RD<videoId>`, 1 quota unit). Google does not document this, so an artist search (100 units) is the fallback, and My Vibe stops searching once 60 % of the daily quota is used.
+- New table `track_signals`; endpoints `addSignal` and a changed `getMyVibe` (POST, settings and session instead of a cursor). The old `src/` backend does not have them, so My Vibe works only on `tgcloud/`.
+- Verified with the local tests and headless Chromium against `npm run tg:dev` with a stubbed `YT`. Not verified: the real YouTube API (above all the mixes) and playback in Telegram.
+
 # Handoff — 2026-12-12
 
 ## Desktop media keys — 2026-12-12

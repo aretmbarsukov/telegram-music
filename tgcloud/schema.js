@@ -82,6 +82,18 @@ export const playbackHistory = table('playback_history', {
   playedIdx: index('idx_history_played').on(t.userId, t.playedAt),
 }));
 
+// What My Vibe learns from listening. Likes are in `favorites`.
+export const trackSignals = table('track_signals', {
+  userId: integer('user_id').notNull(),
+  videoId: text('video_id').notNull(),
+  finishes: integer('finishes').notNull().default(0),
+  skips: integer('skips').notNull().default(0),
+  disliked: boolean('disliked').notNull().default(false),
+  updatedAt: integer('updated_at').notNull(),
+}, t => ({
+  pk: primaryKey({ columns: [t.userId, t.videoId] }),
+}));
+
 // Cached YouTube Data API metadata. YouTube's policy: refresh or drop it within
 // 30 days, so expiry clears these columns and never touches the user's tables.
 export const youtubeMetadata = table('youtube_metadata', {
@@ -99,7 +111,7 @@ export const youtubeMetadata = table('youtube_metadata', {
   refreshIdx: index('idx_metadata_refresh').on(t.status, t.refreshedAt),
 }));
 
-// My Vibe candidates per seed (artist, channel, keywords, chart), shared by all
+// My Vibe candidates per seed (similar tracks, artist, mood, chart), shared by all
 // users: one YouTube search (100 quota units) serves everyone until it expires.
 export const recommendationSeeds = table('recommendation_seeds', {
   sourceKey: text('source_key').primaryKey(),

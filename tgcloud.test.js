@@ -7,7 +7,7 @@ import { createFakeYouTube } from './scripts/local-tgcloud/fake-youtube.js';
 import { copyLibrary, toBatches } from './scripts/migrate-to-tgcloud.mjs';
 import { resolveEndpoint } from './public/js/serverless-api.js';
 
-const { local, kv } = await import('./scripts/local-tgcloud/sdk.js');
+const { cache, local, kv } = await import('./scripts/local-tgcloud/sdk.js');
 const { createTables, db, eq } = await import('./scripts/local-tgcloud/sdk-db.js');
 const schema = await import('./tgcloud/schema.js');
 const { default: onMessage } = await import('./tgcloud/handlers/message.js');
@@ -158,21 +158,117 @@ test('rate limits and the daily quota stop requests to YouTube', async () => {
   assert.equal(await kv.get(`youtube-quota:${day}`), 9_000, 'a refused request reserves nothing');
 });
 
-test('My Vibe leaves out known tracks, pages on and serves seeds from the cache', async () => {
-  await call('previewLink', { url: 'https://youtu.be/60ItHLz5WEA' });
-  await call('setFavorite', { videoId: '60ItHLz5WEA', liked: true });
-  const page = await call('getMyVibe', { limit: '2' });
-  assert.equal(page.tracks.length, 2);
-  assert.ok(!page.tracks.some(track => track.videoId === '60ItHLz5WEA'));
-  const searches = youtube.calls.filter(path => path === 'search').length;
-  await call('getMyVibe', { limit: '2' });
-  assert.equal(youtube.calls.filter(path => path === 'search').length, searches, 'the second request is cached');
-  assert.ok((await call('getMyVibe', { limit: '2', cursor: page.nextCursor })).tracks.length);
+const love = async videoId => {
+  await call('previewLink', { url: `https://youtu.be/${videoId}` });
+  await call('setFavorite', { videoId, liked: true });
+};
+const ids = page => page.tracks.map(track => track.videoId);
+/** Plays My Vibe like the Mini App does: one track, a signal, the next page. */
+async function listen(count, { react = () => 'finish', ...input } = {}) {
+  const session = [];
+  const tracks = [];
+  for (let index = 0; index < count; index++) {
+    // The rate limit is per minute, a listener needs longer than that.
+    cache.clear();
+    const [track] = (await call('getMyVibe', { ...input, session: session.slice(-50) })).tracks;
+    assert.ok(track, `the stream stopped after ${index} tracks`);
+    await call('addHistory', { videoId: track.videoId });
+    await call('addSignal', { videoId: track.videoId, signal: react(track) });
+    session.push(track.videoId);
+    tracks.push(track);
+  }
+  return tracks;
+}
+
+test('My Vibe streams without repeats, spaces artists and mixes in loved tracks', async () => {
+  for (const id of ['60ItHLz5WEA', '9bZkp7q19f0', 'kJQP7kiw5Fk', 'song0100000', 'song0200000']) await love(id);
+  const tracks = await listen(24);
+  assert.equal(new Set(tracks.map(track => track.videoId)).size, 24);
+  for (let index = 1; index < tracks.length; index++) {
+    assert.ok(!tracks.slice(Math.max(0, index - 5), index).some(track => track.channel === tracks[index].channel), 'the same artist is at least five tracks away');
+  }
+  const loved = tracks.filter(track => track.familiar).length;
+  assert.ok(loved >= 3 && loved <= 10, `${loved} loved tracks of 24`);
+  assert.ok(tracks.some(track => track.reason.startsWith('Схоже на «')));
+  assert.equal((await call('listHistory'))[0].title, tracks.at(-1).title, 'the history knows the titles');
+});
+
+test('My Vibe finds similar tracks with cheap requests and caches them', async () => {
+  await love('song0100000');
+  youtube.calls.length = 0;
+  await call('getMyVibe');
+  assert.ok(!youtube.calls.includes('search'), 'no 100-unit search is needed');
+  youtube.calls.length = 0;
+  await call('getMyVibe');
+  assert.deepEqual(youtube.calls, []);
 
   await db.update(schema.recommendationSeeds).set({ expiresAt: 1 }).run();
   youtube.fail = { status: 403, reason: 'quotaExceeded' };
-  const degraded = await call('getMyVibe', { limit: '2' });
-  assert.ok(degraded.degraded && degraded.tracks.length && degraded.notice, 'expired seeds are the fallback');
+  const page = await call('getMyVibe');
+  assert.ok(page.tracks.length === 5 && /Ліміт YouTube/.test(page.notice), 'expired seeds are the fallback');
+});
+
+test('My Vibe searches by artist when YouTube has no mixes, but leaves quota for the rest of the app', async () => {
+  youtube.similar = null;
+  await love('song0100000');
+  assert.equal((await call('getMyVibe')).tracks.length, 5);
+  assert.ok(youtube.calls.filter(path => path === 'search').length <= 2);
+  await db.delete(schema.recommendationSeeds).run();
+  await kv.set(`youtube-quota:${new Date().toISOString().slice(0, 10)}`, 6_000);
+  youtube.calls.length = 0;
+  await call('getMyVibe');
+  assert.ok(!youtube.calls.includes('search'));
+});
+
+test('a dislike removes the track, two switch the artist off, a like takes it back', async () => {
+  await love('song0100000');
+  await call('addSignal', { videoId: 'song0100000', signal: 'dislike' });
+  assert.deepEqual(await call('listFavorites'), [], 'a disliked track is not a favourite');
+  await love('song0100000');
+  assert.equal((await db.select().from(schema.trackSignals).get()).disliked, false);
+
+  await love('song0200000');
+  const [first] = (await call('getMyVibe')).tracks;
+  for (const index of [0, 1]) {
+    const videoId = `${first.videoId.slice(0, 10)}${index}`;
+    await call('previewLink', { url: `https://youtu.be/${videoId}` });
+    await call('addSignal', { videoId, signal: 'dislike' });
+  }
+  const { tracks } = await call('getMyVibe', { limit: 20 });
+  assert.ok(!tracks.some(track => track.channel === first.channel));
+  await assert.rejects(call('addSignal', { videoId: first.videoId, signal: 'like' }), /Invalid signal/);
+});
+
+test('My Vibe follows the settings: language, character, mood and a start track', async () => {
+  for (const id of ['song0000000', 'song0100000', 'song0200000']) await love(id);
+  const page = async input => {
+    cache.clear();
+    return call('getMyVibe', { limit: 10, ...input });
+  };
+  const uk = await page({ settings: { language: 'uk' } });
+  assert.ok(uk.tracks.length && uk.tracks.every(track => /[а-яіїєґ]/i.test(track.title) && !/[ыэъё]/i.test(track.title)), JSON.stringify(uk));
+  const foreign = await page({ settings: { language: 'foreign' } });
+  assert.ok(foreign.tracks.length === 10 && foreign.tracks.every(track => !/[а-я]/i.test(track.title)));
+  const favorite = await page({ settings: { character: 'favorite' } });
+  assert.deepEqual([...new Set(ids(favorite))].sort(), ['song0000000', 'song0100000', 'song0200000']);
+  const unfamiliar = await page({ settings: { character: 'unfamiliar' } });
+  assert.ok(unfamiliar.tracks.length === 10 && !unfamiliar.tracks.some(track => track.familiar));
+
+  youtube.calls.length = 0;
+  const calm = await page({ settings: { mood: 'calm', activity: 'sleep' } });
+  assert.equal(calm.tracks.length, 10);
+  assert.equal(youtube.calls.filter(path => path === 'search').length, 1);
+  assert.ok((await db.select().from(schema.recommendationSeeds).all()).some(row => row.sourceKey === 'topic:calm songs sleep'));
+
+  const similar = await page({ trackId: 'song0150000' });
+  assert.ok(similar.tracks.length === 10 && !ids(similar).includes('song0150000'));
+  assert.equal((await page({ settings: { mood: 'nope', character: 7 } })).tracks.length, 10, 'unknown settings mean anything');
+});
+
+test('My Vibe without a library plays the chart', async () => {
+  const page = await call('getMyVibe');
+  assert.ok(page.coldStart && page.tracks.length && page.notice);
+  assert.ok((await listen(12, { react: () => 'skip' })).length === 12, 'skipping everything never stops the stream');
 });
 
 test('metadata is refreshed from day 25 and dropped at day 30', async () => {
@@ -196,9 +292,12 @@ test('bot commands answer with a Mini App button', async () => {
   assert.equal(sent('sendMessage').length, 8);
   assert.match(sent('sendMessage')[0].text, /Привіт, Mira/);
   assert.equal(buttons(sent('sendMessage')[0])[0].web_app.url, 'https://app1.tgcloud.ai/');
+  await press('vibe:more');
+  const [first, second] = [sent('sendMessage')[6], sent('sendMessage')[8]].map(({ text }) => text.match(/watch\?v=[\w-]+/g));
+  assert.ok(first.length && !second.some(link => first.includes(link)), '"More" brings other tracks');
   await say('hello');
   await say('/constructor');
-  assert.equal(sent('sendMessage').length, 8, 'other messages are ignored');
+  assert.equal(sent('sendMessage').length, 9, 'other messages are ignored');
 });
 
 test('bot playlist card: listen, background link, M3U, sync; foreign playlists are hidden', async () => {
@@ -242,7 +341,7 @@ test('every REST request of the Mini App has a deployed endpoint', async () => {
   const requests = [
     ['/api/me'], ['/api/playlists'], ['/api/playlists', 'POST'], ['/api/playlists/p1'], ['/api/playlists/p1', 'PATCH'], ['/api/playlists/p1', 'DELETE'],
     ['/api/playlists/p1/sync', 'POST'], ['/api/playlists/p1/tracks', 'POST'], ['/api/playlists/p1/tracks/i1', 'DELETE'], ['/api/history'], ['/api/history', 'POST'],
-    ['/api/favorites'], ['/api/favorites/v1', 'POST'], ['/api/favorites/v1', 'DELETE'], ['/api/recommendations/my-vibe?limit=20'],
+    ['/api/favorites'], ['/api/favorites/v1', 'POST'], ['/api/favorites/v1', 'DELETE'], ['/api/recommendations/my-vibe', 'POST'], ['/api/tracks/v1/signal', 'POST'],
     ['/api/youtube/search?q=%D1%96'], ['/api/youtube/preview', 'POST'], ['/api/youtube/import', 'POST'],
   ];
   const used = new Set(requests.map(([path, method = 'GET']) => resolveEndpoint(path, { method }).name));

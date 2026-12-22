@@ -63,7 +63,7 @@ The served UI uses modular `public/css/tokens.css` and `public/css/app.css`: Tel
 
 ## Мой вайб / Мій вайб
 
-`/vibe` in the bot and the **Мой вайб** tab in the Mini App build a personal selection from the user's liked tracks, playback history, and playlists. Favorites carry more profile weight than history; matching channels, title words, and duration shape the ranking, and already-liked tracks are removed when other recommendations exist. The UI serves batches of up to 20 tracks and automatically requests more as the active vibe queue nears its end, excluding tracks already queued. Discovery uses official YouTube Data API `search.list` pages for up to two favorite channels and caches each user's candidate pool for 10 minutes. Each search page costs 100 quota units; a refill request reads at most two pages and only when the current pool is nearly exhausted. If the daily budget or search is unavailable, the app continues with available library results and shows a notice. Vibe recommendations link to YouTube and do not save audio files.
+The **Мой вайб** tab is an endless personal stream: it is rebuilt after every track from the listener's likes, playlists, finished, skipped and disliked tracks, and can be tuned by activity, character, mood and language, or started from any track (✦). `/vibe` in the bot sends a short selection from the same engine. How it chooses is described in `tgcloud/lib/wave.js` and `docs/HANDOFF.md`. When the daily YouTube quota runs low, it plays from saved selections.
 
 ## Background sync
 

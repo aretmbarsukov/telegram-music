@@ -1,4 +1,4 @@
-import { api, InputFile } from 'sdk';
+import { api, cache, InputFile } from 'sdk';
 import { db, eq } from 'sdk/db';
 import { youtubeSources } from '../schema.js';
 import { getAppOrigin } from './config.js';
@@ -82,14 +82,18 @@ async function sendM3u(chatId, playlist) {
   });
 }
 
-async function sendVibe(chatId, from, offset = 0) {
-  const page = await getMyVibe(from.id, { limit: VIBE_PAGE, offset });
+async function sendVibe(chatId, from) {
+  // "Ще треки" must not repeat what the chat already shows.
+  const key = `vibe-shown:${from.id}`;
+  const shown = await cache.get(key) ?? [];
+  const page = await getMyVibe(from.id, { limit: VIBE_PAGE, session: shown });
   if (!page.tracks.length) return reply(chatId, page.notice ?? 'Додай треки та познач улюблені, щоб зібрати свій вайб.');
+  await cache.set(key, [...shown, ...page.tracks.map(track => track.videoId)].slice(-50), { ttl: 3_600 });
   const tracks = page.tracks.map((track, index) =>
     `${index + 1}. ${track.title}${track.channel ? ` — ${track.channel}` : ''}\nhttps://www.youtube.com/watch?v=${track.videoId}`);
-  return reply(chatId, ['Мій вайб — нові треки під тебе:', ...tracks, ...(page.notice ? [page.notice] : [])].join('\n\n'), [
+  return reply(chatId, ['Мій вайб — треки під тебе:', ...tracks, ...(page.notice ? [page.notice] : [])].join('\n\n'), [
     await appRow('▶️ Увімкнути вайб', '?view=vibe'),
-    [button('🔄 Ще треки', `vibe:${offset + page.tracks.length}`)],
+    [button('🔄 Ще треки', 'vibe:more')],
   ]);
 }
 
@@ -147,7 +151,7 @@ export async function onMessage(message) {
 // ---------- inline buttons ----------
 /** `[pattern, handler(chatId, from, match, message)]`. */
 const callbacks = [
-  [/^vibe:(refresh|\d{1,7})$/, async (chatId, from, [, offset]) => { await sendVibe(chatId, from, Number(offset) || 0); }],
+  [/^vibe:/, (chatId, from) => sendVibe(chatId, from)],
   [/^playlist:list$/, async (chatId, from) => { await sendPlaylists(chatId, from); }],
   [/^playlist:m3u:([\w-]+)$/, async (chatId, from, [, id]) => { await sendM3u(chatId, await getPlaylist(from.id, id)); }],
   [/^playlist:sync:([\w-]+)$/, async (chatId, from, [, id]) => {

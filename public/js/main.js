@@ -10,6 +10,7 @@ import { bindPlaybackShortcuts } from './keyboard.js';
 import { bindMediaSession } from './media-keys.js';
 import { initializeTelegramWebApp, applyTelegramTheme } from './telegram-bridge.js';
 import { createApiClient, fetchHealth } from './api.js';
+import { cleanVibeSettings, renderVibe, updateVibe } from './vibe-view.js';
 import { escapeHtml as esc, formatDuration, formatTime, paletteFor, parsePlaylistId, parseVideoId, safeThumbnail } from './format.js';
 
 const SETTINGS_KEY = 'luna:settings-v1';
@@ -33,9 +34,10 @@ function loadSettings() {
       theme: ['light', 'dark', 'system'].includes(saved.theme) ? saved.theme : 'system',
       volume: Number.isFinite(saved.volume) ? Math.min(100, Math.max(0, saved.volume)) : 80,
       muted: Boolean(saved.muted),
+      vibe: cleanVibeSettings(saved.vibe),
     };
   } catch {
-    return { theme: 'system', volume: 80, muted: false };
+    return { theme: 'system', volume: 80, muted: false, vibe: cleanVibeSettings() };
   }
 }
 const settings = loadSettings();
@@ -53,9 +55,8 @@ const state = {
   tracks: {},
   favorites: [],
   recent: [],
-  vibe: null,
-  vibeFetchedAt: 0,
-  vibeLoading: false,
+  // start: { id, title } of the track the vibe is built around; next: ids loaded ahead of Play.
+  vibe: { settings: settings.vibe, start: null, next: [], reasons: {}, notice: '', loading: false, starting: false, fetchedAt: 0, tuning: false },
   search: { query: '', status: 'idle', results: [], error: '' },
   route: { name: 'home', id: null },
   connection: { status: 'loading', message: '' },
@@ -68,7 +69,9 @@ let health = null;
 let healthPromise = null;
 let seeking = false;
 let lastRecorded = null;
-let vibeExtending = false;
+let vibeRequest = 0;
+let vibeSettingsTimer = null;
+let failedInARow = 0;
 let toastTimer = null;
 
 async function getHealth() {
@@ -173,6 +176,7 @@ async function bootstrap() {
   render();
   const deepLink = new URLSearchParams(location.search);
   if (deepLink.get('view') === 'vibe' && !location.hash) navigate('#/vibe');
+  else if (state.route.name === 'vibe' && state.me) void preloadVibe();
   const playId = deepLink.get('play');
   if (playId) void playPlaylist(playId);
 }
@@ -227,40 +231,41 @@ async function loadPlaylist(id, { force = false } = {}) {
   return detail;
 }
 
-async function loadVibe({ refresh = false, append = false, quiet = false } = {}) {
-  if (state.vibeLoading) return [];
-  // After a failed first load there is nothing to append to, so load from the top.
-  if (append && !state.vibe?.rows?.length) append = false;
-  if (append && !state.vibe.nextCursor) {
-    if (!quiet) notify(tr('vibeNoMore'));
-    return [];
-  }
-  state.vibeLoading = true;
-  if (state.route.name === 'vibe') renderView();
+/**
+ * Asks the server what My Vibe plays next. `session`: the ids already played in
+ * this run. Null when a newer request replaced this one.
+ */
+async function fetchVibe(session = []) {
+  const request = ++vibeRequest;
+  const { vibe } = state;
+  vibe.loading = true;
+  renderWave();
   try {
-    // My Vibe recommendations: new tracks only (nothing from the user's own
-    // playlists or likes), ranked on the server and paged with a cursor.
-    const params = new URLSearchParams({ limit: '20' });
-    if (append && !refresh && state.vibe?.nextCursor) params.set('cursor', state.vibe.nextCursor);
-    const data = await api(`/api/recommendations/my-vibe?${params}`);
-    const incoming = (data?.tracks || []).map(row => {
-      const id = rememberTrack(row);
-      return id ? { id, reason: row.reason || '' } : null;
-    }).filter(Boolean);
-    const rows = append ? [...(state.vibe?.rows || []), ...incoming] : incoming;
-    const unique = [...new Map(rows.map(row => [row.id, row])).values()];
-    state.vibe = { rows: unique, ids: unique.map(row => row.id), notice: data?.notice || '', nextCursor: data?.nextCursor || null };
-    state.vibeFetchedAt = Date.now();
-    if (append && !incoming.length && !quiet) notify(tr('vibeNoMore'));
-    return incoming.map(row => row.id);
+    const data = await api('/api/recommendations/my-vibe', {
+      method: 'POST',
+      body: JSON.stringify({ settings: vibe.settings, session: session.slice(-50), ...(vibe.start ? { trackId: vibe.start.id } : {}) }),
+    });
+    if (request !== vibeRequest) return null;
+    for (const row of data.tracks) vibe.reasons[rememberTrack(row)] = row.reason;
+    vibe.notice = data.notice || '';
+    return data.tracks.map(row => row.videoId);
   } catch (error) {
-    notify(tr('vibeFailed', { message: error.message }));
-    state.vibe ||= { rows: [], ids: [], notice: error.message, nextCursor: null };
+    if (request !== vibeRequest) return null;
+    vibe.notice = tr('vibeFailed', { message: error.message });
     return [];
   } finally {
-    state.vibeLoading = false;
-    if (state.route.name === 'vibe') renderView();
+    if (request === vibeRequest) vibe.loading = false;
+    renderWave();
   }
+}
+
+/** Loads the first tracks before Play is pressed, so it starts at once. False when replaced by a newer request. */
+async function preloadVibe() {
+  const ids = await fetchVibe();
+  if (!ids) return false;
+  state.vibe.next = ids;
+  state.vibe.fetchedAt = Date.now();
+  return true;
 }
 
 async function runSearch(query) {
@@ -286,6 +291,7 @@ async function runSearch(query) {
 function startTrack(id) {
   if (!id) return;
   lastRecorded = null;
+  Object.assign(state.playback, { currentTime: 0, duration: 0 });
   engine.load(id, { autoplay: true });
   renderNowPlaying();
   syncMediaSession();
@@ -318,48 +324,101 @@ function step(direction, reason = 'manual') {
     engine.seek(0);
     return;
   }
+  const learned = direction > 0 ? sendPlaySignal(reason) : null;
   const id = direction > 0 ? queue.next(reason) : queue.previous();
-  if (id) {
-    startTrack(id);
-    if (direction > 0) void maybeExtendVibe();
+  if (id) startTrack(id);
+  if (direction > 0 && isVibe()) {
+    void Promise.resolve(learned).then(() => rebuildVibe({ advance: !id }));
     return;
   }
-  if (direction > 0 && queue.context?.type === 'vibe') {
-    void maybeExtendVibe(true);
-    return;
-  }
+  if (id) return;
   if (reason === 'ended') notify(tr('queueFinished'));
   renderNowPlaying();
 }
 
-// My Vibe plays endlessly: when the queue gets close to its end, the next
-// page of recommendations is appended. The server keeps producing new pages
-// (and starts over from the top once everything was played).
-async function maybeExtendVibe(advance = false) {
-  if (queue.context?.type !== 'vibe' || vibeExtending) return;
-  if (!advance && queue.snapshot().upcoming.length > 3) return;
-  vibeExtending = true;
-  try {
-    const before = queue.length;
-    // Two tries: a page can come back empty while the server is still
-    // gathering the next batch from YouTube.
-    for (let attempt = 0; attempt < 2 && queue.length === before; attempt++) {
-      if (state.vibe && !state.vibe.nextCursor) break;
-      queue.enqueue(await loadVibe({ append: true, quiet: true }));
-    }
-    if (!advance) return;
-    if (queue.length > before) {
-      const id = queue.next('manual');
-      if (id) startTrack(id);
-    } else if (state.vibe?.ids?.length) {
-      // Nothing new to add: start the vibe over instead of stopping.
-      playIds(state.vibe.ids, null, { type: 'vibe' });
-    } else {
-      notify(tr('vibeNoMore'));
-    }
-  } finally {
-    vibeExtending = false;
+const isVibe = () => queue.context?.type === 'vibe';
+
+function sendSignal(videoId, signal) {
+  return api(`/api/tracks/${encodeURIComponent(videoId)}/signal`, { method: 'POST', body: JSON.stringify({ signal }) }).catch(() => {});
+}
+
+/** Tells the server how the current track ended. A skip only says something in My Vibe. */
+function sendPlaySignal(reason) {
+  const id = queue.current;
+  const { currentTime, duration } = state.playback;
+  const finished = reason === 'ended' || (duration > 0 && currentTime / duration >= 0.8);
+  if (!id || (reason !== 'ended' && reason !== 'manual') || (!finished && !isVibe())) return null;
+  return sendSignal(id, finished ? 'finish' : 'skip');
+}
+
+// My Vibe is rebuilt after every track, like and dislike: what the server
+// chooses now replaces everything that was waiting in the queue.
+async function rebuildVibe({ advance = false } = {}) {
+  if (!isVibe()) return;
+  const ids = await fetchVibe(queue.snapshot().items.slice(0, queue.index + 1));
+  if (!ids || !isVibe()) return;
+  if (ids.length) queue.replaceUpcoming(ids);
+  if (!advance) return;
+  const id = queue.next('manual');
+  if (id) startTrack(id);
+  else notify(state.vibe.notice || tr('nothingToPlay'));
+}
+
+async function startVibe({ restart = false } = {}) {
+  const { vibe } = state;
+  if (isVibe() && queue.current && !restart) {
+    engine.toggle();
+    return;
   }
+  vibe.starting = true;
+  if (restart || !vibe.next.length || Date.now() - vibe.fetchedAt > VIBE_STALE_MS) {
+    if (!await preloadVibe()) return; // New settings were chosen meanwhile: changeVibe() starts it.
+  }
+  vibe.starting = false;
+  const ids = vibe.next;
+  vibe.next = [];
+  if (!ids.length) {
+    notify(vibe.notice || tr('nothingToPlay'));
+    return;
+  }
+  queue.setShuffle(false);
+  playIds(ids, null, { type: 'vibe' });
+}
+
+/** Applies new settings: at once while My Vibe plays, otherwise for the next Play. */
+function changeVibe(settingsPatch, start = null) {
+  const { vibe } = state;
+  Object.assign(vibe.settings, settingsPatch);
+  vibe.start = start;
+  vibe.next = [];
+  vibeRequest++; // An answer for the old settings is of no use.
+  saveSettings();
+  renderWave();
+  clearTimeout(vibeSettingsTimer);
+  // Several chips are often chosen in a row; only the final choice is worth a search.
+  vibeSettingsTimer = setTimeout(() => { void (vibe.starting || (isVibe() && state.playback.playing) ? startVibe({ restart: true }) : preloadVibe()); }, 900);
+}
+
+function startVibeFromTrack(id) {
+  clearTimeout(vibeSettingsTimer);
+  Object.assign(state.vibe.settings, cleanVibeSettings());
+  saveSettings();
+  state.vibe.start = { id, title: state.tracks[id]?.title || 'YouTube' };
+  navigate('#/vibe');
+  void startVibe({ restart: true });
+}
+
+async function dislikeCurrent() {
+  const id = queue.current;
+  if (!id) return;
+  state.favorites = state.favorites.filter(item => item !== id);
+  const saved = sendSignal(id, 'dislike');
+  notify(tr('disliked'));
+  const next = queue.next('manual');
+  if (next) startTrack(next);
+  else if (!isVibe()) engine.pause();
+  await saved;
+  await rebuildVibe({ advance: !next });
 }
 
 function recordPlayback(id) {
@@ -393,8 +452,12 @@ async function toggleFavorite(id) {
   try {
     await api(`/api/favorites/${encodeURIComponent(id)}`, { method: wasFavorite ? 'DELETE' : 'POST' });
     state.favorites = wasFavorite ? state.favorites.filter(item => item !== id) : [id, ...state.favorites];
-      renderNowPlaying();
+    renderNowPlaying();
     renderView();
+    if (isVibe() && id === queue.current) {
+      if (!wasFavorite) pulseWave();
+      void rebuildVibe();
+    }
   } catch (error) {
     notify(tr('favoriteFailed', { message: error.message }));
   }
@@ -622,9 +685,7 @@ function onRouteChange() {
     });
   }
   if (state.route.name === 'home' || state.route.name === 'playlists') void refreshPlaylists();
-  if (state.route.name === 'vibe' && (!state.vibe || Date.now() - state.vibeFetchedAt > VIBE_STALE_MS) && state.connection.status !== 'error') {
-    void loadVibe();
-  }
+  if (state.route.name === 'vibe' && state.me && !isVibe() && !state.vibe.loading && Date.now() - state.vibe.fetchedAt > VIBE_STALE_MS) void preloadVibe();
   if (state.route.name === 'search') setTimeout(() => $('#search-input')?.focus(), 0);
 }
 
@@ -659,7 +720,7 @@ function emptyState(message) {
   return `<div class="empty-state">${esc(message)}</div>`;
 }
 
-function trackTable(ids, { context, reasons = null, playlistId = null, showAdd = false } = {}) {
+function trackTable(ids, { context, playlistId = null, showAdd = false } = {}) {
   state.rows = ids;
   state.rowsContext = context;
   if (!ids.length) return '';
@@ -668,13 +729,12 @@ function trackTable(ids, { context, reasons = null, playlistId = null, showAdd =
     const track = state.tracks[id] || { title: id, channel: 'YouTube' };
     const unavailable = track.availability === 'UNAVAILABLE' || queue.isUnavailable(id);
     const favorite = state.favorites.includes(id);
-    const extra = reasons?.[id] ? `<span class="reason">${esc(reasons[id])}</span>` : '';
     return `<div class="track-row${id === current ? ' is-current' : ''}${unavailable ? ' is-unavailable' : ''}" role="row" data-row="${index}" data-id="${esc(id)}" tabindex="-1">
       <span class="col-index" role="cell"><span class="index-number">${index + 1}</span><span class="index-eq" aria-hidden="true"><i></i><i></i><i></i></span><button class="row-play" type="button" data-action="play-row" aria-label="${esc(tr('play'))}">▶</button></span>
       <span class="col-title" role="cell">${cover(track.thumbnail, id, 'art-row')}<span class="title-text"><b title="${esc(track.title)}">${esc(track.title)}</b><small>${esc(unavailable ? tr('unavailable') : track.channel || 'YouTube')}</small></span></span>
-      ${reasons ? `<span class="col-extra" role="cell">${extra}</span>` : ''}
       <span class="col-actions" role="cell">
         <button type="button" class="icon-button heart${favorite ? ' is-active' : ''}" data-action="favorite" aria-pressed="${favorite}" aria-label="${esc(tr(favorite ? 'removeFavorite' : 'addFavorite'))}" title="${esc(tr(favorite ? 'removeFavorite' : 'addFavorite'))}">${favorite ? '♥' : '♡'}</button>
+        <button type="button" class="icon-button" data-action="vibe-by-track" aria-label="${esc(tr('vibeByTrack'))}" title="${esc(tr('vibeByTrack'))}">✦</button>
         <button type="button" class="icon-button" data-action="play-next" aria-label="${esc(tr('playNext'))}" title="${esc(tr('playNext'))}">⤴</button>
         <button type="button" class="icon-button" data-action="enqueue" aria-label="${esc(tr('addToQueue'))}" title="${esc(tr('addToQueue'))}">≡+</button>
         ${showAdd ? `<button type="button" class="icon-button" data-action="add-to-playlist" aria-label="${esc(tr('addToPlaylist'))}" title="${esc(tr('addToPlaylist'))}">＋</button>` : ''}
@@ -683,8 +743,8 @@ function trackTable(ids, { context, reasons = null, playlistId = null, showAdd =
       <span class="col-duration" role="cell">${esc(formatDuration(track.duration))}</span>
     </div>`;
   }).join('');
-  return `<div class="track-table${reasons ? ' has-extra' : ''}" role="table" aria-label="${esc(tr('tracks'))}">
-    <div class="track-head" role="row"><span role="columnheader">#</span><span role="columnheader">${esc(tr('title'))}</span>${reasons ? `<span role="columnheader">${esc(tr('why'))}</span>` : ''}<span role="columnheader" class="sr-only">${esc(tr('actions'))}</span><span role="columnheader" class="col-duration">◷</span></div>
+  return `<div class="track-table" role="table" aria-label="${esc(tr('tracks'))}">
+    <div class="track-head" role="row"><span role="columnheader">#</span><span role="columnheader">${esc(tr('title'))}</span><span role="columnheader" class="sr-only">${esc(tr('actions'))}</span><span role="columnheader" class="col-duration">◷</span></div>
     ${rows}
   </div>`;
 }
@@ -713,7 +773,7 @@ function renderView() {
   }
   let html = '';
   if (name === 'home') html = renderHome();
-  else if (name === 'vibe') html = renderVibe();
+  else if (name === 'vibe') html = renderVibe({ tr });
   else if (name === 'search') html = renderSearch();
   else if (name === 'playlists') html = renderPlaylists();
   else if (name === 'playlist') html = renderPlaylist(id);
@@ -725,7 +785,14 @@ function renderView() {
     view.querySelector('#search-results').innerHTML = renderSearchResults();
     return;
   }
+  // The wave stays in the page: a re-render would restart its animation.
+  if (name === 'vibe' && view.querySelector('#wave') && view.dataset.lang === document.documentElement.lang) {
+    renderWave();
+    return;
+  }
+  view.dataset.lang = document.documentElement.lang;
   view.innerHTML = html;
+  if (name === 'vibe') renderWave();
 }
 
 function greeting() {
@@ -742,20 +809,23 @@ function renderHome() {
     <section class="shelf"><div class="shelf-head"><h2>${esc(tr('recentTracks'))}</h2>${recent.length ? `<a href="#/recent">${esc(tr('all'))}</a>` : ''}</div>${trackTable(recent, { context: { type: 'recent' }, showAdd: true }) || emptyState(tr('recentEmpty'))}</section>`;
 }
 
-function renderVibe() {
-  const vibe = state.vibe;
-  const reasons = vibe ? Object.fromEntries(vibe.rows.filter(row => row.reason).map(row => [row.id, row.reason])) : null;
-  const header = pageHeader({
-    eyebrow: tr('personal'),
-    title: tr('vibe'),
-    meta: esc(tr('vibeCopy')),
-    art: '<span class="art art-header vibe-art" aria-hidden="true">✦</span>',
-    tone: 'vibe',
-    actions: `${bigPlayButton('play-vibe')}<button type="button" class="button ghost" data-action="vibe-refresh">${esc(tr('refresh'))}</button><button type="button" class="button ghost" data-action="vibe-more" ${state.vibeLoading ? 'disabled' : ''}>${esc(tr('more'))}</button>`,
+function renderWave() {
+  if (state.route.name !== 'vibe') return;
+  const id = queue.current;
+  updateVibe($('#view'), {
+    vibe: state.vibe,
+    track: id ? { ...state.tracks[id], id } : null,
+    trackArt: id ? cover(state.tracks[id]?.thumbnail, id, 'art-now') : '',
+    favorite: state.favorites.includes(id),
+    active: isVibe(),
+    playing: state.playback.playing,
+    tr,
   });
-  if (!vibe && state.vibeLoading) return header + emptyState(tr('loading'));
-  const notice = vibe?.notice ? `<p class="notice">${esc(vibe.notice)}</p>` : '';
-  return header + notice + (trackTable(vibe?.ids || [], { context: { type: 'vibe' }, reasons, showAdd: true }) || emptyState(tr('vibeEmpty')));
+}
+
+/** A like makes the wave flash. */
+function pulseWave() {
+  $('#view .wave-art')?.animate?.([{ filter: 'brightness(1)' }, { filter: 'brightness(1.8)' }, { filter: 'brightness(1)' }], { duration: 900, easing: 'ease-out' });
 }
 
 function renderSearchResults() {
@@ -833,7 +903,7 @@ function renderNowPlaying() {
   const box = $('#now-playing');
   if (box) {
     box.innerHTML = track
-      ? `${cover(track.thumbnail, id, 'art-now')}<span class="now-text"><b title="${esc(track.title)}">${esc(track.title)}</b><small>${esc(track.channel || 'YouTube')}</small></span><button type="button" class="icon-button heart${state.favorites.includes(id) ? ' is-active' : ''}" data-action="favorite-current" aria-label="${esc(tr(state.favorites.includes(id) ? 'removeFavorite' : 'addFavorite'))}">${state.favorites.includes(id) ? '♥' : '♡'}</button>`
+      ? `${cover(track.thumbnail, id, 'art-now')}<span class="now-text"><b title="${esc(track.title)}">${esc(track.title)}</b><small>${esc(track.channel || 'YouTube')}</small></span><button type="button" class="icon-button heart${state.favorites.includes(id) ? ' is-active' : ''}" data-action="favorite-current" aria-label="${esc(tr(state.favorites.includes(id) ? 'removeFavorite' : 'addFavorite'))}">${state.favorites.includes(id) ? '♥' : '♡'}</button><button type="button" class="icon-button dislike" data-action="dislike-current" aria-label="${esc(tr('dislike'))}" title="${esc(tr('dislike'))}">👎</button>`
       : `<span class="art art-now" aria-hidden="true">♫</span><span class="now-text"><b>${esc(tr('nothingPlaying'))}</b><small>${esc(tr('pickTrack'))}</small></span>`;
   }
   const { playing, loading } = state.playback;
@@ -861,6 +931,7 @@ function renderNowPlaying() {
   }
   renderProgress();
   highlightRows();
+  renderWave();
 }
 
 function renderProgress() {
@@ -925,7 +996,9 @@ cleanups.push(engine.on('state', ({ playing, loading }) => {
   state.playback.playing = playing;
   state.playback.loading = loading;
   renderNowPlaying();
-  if (playing) recordPlayback(queue.current);
+  if (!playing) return;
+  failedInARow = 0;
+  recordPlayback(queue.current);
 }));
 cleanups.push(engine.on('time', ({ currentTime, duration }) => {
   state.playback.currentTime = currentTime;
@@ -940,6 +1013,7 @@ cleanups.push(engine.on('error', ({ trackId }) => {
   notify(tr('trackFailed', { title: track?.title || trackId }));
   const next = queue.next('error');
   if (next) startTrack(next);
+  else if (isVibe() && ++failedInARow < 5) void rebuildVibe({ advance: true });
   else renderNowPlaying();
 }));
 cleanups.push(queue.subscribe(() => renderQueue()));
@@ -977,12 +1051,16 @@ function handleAction(button, event) {
       else { queue.setShuffle(false); void playPlaylist(playlistId); }
       break;
     case 'shuffle-playlist': void playPlaylist(playlistId, { shuffle: true }); break;
-    case 'play-vibe':
-      event.preventDefault();
-      (state.vibe?.ids?.length ? Promise.resolve() : loadVibe()).then(() => playIds(state.vibe?.ids || [], null, { type: 'vibe' }));
+    case 'play-vibe': event.preventDefault(); void startVibe(); break;
+    case 'vibe-by-track': startVibeFromTrack(rowId); break;
+    case 'vibe-tune': state.vibe.tuning = !state.vibe.tuning; renderWave(); break;
+    case 'vibe-reset': changeVibe(cleanVibeSettings()); break;
+    case 'vibe-option': {
+      const { group, option } = button.dataset;
+      changeVibe({ [group]: state.vibe.settings[group] === option ? null : option });
       break;
-    case 'vibe-refresh': void loadVibe({ refresh: true }); break;
-    case 'vibe-more': void loadVibe({ append: true }); break;
+    }
+    case 'dislike-current': void dislikeCurrent(); break;
     case 'add-track': addTrackModal(playlistId); break;
     case 'sync': void syncPlaylist(playlistId); break;
     case 'rename': renamePlaylistModal(playlistId); break;
@@ -1132,6 +1210,7 @@ export function unmount() {
   }
   engine.destroy();
   clearTimeout(toastTimer);
+  clearTimeout(vibeSettingsTimer);
 }
 // Only when the document is really discarded (not on minimise or a bfcache hide).
 window.addEventListener('pagehide', event => { if (!event.persisted) unmount(); }, { signal });

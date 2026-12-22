@@ -1,5 +1,5 @@
 import { db, and, eq, sql } from 'sdk/db';
-import { favorites, playbackHistory } from '../schema.js';
+import { favorites, playbackHistory, trackSignals } from '../schema.js';
 import { getMetadata, markMetadataFailed, METADATA_COLUMNS, saveMetadata, trackView } from './metadata.js';
 import { AppError, YouTubeError } from './errors.js';
 import { iso, newId } from './util.js';
@@ -14,6 +14,7 @@ export async function listFavorites(userId) {
 
 export async function addFavorite(userId, videoId) {
   await db.insert(favorites).values({ userId, videoId, createdAt: Date.now() }).onConflictDoNothing().run();
+  await db.update(trackSignals).set({ disliked: false }).where(and(eq(trackSignals.userId, userId), eq(trackSignals.videoId, videoId))).run();
 }
 
 export async function removeFavorite(userId, videoId) {
@@ -29,6 +30,27 @@ export async function listHistory(userId) {
 
 export async function addHistory(userId, videoId) {
   await db.insert(playbackHistory).values({ id: newId(), userId, videoId, playedAt: Date.now() }).run();
+}
+
+export const SIGNALS = ['finish', 'skip', 'dislike'];
+
+/** What the listener did with a track; My Vibe learns from it. A dislike also takes the like back. */
+export async function addSignal(userId, videoId, signal) {
+  const now = Date.now();
+  const change = {
+    finish: { finishes: 1 },
+    skip: { skips: 1 },
+    dislike: { disliked: true },
+  }[signal];
+  await db.insert(trackSignals).values({ userId, videoId, updatedAt: now, ...change }).onConflictDoUpdate({
+    target: [trackSignals.userId, trackSignals.videoId],
+    set: {
+      finish: { finishes: sql.raw('track_signals.finishes + 1'), updatedAt: now },
+      skip: { skips: sql.raw('track_signals.skips + 1'), updatedAt: now },
+      dislike: { disliked: true, updatedAt: now },
+    }[signal],
+  }).run();
+  if (signal === 'dislike') await removeFavorite(userId, videoId);
 }
 
 /** What a pasted YouTube link points to. */

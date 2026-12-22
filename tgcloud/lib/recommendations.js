@@ -1,19 +1,20 @@
 import { RECOMMENDATIONS_REGION } from './config.js';
 
 /**
- * "My Vibe" recommendation engine.
+ * The taste behind "My Vibe": a preference profile (artists, channels, title
+ * keywords) built from likes, playlists, finished, skipped and disliked tracks,
+ * and the ordered list of seeds to search YouTube for. A seed has a
+ * user-independent `sourceKey`, so its results are shared across users.
  *
- * 1. Build a preference profile from the user's liked tracks (weight 2.0) and
- *    the tracks in their playlists (weight 1.0).
- * 2. Derive a few seeds (top artist, top channel, top title keywords). Each
- *    seed has a user-independent `sourceKey`, so seeds are shared across users.
- * 3. Score, deduplicate and drop everything the user already has.
- *
- * This file is pure (no database, no network); lib/my-vibe.js loads the data.
+ * This file is pure (no database, no network); lib/my-vibe.js loads the data
+ * and lib/wave.js picks what plays next.
  */
 
-export const LIKE_WEIGHT = 2.0;
-export const PLAYLIST_WEIGHT = 1.0;
+const LIKE_WEIGHT = 2;
+const PLAYLIST_WEIGHT = 1;
+const FINISH_WEIGHT = 0.5;
+const SKIP_WEIGHT = -0.5;
+const DISLIKE_WEIGHT = -3;
 const MAX_SEEDS = 3;
 
 const STOPWORDS = new Set([
@@ -69,7 +70,9 @@ export function extractArtist(title, channel) {
 }
 
 export function trackWeight(track) {
-  return (track.liked ? LIKE_WEIGHT : 0) + (track.inPlaylist ? PLAYLIST_WEIGHT : 0);
+  if (track.disliked) return DISLIKE_WEIGHT;
+  return (track.liked ? LIKE_WEIGHT : 0) + (track.inPlaylist ? PLAYLIST_WEIGHT : 0)
+    + FINISH_WEIGHT * Math.min(4, track.finishes ?? 0) + SKIP_WEIGHT * Math.min(4, track.skips ?? 0);
 }
 
 function addWeight(map, key, label, weight) {
@@ -78,43 +81,31 @@ function addWeight(map, key, label, weight) {
   else map.set(key, { key, label, weight });
 }
 
+/** Features the user likes, strongest first. */
 function ranked(map) {
-  return [...map.values()].sort((a, b) => b.weight - a.weight || a.key.localeCompare(b.key));
+  return [...map.values()].filter(feature => feature.weight > 0).sort((a, b) => b.weight - a.weight || a.key.localeCompare(b.key));
 }
 
-function affinity(features) {
-  const top = features[0]?.weight ?? 0;
-  return new Map(features.map(feature => [feature.key, top ? feature.weight / top : 0]));
+/** Every feature on a scale from -1 (avoid) to 1 (the user's favourite). */
+function affinity(map) {
+  const top = Math.max(1, ...[...map.values()].map(feature => feature.weight));
+  return new Map([...map.values()].map(feature => [feature.key, Math.max(-1, feature.weight / top)]));
 }
 
-/** Merges duplicates (the same video liked and in several playlists counts once per source). */
-export function mergePreferenceTracks(tracks) {
-  const byId = new Map();
-  for (const track of tracks) {
-    const current = byId.get(track.videoId);
-    if (!current) {
-      byId.set(track.videoId, { ...track });
-      continue;
-    }
-    current.liked ||= track.liked;
-    current.inPlaylist ||= track.inPlaylist;
-    current.title ??= track.title;
-    current.channel ??= track.channel;
-    current.channelId ??= track.channelId;
-  }
-  return [...byId.values()];
-}
+export const artistKey = track => normalizeText(extractArtist(track.title, track.channel) ?? '');
 
-export function buildPreferenceProfile(input) {
-  const tracks = mergePreferenceTracks(input);
+/** `tracks`: one entry per video, see loadTasteTracks in lib/my-vibe.js. */
+export function buildPreferenceProfile(tracks) {
   const artists = new Map();
   const channels = new Map();
   const keywords = new Map();
+  const dislikes = new Map();
 
   for (const track of tracks) {
+    const artist = extractArtist(track.title, track.channel);
+    if (artist && track.disliked) dislikes.set(normalizeText(artist), (dislikes.get(normalizeText(artist)) ?? 0) + 1);
     const weight = trackWeight(track);
     if (!weight) continue;
-    const artist = extractArtist(track.title, track.channel);
     if (artist) addWeight(artists, normalizeText(artist), artist, weight);
     if (track.channelId) addWeight(channels, track.channelId, track.channel ? cleanChannelName(track.channel) : track.channelId, weight);
     if (track.title) {
@@ -122,19 +113,15 @@ export function buildPreferenceProfile(input) {
     }
   }
 
-  const artistList = ranked(artists);
-  const channelList = ranked(channels);
-  const keywordList = ranked(keywords);
   return {
-    artists: artistList,
-    channelIds: channelList,
-    keywords: keywordList,
-    artistAffinity: affinity(artistList),
-    channelAffinity: affinity(channelList),
-    keywordAffinity: affinity(keywordList),
-    excludedVideoIds: new Set(tracks.map(track => track.videoId)),
-    likedCount: tracks.filter(track => track.liked).length,
-    playlistTrackCount: tracks.filter(track => track.inPlaylist).length,
+    artists: ranked(artists),
+    channelIds: ranked(channels),
+    keywords: ranked(keywords),
+    artistAffinity: affinity(artists),
+    channelAffinity: affinity(channels),
+    keywordAffinity: affinity(keywords),
+    // One dislike lowers an artist, two switch the artist off.
+    blockedArtists: new Set([...dislikes].filter(([, count]) => count >= 2).map(([key]) => key)),
   };
 }
 
@@ -248,85 +235,4 @@ export function seedPlan(profile, options = {}) {
   const curated = CURATED_QUERIES.map(curatedSeed);
   for (let index = 0; index < curated.length; index += tierSize) tiers.push(curated.slice(index, index + tierSize));
   return tiers;
-}
-
-function reasonFor(seed, matchedArtist) {
-  if (matchedArtist) return `Бо ти слухаєш ${matchedArtist}`;
-  switch (seed?.kind) {
-    case 'artist':
-    case 'channel': return `Схоже на ${seed.label}`;
-    case 'keywords': return 'Схоже на твій вайб';
-    case 'trending': return 'Популярне зараз';
-    case 'curated': return `Нове для тебе: ${seed.label}`;
-    default: return 'Нова музика для тебе';
-  }
-}
-
-/**
- * Scores the candidates of every seed: seed weight (decaying with the YouTube
- * position), plus artist, channel and keyword affinity. Candidates the user
- * already has are dropped and each video appears once.
- */
-export function scoreRecommendations(candidates, seeds, profile) {
-  const seedByKey = new Map(seeds.map(seed => [seed.sourceKey, seed]));
-  const grouped = new Map();
-  for (const candidate of candidates) {
-    if (profile.excludedVideoIds.has(candidate.youtubeVideoId)) continue;
-    if (!seedByKey.has(candidate.sourceKey)) continue;
-    const list = grouped.get(candidate.youtubeVideoId) ?? [];
-    if (!list.some(item => item.sourceKey === candidate.sourceKey)) list.push(candidate);
-    grouped.set(candidate.youtubeVideoId, list);
-  }
-
-  const scored = [];
-  for (const [videoId, sources] of grouped) {
-    const best = sources[0];
-    if (!best) continue;
-    let score = 0;
-    let strongest;
-    let strongestScore = -1;
-    for (const source of sources) {
-      const seed = seedByKey.get(source.sourceKey);
-      if (!seed) continue;
-      const contribution = seed.weight * (1 - Math.min(source.position, 49) / 100);
-      score += contribution;
-      if (contribution > strongestScore) {
-        strongestScore = contribution;
-        strongest = seed;
-      }
-    }
-
-    const artist = extractArtist(best.title, best.artist);
-    const artistKey = artist ? normalizeText(artist) : '';
-    const artistMatch = artistKey ? profile.artistAffinity.get(artistKey) ?? 0 : 0;
-    const channelMatch = best.channelId ? profile.channelAffinity.get(best.channelId) ?? 0 : 0;
-    let keywordMatch = 0;
-    for (const token of titleKeywords(best.title, [artist ?? ''])) keywordMatch += profile.keywordAffinity.get(token) ?? 0;
-    score += 1.5 * artistMatch + 1.0 * channelMatch + 0.5 * Math.min(3, keywordMatch);
-
-    const matchedArtist = artistMatch > 0 ? profile.artists.find(feature => feature.key === artistKey)?.label ?? artist : null;
-    scored.push({
-      videoId,
-      title: best.title,
-      channel: best.artist,
-      thumbnail: best.thumbnailUrl,
-      duration: best.duration,
-      availability: 'AVAILABLE',
-      reason: reasonFor(strongest, matchedArtist),
-      score: Math.round(score * 1000) / 1000,
-      artistKey,
-    });
-  }
-
-  scored.sort((a, b) => b.score - a.score || a.videoId.localeCompare(b.videoId));
-
-  // Mild diversity: every further track by the same artist loses 15 %.
-  const seen = new Map();
-  const diversified = scored.map(item => {
-    const count = item.artistKey ? seen.get(item.artistKey) ?? 0 : 0;
-    if (item.artistKey) seen.set(item.artistKey, count + 1);
-    return { ...item, adjusted: item.score * 0.85 ** count };
-  });
-  diversified.sort((a, b) => b.adjusted - a.adjusted || a.videoId.localeCompare(b.videoId));
-  return diversified.map(({ artistKey: _artistKey, adjusted: _adjusted, ...item }) => item);
 }
