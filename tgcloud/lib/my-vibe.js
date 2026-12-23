@@ -214,13 +214,21 @@ async function describeLoved(taste, now) {
   };
 }
 
-/** The two biggest songs of every named artist: what a new listener surely knows, to look for similar ones. */
+/** For every video in the stored lists of similar tracks, of all listeners: the share of the lists that have it. */
+async function loadCommon() {
+  const rows = await db.all(sql`WITH lists AS (SELECT candidates FROM recommendation_seeds WHERE source_key LIKE 'similar:%' ORDER BY expires_at DESC LIMIT 200)
+    SELECT json_extract(c.value, '$.youtubeVideoId') AS video_id, count(*) * 1.0 / (SELECT count(*) FROM lists) AS share
+    FROM lists, json_each(lists.candidates) c GROUP BY video_id HAVING count(*) > 2`);
+  return new Map(rows.map(row => [row.video_id, row.share]));
+}
+
+/** Popular songs of every named artist to look for similar ones, without the two biggest: YouTube puts anything next to a hit. */
 function chosenAnchors(chosen, found) {
   const picked = new Map();
   for (const { name } of chosen) {
     const [key] = artistKeys({ title: '', channel: name });
     found.filter(candidate => isSong(candidate.title) && artistKeys({ title: candidate.title, channel: candidate.artist }).includes(key))
-      .sort((a, b) => (b.views ?? 0) - (a.views ?? 0)).slice(0, 2)
+      .sort((a, b) => (b.views ?? 0) - (a.views ?? 0)).slice(2, 5)
       .forEach(candidate => picked.set(candidate.youtubeVideoId, { videoId: candidate.youtubeVideoId, title: candidate.title, channel: candidate.artist, finishes: 2 }));
   }
   return [...picked.values()];
@@ -278,7 +286,7 @@ export async function buildTaste(userId, { first = true, now = Date.now(), budge
   const lists = new Map([...all.keys()].map(id => [id, []]));
   for (const candidate of loaded) if (!isFound(candidate)) lists.get(candidate.sourceKey.slice('similar:'.length)).push(candidate);
   const owned = new Set(music.filter(track => track.title).map(songKey));
-  const map = tasteMap({ anchors: [...all.values()], lists, found: loaded.filter(isFound), owned, profile });
+  const map = tasteMap({ anchors: [...all.values()], lists, found: loaded.filter(isFound), owned, profile, common: await loadCommon() });
   const next = { candidates: { map, genres, notMusic }, expiresAt: now + DAY };
   await db.insert(recommendationSeeds).values({ sourceKey: tasteKey(userId), ...next })
     .onConflictDoUpdate({ target: recommendationSeeds.sourceKey, set: next }).run();
@@ -316,7 +324,7 @@ function* seedTiers({ settings, strict, start, taste, genres, session, profile, 
     if (strict) return;
   }
   const anchors = dailyAnchors(taste, Math.floor(now / DAY)).map(track => similarSeed(track, 0.8));
-  yield [...(topics.length ? [] : steer(1)), ...anchors, ...(settings.character === 'popular' ? [trendingSeed()] : [])];
+  yield [...(topics.length ? [] : steer(1)), ...anchors, ...(settings.character === 'popular' ? [trendingSeed(profile)] : [])];
   yield* fallbackTiers(profile);
 }
 

@@ -1,3 +1,4 @@
+import { channelByArtist } from './artists.js';
 import { RECOMMENDATIONS_REGION } from './config.js';
 import { artistNames, cleanChannelName, nameKey, scriptOf, splitNames, versionOf } from './songs.js';
 
@@ -113,16 +114,20 @@ export function buildPreferenceProfile(tracks, { chosen = [], locale = null } = 
     }
   }
 
-  const all = [...artists.values()].map(artist => ({ ...artist, channelId: artist.channelId ?? homeChannel(artist.key, channels.get(artist.key) ?? new Map()) }));
+  const isNew = loved.length < 10;
+  const all = [...artists.values()].map(artist => ({ ...artist, channelId: artist.channelId ?? channelByArtist.get(artist.key) ?? homeChannel(artist.key, channels.get(artist.key) ?? new Map()) }));
   const languages = loved.length >= 3 ? languageShares(loved) : null;
+  const spoken = mainLanguage(languages) ?? mostOf(chosen.map(artist => artist.language).filter(Boolean)) ?? spokenLanguage(locale);
   return {
     /** The liked artists, the favourite first. */
     artists: all.filter(artist => artist.weight > 0).sort((a, b) => b.weight - a.weight || a.key.localeCompare(b.key)),
     artistAffinity: affinity(all),
     versions: shares(loved.map(track => versionOf(track.title) ?? 'original')),
-    // A few tracks are too few to turn other languages down, but enough to search in theirs.
-    languages: loved.length >= 10 ? languages : null,
-    spoken: mainLanguage(languages) ?? mostOf(chosen.map(artist => artist.language).filter(Boolean)) ?? spokenLanguage(locale),
+    // A few tracks tell the main language, but not how much of the others is welcome.
+    languages: isNew ? ASSUMED_LANGUAGES[spoken] : languages,
+    spoken,
+    // The named artists lead the stream until the listener has some loved tracks.
+    leading: new Set(isNew ? chosen.flatMap(({ name }) => splitNames(name).map(nameKey)) : []),
     // One dislike lowers an artist, two switch the artist off.
     blockedArtists: new Set([...dislikes].filter(([, count]) => count >= 2).map(([key]) => key)),
   };
@@ -132,6 +137,13 @@ export const isColdStart = profile => !profile.artists.length;
 
 /** The language to search in for someone whose Telegram speaks `locale`. */
 export const spokenLanguage = locale => ({ uk: 'uk', ru: 'ru', be: 'ru', kk: 'ru' })[locale?.slice(0, 2)] ?? 'en';
+
+/** Shares of the languages for someone new, by the main one: a mild preference. */
+const ASSUMED_LANGUAGES = {
+  uk: { uk: 1, cyrillic: 1, ru: 0.2, latin: 0.2, other: 0 },
+  ru: { ru: 1, cyrillic: 1, uk: 0.2, latin: 0.2, other: 0 },
+  en: { latin: 1, uk: 0.1, ru: 0.1, cyrillic: 0.1, other: 0 },
+};
 
 function mainLanguage(languages) {
   if (!languages) return null;
@@ -145,9 +157,11 @@ function mostOf(values) {
 }
 
 /** 'uk', 'ru' or 'en': the language to search in for this listener. */
-export const searchLanguage = ({ spoken, languages }) => spoken ?? mainLanguage(languages) ?? 'en';
+export const searchLanguage = ({ spoken }) => spoken ?? 'en';
 
-export function trendingSeed(regionCode = RECOMMENDATIONS_REGION) {
+/** The music chart of the listener's part of the world. */
+export function trendingSeed(profile) {
+  const regionCode = searchLanguage(profile) === 'en' ? 'US' : RECOMMENDATIONS_REGION;
   return { sourceKey: `trending:${regionCode}`, kind: 'trending', regionCode, weight: 0.5 };
 }
 
@@ -167,7 +181,7 @@ const CURATED_QUERIES = {
 
 /** What comes after the similar tracks: songs of the favourite artists, then broad searches, then the chart. */
 export function fallbackTiers(profile) {
-  const trending = [trendingSeed()];
+  const trending = [trendingSeed(profile)];
   const groups = (seeds, size = 2) => Array.from({ length: Math.ceil(seeds.length / size) }, (_, index) => seeds.slice(index * size, (index + 1) * size));
   const curated = groups(CURATED_QUERIES[searchLanguage(profile)].map(query => ({ sourceKey: `curated:${query}`, kind: 'curated', query, weight: 0.4 })));
   if (isColdStart(profile)) return [trending, ...curated];
