@@ -16,9 +16,10 @@ const SONGS = { uk: ['Світанок і ми', 'Дорога додому', '�
 const songs = NAMES.flatMap((name, artist) => SONGS[artist < 4 ? 'uk' : artist < 8 ? 'ru' : 'en'].map((song, index) =>
   [`song${String(artist).padStart(3, '0')}000${index}`, `${name} - ${song}`, name, `PT3M${10 + index}S`]));
 const everything = [...catalog, ...songs];
+const channelIdOf = title => `UC${title.replace(/\s/g, '')}`;
 const video = ([id, title, channelTitle, duration]) => ({
   id,
-  snippet: { title, channelTitle, channelId: `UC${channelTitle.replace(/\s/g, '')}`, liveBroadcastContent: 'none' },
+  snippet: { title, channelTitle, channelId: channelIdOf(channelTitle), liveBroadcastContent: 'none' },
   contentDetails: { duration },
   status: { embeddable: true, privacyStatus: 'public' },
   statistics: { viewCount: String(10_000 * (1 + (Number(id.slice(4, 7)) || 0) ** 3)) },
@@ -44,14 +45,20 @@ export function createFakeYouTube() {
         case 'playlists':
           return respond(200, { items: [{ id: params.get('id'), snippet: { title: 'Luna demo playlist' }, contentDetails: { itemCount: fake.playlist.length }, status: { privacyStatus: 'public' } }] });
         case 'playlistItems': {
+          const listId = params.get('playlistId');
+          if (listId.startsWith('UULP')) { // the popular videos of a channel
+            const found = songs.filter(([, , channel]) => channelIdOf(channel) === `UC${listId.slice(4)}`);
+            if (!found.length) return respond(404, { error: { errors: [{ reason: 'playlistNotFound' }] } });
+            return respond(200, { items: found.map(([videoId]) => ({ contentDetails: { videoId } })) });
+          }
           if (params.get('part') === 'contentDetails') { // the automatic mix of a video
             if (!fake.similar) return respond(404, { error: { errors: [{ reason: 'playlistNotFound' }] } });
-            return respond(200, { items: fake.similar(params.get('playlistId').slice(2)).map(videoId => ({ contentDetails: { videoId } })) });
+            return respond(200, { items: fake.similar(listId.slice(2)).map(videoId => ({ contentDetails: { videoId } })) });
           }
           const start = Number(params.get('pageToken') ?? 0);
           const items = fake.playlist.slice(start, start + 50).map(id => {
             const [, title, channel] = everything.find(entry => entry[0] === id) ?? [id, `Track ${id}`, 'Luna Demo'];
-            return { id: `item-${id}`, snippet: { title, channelTitle: 'Playlist owner', videoOwnerChannelTitle: channel, videoOwnerChannelId: `UC${channel.replace(/\W/g, '')}` }, contentDetails: { videoId: id } };
+            return { id: `item-${id}`, snippet: { title, channelTitle: 'Playlist owner', videoOwnerChannelTitle: channel, videoOwnerChannelId: channelIdOf(channel) }, contentDetails: { videoId: id } };
           });
           return respond(200, { items, ...(start + 50 < fake.playlist.length ? { nextPageToken: String(start + 50) } : {}) });
         }

@@ -1,5 +1,5 @@
 import { RECOMMENDATIONS_REGION } from './config.js';
-import { artistNames, nameKey, scriptOf, versionOf } from './songs.js';
+import { artistNames, cleanChannelName, nameKey, scriptOf, splitNames, versionOf } from './songs.js';
 
 /**
  * The taste behind "My Vibe": what the listener's likes, playlists, plays,
@@ -17,6 +17,8 @@ const REPLAY_WEIGHT = 0.5;
 const FINISH_WEIGHT = 0.5;
 const SKIP_WEIGHT = -0.5;
 const DISLIKE_WEIGHT = -3;
+/** An artist the listener named, in the scale of the track weights. */
+const CHOSEN_WEIGHT = 3;
 /** An old like still counts, but half of its weight fades with this half-life. */
 const HALF_LIFE_DAYS = 180;
 const FEATURED_SHARE = 0.6;
@@ -25,10 +27,12 @@ const FEATURED_SHARE = 0.6;
 export function trackWeight(track) {
   if (track.disliked) return DISLIKE_WEIGHT;
   const saved = (track.liked ? LIKE_WEIGHT : 0) + (track.inPlaylist ? PLAYLIST_WEIGHT : 0);
+  // Skipping a song one has saved means "not now", not "not mine".
+  const skips = saved ? 0 : track.skips ?? 0;
   const replays = Math.max(0, (track.plays ?? 0) - (track.skips ?? 0) - 1);
   return saved * (0.5 + 0.5 * 2 ** (-(track.ageDays ?? 0) / HALF_LIFE_DAYS))
     + REPLAY_WEIGHT * Math.min(6, Math.log2(1 + replays))
-    + FINISH_WEIGHT * Math.min(4, track.finishes ?? 0) + SKIP_WEIGHT * Math.min(4, track.skips ?? 0);
+    + FINISH_WEIGHT * Math.min(4, track.finishes ?? 0) + SKIP_WEIGHT * Math.min(4, skips);
 }
 
 export const isFamiliar = track => track.liked || track.inPlaylist || track.finishes >= 2 || (track.plays ?? 0) - (track.skips ?? 0) >= 4;
@@ -65,9 +69,21 @@ function languageShares(tracks) {
   return { uk: uk + (clear ? cyrillic * uk / clear : cyrillic), ru: ru + (clear ? cyrillic * ru / clear : cyrillic), cyrillic: uk + ru + cyrillic, latin, other };
 }
 
-/** `tracks`: one entry per video, see loadTasteTracks in lib/my-vibe.js. */
-export function buildPreferenceProfile(tracks) {
+/** The channel with most of an artist's loved songs: the artist's own one, or a label's with two of them. */
+function homeChannel(key, channels) {
+  const own = ({ name }) => splitNames(cleanChannelName(name)).some(part => nameKey(part) === key);
+  return [...channels.values()].filter(channel => own(channel) || channel.count >= 2)
+    .sort((a, b) => own(b) - own(a) || b.count - a.count)[0]?.id ?? null;
+}
+
+/**
+ * tracks: one entry per video, see loadTasteTracks in lib/my-vibe.js
+ * chosen: the artists the listener named, see describeArtists in lib/artists.js
+ * locale: the language of the listener's Telegram, for when the tracks do not tell
+ */
+export function buildPreferenceProfile(tracks, { chosen = [], locale = null } = {}) {
   const artists = new Map();
+  const channels = new Map();
   const dislikes = new Map();
   const loved = tracks.filter(track => track.title && trackWeight(track) > 0);
 
@@ -79,18 +95,34 @@ export function buildPreferenceProfile(tracks) {
       const artist = artists.get(key) ?? { key, label: name, weight: 0 };
       artist.weight += weight * (index ? FEATURED_SHARE : 1);
       artists.set(key, artist);
+      // "- Topic" channels have no list of popular videos.
+      if (weight > 0 && track.channelId && track.channel && !/- topic$/i.test(track.channel)) {
+        const ofArtist = channels.get(key) ?? channels.set(key, new Map()).get(key);
+        const channel = ofArtist.get(track.channelId) ?? ofArtist.set(track.channelId, { id: track.channelId, name: track.channel, count: 0 }).get(track.channelId);
+        channel.count++;
+      }
       if (track.disliked && !index) dislikes.set(key, (dislikes.get(key) ?? 0) + 1);
     });
   }
 
-  const all = [...artists.values()];
+  for (const { name, channelId } of chosen) {
+    for (const part of splitNames(name)) {
+      const key = nameKey(part);
+      const artist = artists.get(key) ?? { key, label: part, weight: 0 };
+      artists.set(key, { ...artist, weight: Math.max(0, artist.weight) + CHOSEN_WEIGHT, channelId });
+    }
+  }
+
+  const all = [...artists.values()].map(artist => ({ ...artist, channelId: artist.channelId ?? homeChannel(artist.key, channels.get(artist.key) ?? new Map()) }));
+  const languages = loved.length >= 3 ? languageShares(loved) : null;
   return {
     /** The liked artists, the favourite first. */
     artists: all.filter(artist => artist.weight > 0).sort((a, b) => b.weight - a.weight || a.key.localeCompare(b.key)),
     artistAffinity: affinity(all),
     versions: shares(loved.map(track => versionOf(track.title) ?? 'original')),
-    // A few tracks say nothing about the languages someone listens to.
-    languages: loved.length >= 10 ? languageShares(loved) : null,
+    // A few tracks are too few to turn other languages down, but enough to search in theirs.
+    languages: loved.length >= 10 ? languages : null,
+    spoken: mainLanguage(languages) ?? mostOf(chosen.map(artist => artist.language).filter(Boolean)) ?? spokenLanguage(locale),
     // One dislike lowers an artist, two switch the artist off.
     blockedArtists: new Set([...dislikes].filter(([, count]) => count >= 2).map(([key]) => key)),
   };
@@ -98,11 +130,22 @@ export function buildPreferenceProfile(tracks) {
 
 export const isColdStart = profile => !profile.artists.length;
 
-/** 'uk', 'ru' or 'en': the language to search in for this listener. */
-export function searchLanguage({ languages }) {
-  if (!languages || languages.latin >= Math.max(languages.uk, languages.ru)) return 'en';
+/** The language to search in for someone whose Telegram speaks `locale`. */
+export const spokenLanguage = locale => ({ uk: 'uk', ru: 'ru', be: 'ru', kk: 'ru' })[locale?.slice(0, 2)] ?? 'en';
+
+function mainLanguage(languages) {
+  if (!languages) return null;
+  if (languages.latin >= Math.max(languages.uk, languages.ru)) return 'en';
   return languages.uk >= languages.ru ? 'uk' : 'ru';
 }
+
+function mostOf(values) {
+  const counts = shares(values);
+  return Object.keys(counts).sort((a, b) => counts[b] - counts[a])[0];
+}
+
+/** 'uk', 'ru' or 'en': the language to search in for this listener. */
+export const searchLanguage = ({ spoken, languages }) => spoken ?? mainLanguage(languages) ?? 'en';
 
 export function trendingSeed(regionCode = RECOMMENDATIONS_REGION) {
   return { sourceKey: `trending:${regionCode}`, kind: 'trending', regionCode, weight: 0.5 };
@@ -112,6 +155,9 @@ export function artistSeed(name, weight = 1) {
   return { sourceKey: `artist:${nameKey(name)}`.slice(0, 200), kind: 'artist', query: name, weight };
 }
 
+/** The most viewed songs of an artist's channel: 2 quota units against 101 for a search. */
+export const popularSeed = ({ channelId }, weight = 1) => ({ sourceKey: `popular:${channelId}`, kind: 'popular', channelId, weight });
+
 /** Broad searches for when nothing personal is left, so My Vibe never runs dry. */
 const CURATED_QUERIES = {
   uk: ['українські пісні', 'український реп', 'нова українська музика', 'український рок', 'українські хіти'],
@@ -119,12 +165,15 @@ const CURATED_QUERIES = {
   en: ['pop hits', 'indie pop', 'hip hop hits', 'dance hits', 'alternative rock', 'chill hits', 'r&b hits', 'electronic music', 'soul music', 'synthwave'],
 };
 
-/** The searches after the similar tracks: other favourite artists, then broad ones, then the chart. */
+/** What comes after the similar tracks: songs of the favourite artists, then broad searches, then the chart. */
 export function fallbackTiers(profile) {
   const trending = [trendingSeed()];
-  const pairs = seeds => Array.from({ length: Math.ceil(seeds.length / 2) }, (_, index) => seeds.slice(index * 2, index * 2 + 2));
-  const curated = pairs(CURATED_QUERIES[searchLanguage(profile)].map(query => ({ sourceKey: `curated:${query}`, kind: 'curated', query, weight: 0.4 })));
+  const groups = (seeds, size = 2) => Array.from({ length: Math.ceil(seeds.length / size) }, (_, index) => seeds.slice(index * size, (index + 1) * size));
+  const curated = groups(CURATED_QUERIES[searchLanguage(profile)].map(query => ({ sourceKey: `curated:${query}`, kind: 'curated', query, weight: 0.4 })));
   if (isColdStart(profile)) return [trending, ...curated];
-  const artists = profile.artists.slice(0, 12).map(artist => artistSeed(artist.label, 0.3 + 0.5 * profile.artistAffinity.get(artist.key)));
-  return [...pairs(artists), ...curated, trending];
+  const weight = artist => 0.3 + 0.5 * profile.artistAffinity.get(artist.key);
+  const artists = profile.artists.slice(0, 12);
+  const popular = artists.filter(artist => artist.channelId).map(artist => popularSeed(artist, weight(artist)));
+  const searched = artists.filter(artist => !artist.channelId).map(artist => artistSeed(artist.label, weight(artist)));
+  return [...groups(popular, 6), ...groups(searched), ...curated, trending];
 }

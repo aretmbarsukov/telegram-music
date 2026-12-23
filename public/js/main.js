@@ -57,7 +57,7 @@ const state = {
   favorites: [],
   recent: [],
   // start: { id, title } of the track the vibe is built around; next: ids loaded ahead of Play.
-  vibe: { settings: settings.vibe, start: null, next: [], reasons: {}, notice: '', loading: false, starting: false, fetchedAt: 0, tuning: false },
+  vibe: { settings: settings.vibe, start: null, next: [], reasons: {}, notice: '', loading: false, starting: false, fetchedAt: 0, tuning: false, picking: false, artists: null },
   search: { query: '', status: 'idle', results: [], error: '' },
   route: { name: 'home', id: null },
   connection: { status: 'loading', message: '' },
@@ -252,6 +252,7 @@ async function fetchVibe(session = []) {
     if (request !== vibeRequest) return null;
     for (const row of data.tracks) vibe.reasons[rememberTrack(row)] = row.reason;
     vibe.notice = data.notice || '';
+    vibe.coldStart = data.coldStart;
     return data.tracks.map(row => row.videoId);
   } catch (error) {
     if (request !== vibeRequest) return null;
@@ -269,6 +270,8 @@ async function preloadVibe() {
   if (!ids) return false;
   state.vibe.next = ids;
   state.vibe.fetchedAt = Date.now();
+  // Someone My Vibe knows nothing about is asked once per visit.
+  if (state.vibe.coldStart && !state.vibe.artists) void openArtists();
   return true;
 }
 
@@ -349,13 +352,14 @@ function sendSignal(videoId, signal) {
 /**
  * Tells the server how the current track ended. A skip only says something in
  * My Vibe, and only in the first half: later it is "heard enough", not "not mine".
+ * Nor does it say anything about a favourite: "saved, next one".
  */
 function sendPlaySignal(reason) {
   const id = queue.current;
   const { currentTime, duration } = state.playback;
   const progress = duration > 0 ? currentTime / duration : 0;
   const finished = reason === 'ended' || progress >= 0.8;
-  if (!id || (reason !== 'ended' && reason !== 'manual') || (!finished && (!isVibe() || progress >= 0.5))) return null;
+  if (!id || (reason !== 'ended' && reason !== 'manual') || (!finished && (!isVibe() || progress >= 0.5 || state.favorites.includes(id)))) return null;
   return sendSignal(id, finished ? 'finish' : 'skip');
 }
 
@@ -405,6 +409,42 @@ function changeVibe(settingsPatch, start = null) {
   clearTimeout(vibeSettingsTimer);
   // Several chips are often chosen in a row; only the final choice is worth a search.
   vibeSettingsTimer = setTimeout(() => { void (vibe.starting || (isVibe() && state.playback.playing) ? startVibe({ restart: true }) : preloadVibe()); }, 900);
+}
+
+/** Shows the choice of favourite artists. */
+async function openArtists() {
+  const { vibe } = state;
+  vibe.picking = true;
+  try {
+    const { groups, chosen, max } = await api('/api/recommendations/artists');
+    vibe.artists = { groups, chosen: new Set(chosen), max, saving: false };
+  } catch (error) {
+    vibe.picking = false;
+    notify(tr('vibeFailed', { message: error.message }));
+  }
+  renderWave();
+}
+
+function toggleArtist(name) {
+  const { chosen, max } = state.vibe.artists;
+  if (chosen.has(name)) chosen.delete(name);
+  else if (chosen.size < max) chosen.add(name);
+  renderWave();
+}
+
+async function saveArtists() {
+  const { vibe } = state;
+  vibe.artists.saving = true;
+  renderWave();
+  try {
+    await api('/api/recommendations/artists', { method: 'PUT', body: JSON.stringify({ artists: [...vibe.artists.chosen] }) });
+    vibe.picking = false;
+    changeVibe({});
+  } catch (error) {
+    notify(tr('vibeFailed', { message: error.message }));
+  }
+  vibe.artists.saving = false;
+  renderWave();
 }
 
 function startVibeFromTrack(id) {
@@ -1102,6 +1142,11 @@ function handleAction(button, event) {
     case 'play-vibe': event.preventDefault(); void startVibe(); break;
     case 'vibe-by-track': startVibeFromTrack(rowId); break;
     case 'vibe-tune': state.vibe.tuning = !state.vibe.tuning; renderWave(); break;
+    case 'vibe-artists':
+      if (state.vibe.picking) { state.vibe.picking = false; renderWave(); } else void openArtists();
+      break;
+    case 'vibe-artist': toggleArtist(button.dataset.artist); break;
+    case 'vibe-artists-save': void saveArtists(); break;
     case 'vibe-reset': changeVibe(cleanVibeSettings()); break;
     case 'vibe-option': {
       const { group, option } = button.dataset;
@@ -1149,9 +1194,16 @@ document.addEventListener('dblclick', event => {
 }, { signal });
 
 document.addEventListener('submit', event => {
-  if (event.target.id !== 'search-form') return;
-  event.preventDefault();
-  void runSearch($('#search-input').value);
+  if (event.target.id === 'search-form') {
+    event.preventDefault();
+    void runSearch($('#search-input').value);
+  } else if (event.target.id === 'wave-artist-form') {
+    event.preventDefault();
+    const input = event.target.querySelector('input');
+    const name = input.value.trim();
+    if (name.length >= 2 && !state.vibe.artists.chosen.has(name)) toggleArtist(name);
+    input.value = '';
+  }
 }, { signal });
 
 // Queue drag & drop reordering.

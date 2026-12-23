@@ -16,7 +16,7 @@ const LETTERS = {
 /** One key for both spellings of a name: "Гуф" and "Guf". */
 export const nameKey = name => normalizeText(name).replace(/[а-яёіїєґ]/gu, letter => LETTERS[letter] ?? letter);
 
-function cleanChannelName(channel) {
+export function cleanChannelName(channel) {
   return channel
     .replace(/\s*-\s*topic$/i, '')
     .replace(/vevo$/i, '')
@@ -27,7 +27,8 @@ function cleanChannelName(channel) {
 const cleanTitle = title => title.replace(/#[\p{L}\p{N}_]+/gu, ' ').replace(/^\s*\d{1,2}[.)]\s+/, '').trim();
 const FEATURED = /(?<![\p{L}\p{N}])(?:feat|ft|featuring)(?![\p{L}\p{N}])\.?\s*([^()[\]|]+)/iu;
 const NAME_SEPARATOR = /\s*[,&+/;]\s*|\s+[xх×]\s+|\s+(?:feat|ft|featuring)\.?\s+/iu;
-const splitNames = names => names.split(NAME_SEPARATOR).map(name => name.trim()).filter(name => normalizeText(name).length >= 2);
+/** "HammAli & Navai" is two artists. */
+export const splitNames = names => names.split(NAME_SEPARATOR).map(name => name.trim()).filter(name => normalizeText(name).length >= 2);
 
 /**
  * Every artist of a track, the main one first: "A, B - Song (feat. C)" is A, B

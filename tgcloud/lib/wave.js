@@ -113,7 +113,7 @@ export function tasteAnchors(tasteTracks, count = 40) {
     .sort((a, b) => trackWeight(b) - trackWeight(a) || a.videoId.localeCompare(b.videoId)).slice(0, count);
 }
 
-/** From this share of all lists on, a track is less a match than something YouTube shows everyone. */
+/** From this share of all lists on, a track is less a match than something YouTube shows everyone; at twice the share it hardly counts. */
 const HUB_SHARE = 0.4;
 
 /**
@@ -150,7 +150,7 @@ export function tasteMap({ anchors, lists, found, owned, profile, size = 300, pe
   const filled = anchors.filter(anchor => lists.get(anchor.videoId)?.length).length;
   for (const song of songs.values()) {
     const share = filled >= 8 ? song.lists / filled : 0;
-    song.total *= (1 - 0.7 * Math.max(0, share - HUB_SHARE) / (1 - HUB_SHARE)) * (0.6 + 0.4 * Math.min(1, (songsOf.get(song.artist).size - 1) / 3));
+    song.total *= (1 - 0.9 * Math.min(1, Math.max(0, share - HUB_SHARE) / HUB_SHARE)) * (0.6 + 0.4 * Math.min(1, (songsOf.get(song.artist).size - 1) / 3));
   }
   const top = Math.max(0, ...[...songs.values()].map(song => song.total)) || 1;
   const scored = new Map([...songs].map(([key, { candidate, artist, total, label }]) => [key, { candidate, artist, label, score: Math.sqrt(total / top) }]));

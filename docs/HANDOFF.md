@@ -22,6 +22,15 @@
 - Owner request: get the PC app through Telegram. `/pc`, the button under `/start`, `t.me/<bot>?start=pc` and "Luna для Windows" in the Mini App's sidebar (only on Windows) link to the newest published installer; `tgcloud/lib/pc-app.js` reads its name from `latest.yml`. The installer is over 50 MB, so the bot can't send the file itself. Live since 2026-12-23 (commit c7fca7f, `push` only, then `tasks/setup` with `{}` for the bot's menu).
 - Not verified: signing in through the real Telegram, how long the platform accepts the same init data, and real YouTube playback in the app.
 
+## My Vibe for everybody: named artists, cheaper lookups — 2026-12-23
+
+- Owner request: pick better tracks for people, not only for the owner. Counts per user (no titles) showed that five of six users had nothing to learn from.
+- A new listener is asked for favourite artists (up to 12; button "Виконавці" for everybody). `getVibeArtists` / `setVibeArtists`, kept in `kv` as `vibe-artists:<user id>`, no schema change. The offer with channel IDs is in `tgcloud/lib/artists.js`; Скриптонит and Кино have no ID on purpose, because their channels lack the hits. A named artist weighs more than one like, and the two biggest songs of each lead to similar ones.
+- Without enough tracks the search language comes from the named artists, then from Telegram's language, instead of English.
+- `popular:<channel id>`: the 50 most viewed videos of a channel (playlist `UULP…`, not documented by Google, checked with 51 channels) for 2 quota units instead of 101 for a search. "- Topic" channels have none. An artist with under 5 songs found that way is still searched for, at most 4 per build. Songs filed outside the Music category count when the title reads "Artist - Song" (all of YAKTAK's are).
+- Skipping a liked or saved song is no longer a signal against it: the owner likes a track and moves on.
+- Songs that turn up in most lists of similar tracks count much less: the owner skipped all of them. A song just skipped no longer leads to similar ones.
+
 ## My Vibe no longer plays in a circle — 2026-12-23
 
 - Owner report: about ten tracks went round and round. The live data showed 12 of the owner's own songs, some back after exactly nine others: most likely "Favourite" with "Russian", which left 9 songs, because only titles with ы, э, ъ or ё counted as Russian. "Happy" with "Work" left one video, a compilation.
@@ -29,6 +38,7 @@
 - Mood and activity are searched separately: the four real searches with both ("... для работы") had found 0 or 1 usable songs. An activity falls back to the mood it asks for.
 - A Cyrillic title without telling letters counts as Russian or Ukrainian according to what the listener mostly has.
 - The player's "repeat queue" is ignored in My Vibe.
+- Live since the same day with the PC sign-in of PR #21 (merge commit c64690a). Four replays of 30 tracks on the live library, "Favourite, Russian, happy, work" among them, gave 30 different tracks each. In "Favourite" about a third of them are the listener's own.
 
 ## Better track choice in My Vibe — 2026-12-23
 
