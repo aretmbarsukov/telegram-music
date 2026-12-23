@@ -1,0 +1,88 @@
+/** What a YouTube title says about a song: artists, version, language. Pure text rules. */
+
+export function normalizeText(value) {
+  return value
+    .normalize('NFKC')
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}]+/gu, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+const LETTERS = {
+  а: 'a', б: 'b', в: 'v', г: 'g', ґ: 'g', д: 'd', е: 'e', ё: 'e', є: 'e', ж: 'zh', з: 'z', и: 'i', і: 'i', ї: 'i', й: 'i', к: 'k', л: 'l', м: 'm',
+  н: 'n', о: 'o', п: 'p', р: 'r', с: 's', т: 't', у: 'u', ф: 'f', х: 'h', ц: 'c', ч: 'ch', ш: 'sh', щ: 'sch', ъ: '', ы: 'y', ь: '', э: 'e', ю: 'iu', я: 'ia',
+};
+/** One key for both spellings of a name: "Гуф" and "Guf". */
+export const nameKey = name => normalizeText(name).replace(/[а-яёіїєґ]/gu, letter => LETTERS[letter] ?? letter);
+
+function cleanChannelName(channel) {
+  return channel
+    .replace(/\s*-\s*topic$/i, '')
+    .replace(/vevo$/i, '')
+    .replace(/\s+(official|music|tv)$/i, '')
+    .trim();
+}
+
+const cleanTitle = title => title.replace(/#[\p{L}\p{N}_]+/gu, ' ').replace(/^\s*\d{1,2}[.)]\s+/, '').trim();
+const FEATURED = /(?<![\p{L}\p{N}])(?:feat|ft|featuring)(?![\p{L}\p{N}])\.?\s*([^()[\]|]+)/iu;
+const NAME_SEPARATOR = /\s*[,&+/;]\s*|\s+[xх×]\s+|\s+(?:feat|ft|featuring)\.?\s+/iu;
+const splitNames = names => names.split(NAME_SEPARATOR).map(name => name.trim()).filter(name => normalizeText(name).length >= 2);
+
+/**
+ * Every artist of a track, the main one first: "A, B - Song (feat. C)" is A, B
+ * and C. Without "Artist - Song" in the title it is the channel, minus its
+ * "- Topic"/"VEVO" decorations.
+ */
+export function artistNames({ title, channel }) {
+  const text = cleanTitle(title ?? '');
+  const before = /^(.{2,80}?)\s+[-–—|]\s+.+$/u.exec(text)?.[1];
+  const names = splitNames(before ?? '');
+  if (!names.length && channel) names.push(...splitNames(cleanChannelName(channel)).slice(0, 1));
+  names.push(...splitNames(FEATURED.exec(text)?.[1].split(/\s+[-–—]\s+/)[0] ?? ''));
+  return names.filter((name, index) => names.findIndex(other => nameKey(other) === nameKey(name)) === index);
+}
+
+export const artistKeys = track => artistNames(track).map(nameKey);
+
+/** Words that name an upload or a version of a song, not the song. */
+const VERSION_WORDS = new Set([
+  'official', 'video', 'videoclip', 'music', 'audio', 'lyrics', 'lyric', 'visualizer', 'visualiser', 'clip', 'mood', 'mv', 'hd', 'hq', '4k', 'uhd',
+  'remix', 'rmx', 'edit', 'version', 'remaster', 'remastered', 'slowed', 'reverb', 'sped', 'speed', 'up', 'nightcore', 'live', 'acoustic', 'cover', 'explicit',
+  'премьера', 'прем', 'єра', 'премєра', 'клип', 'клипа', 'кліп', 'кліпу', 'кліпа', 'текст', 'аудио', 'аудіо', 'видео', 'відео', 'официальный', 'офіційний', 'официальное', 'офіційне',
+  'ремикс', 'ремікс', 'кавер', 'песни', 'пісні', 'трека', 'треку',
+]);
+
+/**
+ * The same song for every upload of it: "Artist - Song (Official Video)" and
+ * "Artist - Song [Lyrics]" share a key, so the stream does not play both.
+ */
+export function songKey(track) {
+  const title = cleanTitle(track.title ?? '').replace(/\([^)]*\)|\[[^\]]*\]|【[^】]*】/g, ' ').split(/\s+\|+\s+|\s+\/\/\s+/)[0].trim();
+  const song = (/^.{2,80}?\s+[-–—]\s+(.+)$/u.exec(title)?.[1] ?? title).replace(FEATURED, ' ');
+  const words = normalizeText(song).split(' ').filter(word => word && !VERSION_WORDS.has(word) && !/^(?:19|20)\d\d$/.test(word));
+  return `${artistKeys(track)[0] ?? ''}|${words.join(' ') || normalizeText(track.title ?? '')}`;
+}
+
+const VERSIONS = {
+  edit: /nightcore|sped[\s-]*up|speed[\s-]*up|slowed|reverb|bass\s*boost/iu,
+  cover: /(?<!\p{L})(?:cover|кавер)(?!\p{L})/iu,
+  live: /(?<!\p{L})(?:live|concert|концерт\p{L}*|наживо|вживую)(?!\p{L})/iu,
+  remix: /remix|ремикс|ремікс|mash-?up|мэшап|мешап|bootleg/iu,
+};
+
+/** 'edit', 'cover', 'live', 'remix', or null for the song as it was released. */
+export const versionOf = title => Object.keys(VERSIONS).find(kind => VERSIONS[kind].test(title ?? '')) ?? null;
+
+/** What nobody expects in a stream of songs. */
+const NOT_A_SONG = /(?<!\p{L})(?:karaoke|караоке|минусовка|мінусовка|8d|type\s*beat|loop(?:ed)?|\d+\s*(?:hours?|часа?|часов|годин[аи]?)|non-?stop|megamix|mixtape|playlist|сборник|збірка|teaser|trailer|тизер|трейлер|snippet|сниппет|сніпет|сериал|серіал|tutorial|behind the scenes|how to play|(?:best|top|greatest) (?:songs|hits)|greatest hits|лучшие песни|кращі пісні)(?!\p{L})/iu;
+export const isSong = title => !NOT_A_SONG.test(title ?? '');
+
+/** The language of a title, as far as its letters tell. */
+export function scriptOf(track) {
+  const text = `${track.title ?? ''} ${track.channel ?? ''}`;
+  if (/[^\P{L}\p{Script=Latin}\p{Script=Cyrillic}]|[әғқңөұүһҳҷӣӯ]/iu.test(text)) return 'other';
+  if (/[іїєґ]/iu.test(text)) return 'uk';
+  if (/[ыэъё]/iu.test(text)) return 'ru';
+  return /\p{Script=Cyrillic}/u.test(text) ? 'cyrillic' : 'latin';
+}

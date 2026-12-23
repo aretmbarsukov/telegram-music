@@ -1,4 +1,5 @@
-import { artistKey, normalizeText, titleKeywords, trackWeight } from './recommendations.js';
+import { isFamiliar, searchLanguage, trackWeight } from './recommendations.js';
+import { artistKeys, isSong, scriptOf, songKey, versionOf } from './songs.js';
 
 /**
  * My Vibe, the endless stream: which seeds to look at and which tracks play
@@ -18,6 +19,14 @@ export function cleanSettings(input) {
   return Object.fromEntries(Object.entries(SETTINGS).map(([name, options]) => [name, options.includes(input?.[name]) ? input[name] : null]));
 }
 
+/** 0 for up to 10 thousand views, 1 for a billion. */
+const popularity = views => Math.min(1, Math.max(0, (Math.log10(Math.max(1, views ?? 0)) - 4) / 5));
+
+const fromCandidate = candidate => ({
+  videoId: candidate.youtubeVideoId, title: candidate.title, channel: candidate.artist, channelId: candidate.channelId,
+  thumbnail: candidate.thumbnailUrl, duration: candidate.duration, views: candidate.views, genres: candidate.genres,
+});
+
 // ---------- seeds ----------
 
 const WORDS = {
@@ -34,14 +43,34 @@ const WORDS = {
     energetic: 'энергичные', happy: 'весёлые', calm: 'спокойные', sad: 'грустные',
   },
 };
-const NOUN = { uk: 'українські пісні', ru: 'русские песни', instrumental: 'instrumental music' };
+const NOUNS = {
+  en: { any: 'songs', Hip_hop_music: 'rap songs', Rock_music: 'rock songs', Electronic_music: 'electronic music' },
+  uk: { any: 'українські пісні', Hip_hop_music: 'український реп', Rock_music: 'український рок', Electronic_music: 'українська електронна музика' },
+  ru: { any: 'русские песни', Hip_hop_music: 'русский рэп', Rock_music: 'русский рок', Electronic_music: 'русская электронная музыка' },
+};
 
-/** The search behind the chosen activity, mood and language, or null when none is chosen. */
-export function topicSeed({ activity, mood, language }) {
-  if (!activity && !mood && !language) return null;
-  const words = WORDS[language] ?? WORDS.en;
-  const query = [words[mood], NOUN[language] ?? 'songs', words[activity]].filter(Boolean).join(' ');
-  return { sourceKey: `topic:${normalizeText(query)}`, kind: 'topic', query, weight: 1 };
+/** The genre at least 40 % of the loved tracks share, or 'any'. */
+const mainGenre = genres => Object.keys(genres ?? {}).find(genre => genres[genre] >= 0.4 && NOUNS.en[genre]) ?? 'any';
+
+/**
+ * The searches behind the chosen activity, mood and language, in the
+ * listener's own language and genre: first everything at once, then, for when
+ * YouTube finds too little, one wish at a time and without the genre.
+ */
+export function topicTiers({ activity, mood, language }, profile, genres) {
+  if (!activity && !mood && !language) return [];
+  const spoken = language === 'uk' || language === 'ru' ? language : language ? 'en' : searchLanguage(profile);
+  const words = WORDS[spoken];
+  const noun = genre => (language === 'instrumental' ? 'instrumental music' : NOUNS[spoken][genre]);
+  const seed = (parts, weight, short = true) => {
+    const query = parts.filter(Boolean).join(' ');
+    return { sourceKey: `mood:${short ? 'short:' : ''}${query}`, kind: 'topic', query, short, weight };
+  };
+  const genre = mainGenre(genres);
+  const tiers = [[seed([words[mood], noun(genre), words[activity]], 1)]];
+  if (activity && mood) tiers.push([seed([words[mood], noun(genre)], 0.8), seed([noun(genre), words[activity]], 0.8)]);
+  tiers.push([seed([words[mood], noun('any'), words[activity]], 0.6, false)]);
+  return tiers;
 }
 
 /** Tracks similar to a video. `label` names it in the reason shown to the listener. */
@@ -63,6 +92,70 @@ export function dailyAnchors(tasteTracks, day, count = 4) {
     .sort((a, b) => b.order - a.order)
     .slice(0, count)
     .map(({ track }) => track);
+}
+
+// ---------- the taste map ----------
+
+/** The loved tracks whose similar tracks make up the taste map, the most loved first. */
+export function tasteAnchors(tasteTracks, count = 40) {
+  return tasteTracks.filter(track => track.title && isSong(track.title) && trackWeight(track) > 0)
+    .sort((a, b) => trackWeight(b) - trackWeight(a) || a.videoId.localeCompare(b.videoId)).slice(0, count);
+}
+
+/** From this share of all lists on, a track is less a match than something YouTube shows everyone. */
+const HUB_SHARE = 0.4;
+
+/**
+ * What is close to the loved tracks. YouTube's lists of similar tracks are half
+ * noise: the same evergreens turn up after any song. So a song counts for more
+ * when several lists have it, when they have other songs of the artist too, and
+ * for less when nearly every list has it.
+ *
+ * lists: anchor id -> candidates; found: candidates of searches for the
+ * favourite artists; owned: keys of the songs the listener has. Returns
+ * candidates with a `score` from 0 to 1 and the anchor's title, the best first.
+ */
+export function tasteMap({ anchors, lists, found, owned, profile, size = 300, perArtist = 8 }) {
+  const songs = new Map();
+  const songsOf = new Map();
+  const usable = candidate => isSong(candidate.title) && !owned.has(songKey(fromCandidate(candidate)));
+  for (const anchor of anchors) {
+    const weight = Math.sqrt(trackWeight(anchor));
+    const seen = new Set();
+    for (const candidate of (lists.get(anchor.videoId) ?? []).filter(usable)) {
+      const track = fromCandidate(candidate);
+      const key = songKey(track);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const [artist] = artistKeys(track);
+      songsOf.set(artist, (songsOf.get(artist) ?? new Set()).add(key));
+      const value = weight * (1 - candidate.position / 100);
+      const song = songs.get(key) ?? songs.set(key, { candidate, artist, total: 0, best: 0, lists: 0 }).get(key);
+      song.total += value;
+      song.lists++;
+      if (value > song.best) Object.assign(song, { best: value, label: anchor.title });
+    }
+  }
+  const filled = anchors.filter(anchor => lists.get(anchor.videoId)?.length).length;
+  for (const song of songs.values()) {
+    const share = filled >= 8 ? song.lists / filled : 0;
+    song.total *= (1 - 0.7 * Math.max(0, share - HUB_SHARE) / (1 - HUB_SHARE)) * (0.6 + 0.4 * Math.min(1, (songsOf.get(song.artist).size - 1) / 3));
+  }
+  const top = Math.max(0, ...[...songs.values()].map(song => song.total)) || 1;
+  const scored = new Map([...songs].map(([key, { candidate, artist, total, label }]) => [key, { candidate, artist, label, score: Math.sqrt(total / top) }]));
+  for (const candidate of found.filter(usable)) {
+    const track = fromCandidate(candidate);
+    const key = songKey(track);
+    const [artist] = artistKeys(track);
+    const score = Math.max(0, ...artistKeys(track).map(name => profile.artistAffinity.get(name) ?? 0)) * (0.8 - candidate.position / 100);
+    if (score > (scored.get(key)?.score ?? 0)) scored.set(key, { candidate, artist, score });
+  }
+
+  const perName = new Map();
+  return [...scored.values()].sort((a, b) => b.score - a.score).filter(({ artist }) => {
+    perName.set(artist, (perName.get(artist) ?? 0) + 1);
+    return perName.get(artist) <= perArtist;
+  }).slice(0, size).map(({ candidate, label, score }) => ({ ...candidate, ...(label ? { label } : {}), score: Math.round(score * 1000) / 1000 }));
 }
 
 // ---------- language ----------
@@ -95,8 +188,11 @@ const TRACK_GAP = 100;
 /** An artist played more often than this is not "unfamiliar" any more. */
 const KNOWN_ARTIST_PLAYS = 5;
 
+/** A genre or version with this share of the loved tracks is a usual one. A language needs more: a few foreign songs do not ask for a foreign stream. */
+const USUAL_SHARE = 0.15;
+const USUAL_LANGUAGE = 0.35;
+
 const originOf = seed => (seed.kind === 'topic' ? 'topic' : seed.topic ? 'similar' : null);
-const popularity = views => Math.min(1, Math.max(0, (Math.log10(Math.max(1, views ?? 0)) - 4) / 5));
 const cap = (value, max) => Math.min(max, Math.max(-max, value));
 
 /** Seeds whose tracks were skipped in this session fade, seeds of liked ones grow. */
@@ -112,101 +208,126 @@ function sessionSeedWeights(candidates, session, taste) {
 }
 
 function reasonFor(entry, profile) {
-  if (entry.familiar) return entry.taste.liked ? 'З улюбленого' : 'З твоєї музики';
+  if (entry.familiar) return entry.taste?.liked ? 'З улюбленого' : 'З твоєї музики';
   if (entry.seed?.kind === 'topic') return 'Під твої налаштування';
-  if (entry.seed?.kind === 'similar' && entry.seed.label) return `Схоже на «${entry.seed.label.slice(0, 80)}»`;
-  const artist = profile.artists.find(feature => feature.key === entry.artist);
+  const label = entry.seed?.kind === 'similar' ? entry.seed.label : entry.label;
+  if (label) return `Схоже на «${label.slice(0, 80)}»`;
+  const artist = profile.artists.find(feature => feature.key === entry.artists[0]);
   if (artist) return `Бо ти слухаєш ${artist.label}`;
   return entry.seed?.kind === 'trending' ? 'Популярне зараз' : 'Нове для тебе';
 }
 
+/** 0 for what the listener often has, down to -1 for what the listener has nothing of. */
+const fit = (share, usual = USUAL_SHARE) => Math.min(1, share / usual) - 1;
+
+/** `genres`: the share of every genre among the loved tracks; a song may have several. */
+const genreFit = (own, genres) => (own?.length && genres ? fit(Math.max(...own.map(genre => genres[genre] ?? 0))) : 0);
+
+
 /**
- * The scored pool.
+ * The scored pool, one entry per song.
  *
  * candidates: rows of the seeds (see toCandidate in lib/my-vibe.js)
  * tasteTracks: everything the listener liked, saved, finished, skipped or disliked
+ * map, genres: the listener's taste map (see tasteMap) and genres, empty until they are built
  * history: [{ videoId, title, channel, plays }], the last played first
  * session: video ids already played in this run, oldest first
  * strict: only tracks of the seeds fit (a mood, an activity or a start track is
  *   chosen, and nothing says whether a track from the library matches it)
  */
-export function buildPool({ candidates, seeds, tasteTracks, profile, history, session, settings, strict, random = Math.random }) {
+export function buildPool({ candidates, seeds, tasteTracks, map = [], genres = null, profile, history, session, settings, strict, random = Math.random }) {
   const taste = new Map(tasteTracks.map(track => [track.videoId, track]));
-  const played = new Set(session);
-  const factors = sessionSeedWeights(candidates, played, taste);
+  const factors = sessionSeedWeights(candidates, new Set(session), taste);
   const seedByKey = new Map(seeds.map(seed => [seed.sourceKey, seed]));
+  const owned = new Map();
+  const dislikedSongs = new Set();
+  const skippedSongs = new Set();
+  for (const track of tasteTracks) {
+    if (!track.title) continue;
+    const key = songKey(track);
+    if (track.disliked) dislikedSongs.add(key);
+    else if (isFamiliar(track)) owned.set(key, track);
+    else if (track.skips > track.finishes) skippedSongs.add(key);
+  }
   const plays = new Map();
-  for (const track of history) plays.set(artistKey(track), (plays.get(artistKey(track)) ?? 0) + track.plays);
-  const heard = new Set(history.map(track => track.videoId));
-  const isFamiliar = track => Boolean(track && (track.liked || track.inPlaylist || track.finishes >= 2));
+  const lastPlayed = new Map();
+  history.forEach((track, index) => {
+    const [artist] = artistKeys(track);
+    plays.set(artist, (plays.get(artist) ?? 0) + track.plays);
+    if (!lastPlayed.has(songKey(track))) lastPlayed.set(songKey(track), index);
+  });
 
   const pool = new Map();
+  const add = (track, details) => {
+    const key = songKey(track);
+    if (!pool.has(key)) pool.set(key, { track, key, seed: null, base: 0, near: 0, origin: null, ...details });
+    return pool.get(key);
+  };
+  // The listener's own upload of a song goes first, so it wins over a stranger's.
+  if (!strict || settings.character === 'favorite') {
+    for (const [, track] of owned) if (track.available) add(track, { base: 0.2 });
+  }
   for (const candidate of candidates) {
     const seed = seedByKey.get(candidate.sourceKey);
-    if (!seed) continue;
+    if (!seed || !isSong(candidate.title)) continue;
     const value = seed.weight * (factors.get(candidate.sourceKey) ?? 1) * (1 - Math.min(candidate.position, 49) / 100);
-    const entry = pool.get(candidate.youtubeVideoId);
-    if (entry) {
-      // Several seeds agree on the track.
-      if (value > entry.base) Object.assign(entry, { base: value, seed });
-      entry.agree += 0.2;
-      if (entry.origin !== 'topic') entry.origin = originOf(seed) ?? entry.origin;
-      continue;
-    }
-    pool.set(candidate.youtubeVideoId, {
-      track: {
-        videoId: candidate.youtubeVideoId, title: candidate.title, channel: candidate.artist, channelId: candidate.channelId,
-        thumbnail: candidate.thumbnailUrl, duration: candidate.duration, views: candidate.views,
-      },
-      seed, base: value, agree: 0, origin: originOf(seed),
-    });
+    const entry = add(fromCandidate(candidate));
+    // Seeds that agree on a song add up, each next one a little less.
+    entry.base = Math.max(entry.base, value) + 0.3 * Math.min(entry.base, value);
+    if (!entry.seed || value > entry.best) Object.assign(entry, { best: value, seed });
+    if (entry.origin !== 'topic') entry.origin = originOf(seed) ?? entry.origin;
   }
-  if (!strict || settings.character === 'favorite') {
-    for (const track of tasteTracks) {
-      if (!isFamiliar(track) || !track.title || !track.available || pool.has(track.videoId)) continue;
-      pool.set(track.videoId, { track, seed: null, base: 0.3, agree: 0, origin: null });
-    }
+  for (const candidate of map) {
+    const key = songKey({ title: candidate.title, channel: candidate.artist });
+    if (strict && !pool.has(key)) continue;
+    Object.assign(add(fromCandidate(candidate)), { near: candidate.score, label: candidate.label });
   }
 
   const entries = [];
   for (const entry of pool.values()) {
-    const { track } = entry;
-    entry.taste = taste.get(track.videoId);
-    entry.artist = artistKey(track);
-    entry.familiar = isFamiliar(entry.taste);
-    if (entry.taste?.disliked || profile.blockedArtists.has(entry.artist)) continue;
+    const { track, key } = entry;
+    entry.taste = owned.get(key) ?? taste.get(track.videoId);
+    entry.artists = artistKeys(track);
+    entry.familiar = owned.has(key);
+    if (dislikedSongs.has(key) || entry.taste?.disliked || entry.artists.some(artist => profile.blockedArtists.has(artist))) continue;
     if (!fitsLanguage(track, settings.language, entry.origin)) continue;
     if (settings.character === 'favorite' && !entry.familiar) continue;
-    if (settings.character === 'unfamiliar' && (entry.familiar || heard.has(track.videoId) || (plays.get(entry.artist) ?? 0) > KNOWN_ARTIST_PLAYS)) continue;
+    if (settings.character === 'unfamiliar' && (entry.familiar || lastPlayed.has(key) || (plays.get(entry.artists[0]) ?? 0) > KNOWN_ARTIST_PLAYS)) continue;
 
-    let keywords = 0;
-    for (const token of titleKeywords(track.title, [entry.artist])) keywords += profile.keywordAffinity.get(token) ?? 0;
-    entry.score = entry.base + entry.agree
-      + 1.2 * (profile.artistAffinity.get(entry.artist) ?? 0)
-      + 0.5 * (profile.channelAffinity.get(track.channelId) ?? 0)
-      + 0.3 * cap(keywords, 2)
-      + (entry.familiar ? 0.2 * cap(trackWeight(entry.taste), 5) : 0)
-      + (settings.character === 'popular' ? 3 : settings.character === 'unfamiliar' ? 0 : 0.3) * popularity(track.views)
-      + 0.4 * random();
-    entry.skipped = (entry.taste?.skips ?? 0) > (entry.taste?.finishes ?? 0) && !entry.taste.liked;
+    const [main, ...others] = entry.artists.map(artist => profile.artistAffinity.get(artist) ?? 0);
+    const version = versionOf(track.title);
+    entry.score = entry.base + 1.2 * entry.near
+      + 0.8 * (main ?? 0) + 0.3 * Math.max(0, ...others)
+      // Among the loved tracks, those not heard for a while go first.
+      + (entry.familiar ? 0.2 * cap(trackWeight(entry.taste), 4) + 0.4 * Math.min(1, (lastPlayed.get(key) ?? 300) / 300) : 0)
+      + (settings.character === 'popular' ? 3 : settings.character === 'unfamiliar' ? 0 : 0.1) * popularity(track.views)
+      + (entry.familiar ? 0 : 0.5 * genreFit(track.genres, genres))
+      // The language of a known artist is fine, whatever the title looks like.
+      + (entry.familiar || settings.language || main > 0 || !profile.languages ? 0 : 1.5 * fit(profile.languages[scriptOf(track)], USUAL_LANGUAGE))
+      + (entry.familiar || !version ? 0 : 0.7 * fit(profile.versions[version] ?? 0))
+      + 0.25 * random();
+    entry.skipped = !entry.familiar && skippedSongs.has(key);
+    entry.direction = entry.seed?.sourceKey ?? entry.label ?? null;
     entry.reason = reasonFor(entry, profile);
     entries.push(entry);
   }
   return entries.sort((a, b) => b.score - a.score);
 }
 
-/** The artists played last, the latest first. */
-function recentArtists(pool, history, session) {
-  const known = new Map([...pool.map(entry => [entry.track.videoId, entry.artist]), ...history.map(track => [track.videoId, artistKey(track)])]);
-  const videos = [...new Set([...[...session].reverse(), ...history.map(track => track.videoId)])];
-  return videos.map(id => known.get(id)).filter(Boolean).slice(0, ARTIST_GAP);
+/** Songs and artists played last, the latest first. */
+function recentPlays(pool, history, session) {
+  const known = new Map(history.map(track => [track.videoId, { key: songKey(track), artists: artistKeys(track) }]));
+  for (const { track, key, artists } of pool) known.set(track.videoId, { key, artists });
+  const videos = new Set([...[...session].reverse(), ...history.slice(0, TRACK_GAP).map(track => track.videoId)]);
+  return [...videos].map(id => known.get(id) ?? { key: id, artists: [] });
 }
 
 /** Artists that could play right now without repeating anything: is the pool rich enough? */
 export function freshArtists(pool, history, session) {
-  const recent = new Set([...session, ...history.slice(0, TRACK_GAP).map(track => track.videoId)]);
-  const artists = new Set(recentArtists(pool, history, session));
-  return new Set(pool.filter(entry => !recent.has(entry.track.videoId) && !entry.skipped && !artists.has(entry.artist)).map(entry => entry.artist)).size;
+  const recent = recentPlays(pool, history, session);
+  const songs = new Set(recent.map(({ key }) => key));
+  const artists = new Set(recent.slice(0, ARTIST_GAP).flatMap(play => play.artists));
+  return new Set(pool.filter(entry => !songs.has(entry.key) && !entry.skipped && !artists.has(entry.artists[0])).map(entry => entry.artists[0])).size;
 }
 
 /**
@@ -215,33 +336,35 @@ export function freshArtists(pool, history, session) {
  * pool has anything the listener did not dislike.
  */
 export function pickNext(pool, { history, session, settings, limit }) {
-  const artists = recentArtists(pool, history, session);
-  const recentVideos = new Set(history.slice(0, TRACK_GAP).map(track => track.videoId));
-  const played = new Set(session);
-  const order = [...session];
+  const recent = recentPlays(pool, history, session);
+  const inSession = new Set(recent.slice(0, new Set(session).size).map(({ key }) => key));
+  const heard = new Set(recent.map(({ key }) => key));
   const picked = [];
   const repeatGap = Math.min(10, pool.length - 1);
   const levels = [
-    { gap: ARTIST_GAP, allows: entry => !played.has(entry.track.videoId) && !recentVideos.has(entry.track.videoId) && !entry.skipped },
-    { gap: 5, allows: entry => !played.has(entry.track.videoId) && !recentVideos.has(entry.track.videoId) && !entry.skipped },
-    { gap: 1, allows: entry => !played.has(entry.track.videoId) && !entry.skipped },
-    { gap: 0, allows: entry => !order.slice(Math.max(0, order.length - repeatGap)).includes(entry.track.videoId) },
+    { gap: ARTIST_GAP, allows: entry => !heard.has(entry.key) && !entry.skipped },
+    { gap: 5, allows: entry => !heard.has(entry.key) && !entry.skipped },
+    { gap: 1, allows: entry => !inSession.has(entry.key) && !entry.skipped },
+    { gap: 0, allows: entry => !recent.slice(0, repeatGap).some(({ key }) => key === entry.key) },
   ];
+  // Three tracks in a row from one direction sound like one long song.
+  const value = entry => entry.score - 0.35 * picked.slice(-3).filter(({ direction }) => direction && direction === entry.direction).length;
+  const best = entries => entries.reduce((top, entry) => (!top || value(entry) > value(top) ? entry : top), undefined);
 
   while (picked.length < limit) {
     const wantFamiliar = !settings.character && (session.length + picked.length) % FAMILIAR_EVERY === FAMILIAR_EVERY - 1;
     let choice;
     for (const { gap, allows } of levels) {
-      const near = new Set(artists.slice(0, gap));
-      const fitting = pool.filter(entry => allows(entry) && !picked.includes(entry) && !(entry.artist && near.has(entry.artist)));
-      choice = (settings.character ? null : fitting.find(entry => entry.familiar === wantFamiliar)) ?? fitting[0];
+      const near = new Set(recent.slice(0, gap).flatMap(({ artists }) => artists));
+      const fitting = pool.filter(entry => allows(entry) && !picked.includes(entry) && !entry.artists.some(artist => near.has(artist)));
+      choice = (settings.character ? undefined : best(fitting.filter(entry => entry.familiar === wantFamiliar))) ?? best(fitting);
       if (choice) break;
     }
     if (!choice) break;
     picked.push(choice);
-    played.add(choice.track.videoId);
-    order.push(choice.track.videoId);
-    artists.unshift(choice.artist);
+    heard.add(choice.key);
+    inSession.add(choice.key);
+    recent.unshift(choice);
   }
   return picked.map(({ track, reason, familiar }) => ({
     videoId: track.videoId,

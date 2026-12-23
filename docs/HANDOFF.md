@@ -11,6 +11,16 @@
 - Verified: `npm test`, lint, and the Mini App in headless Chromium against `npm run tg:dev`. The local SDK stand-in is drizzle-orm over node:sqlite. Live on @lunaa_musicbot since 2026-12-22 (Render suspended, library copied from Neon); the bot chat and playback in Telegram are still for the owner to confirm.
 - YouTube mixes (`RD…`) are endless and made a sync run out of time, so they take the first 50 tracks and sync once a day.
 
+## Better track choice in My Vibe — 2026-12-23
+
+- Owner request: choose tracks for My Vibe even better. Read-only data of the live bot showed why it was weak: an automatic YouTube mix (`RD…`) among the playlists counted as the listener's own taste, "MACAN, ALBLAK 52" was a third artist, "Гуф" and "Guf" were two, several favourites had no title, and YouTube's lists of similar tracks repeat the same evergreens after any song.
+- `tgcloud/lib/songs.js` reads titles: all artists of a track, both spellings of a name, one key for every upload of a song, versions (remix, slowed, cover, live) and the language. The stream never plays two uploads of one song.
+- Taste map: the task `buildTaste`, queued by My Vibe once a day per listener, looks up what is similar to the 40 most loved tracks and searches for the 6 favourite artists, then ranks the songs (`tasteMap` in `wave.js`). It is kept as `taste:<user id>` in `recommendation_seeds`; there is no schema change. The first build costs up to about 700 quota units over three runs, a repeat within a week a few units.
+- Scoring also uses the languages, genres (`topicDetails` of the YouTube API) and versions the listener has. Automatic mixes do not count; frequent plays do. Old likes fade to a half.
+- Mood and activity are searched in the listener's language and genre, for songs under 4 minutes; two of the first four such searches had found nothing usable.
+- A skip in the second half of a track is no longer a signal against it.
+- `scripts/preview-vibe.js` shows what My Vibe would play on the live data without deploying or storing anything.
+
 ## My Vibe as an endless personal stream — 2026-12-22
 
 - Owner request: make "My Vibe" pick music the way Yandex Music's "Моя волна" does. The behaviour is modelled on Yandex's public articles (habr.com/ru/companies/yandex/articles/845680); their catalogue, models, name and artwork are not used.

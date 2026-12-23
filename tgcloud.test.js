@@ -258,7 +258,7 @@ test('My Vibe follows the settings: language, character, mood and a start track'
   const calm = await page({ settings: { mood: 'calm', activity: 'sleep' } });
   assert.equal(calm.tracks.length, 10);
   assert.equal(youtube.calls.filter(path => path === 'search').length, 1);
-  assert.ok((await db.select().from(schema.recommendationSeeds).all()).some(row => row.sourceKey === 'topic:calm songs sleep'));
+  assert.ok((await db.select().from(schema.recommendationSeeds).all()).some(row => row.sourceKey === 'mood:short:calm songs sleep'));
 
   const similar = await page({ trackId: 'song0150000' });
   assert.ok(similar.tracks.length === 10 && !ids(similar).includes('song0150000'));
@@ -269,6 +269,58 @@ test('My Vibe without a library plays the chart', async () => {
   const page = await call('getMyVibe');
   assert.ok(page.coldStart && page.tracks.length && page.notice);
   assert.ok((await listen(12, { react: () => 'skip' })).length === 12, 'skipping everything never stops the stream');
+});
+
+test('titles tell the artists, the song and the language', async () => {
+  const { artistKeys, isSong, scriptOf, songKey, versionOf } = await import('./tgcloud/lib/songs.js');
+  assert.deepEqual(artistKeys({ title: 'MACAN, ALBLAK 52 - FLAGMAN', channel: 'GOLDEN SOUND' }), ['macan', 'alblak 52']);
+  assert.deepEqual(artistKeys({ title: 'Guf feat. Баста - Только Сегодня (slowed + reverb)' }), ['guf', 'basta']);
+  assert.deepEqual(artistKeys({ title: 'Гуф - Письмо домой' }), ['guf'], 'both spellings are one artist');
+  assert.deepEqual(artistKeys({ title: '8. Jah Khalib - Колыбельная' }), ['jah khalib']);
+  assert.deepEqual(artistKeys({ title: 'Топит', channel: 'ANNA ASTI - Topic' }), ['anna asti']);
+  const same = ['Баста ft. Гуф - Как есть (slowed by kirman)', 'Баста - Как есть [Official Video]', 'БАСТА — Как есть (feat. Гуф) | Премьера 2026'];
+  assert.equal(new Set(same.map(title => songKey({ title }))).size, 1);
+  assert.notEqual(songKey({ title: 'Баста - Урбан' }), songKey({ title: same[0] }));
+  assert.deepEqual(['Осень (Remix)', 'Song (slowed + reverb)', 'Alive'].map(versionOf), ['remix', 'edit', null]);
+  assert.deepEqual(['Song (Karaoke)', '3 часа музыки', 'Echo Sax End [Looped]', 'Playlist'].map(isSong), [false, false, false, false]);
+  assert.ok(isSong('плейлист твоего старшего брата') && isSong('Часы'));
+  assert.deepEqual(['Їхній голос', 'Ты и дождь', 'Осень', 'Ұнайды', 'Տարիներ', 'Dernière Danse'].map(title => scriptOf({ title })), ['uk', 'ru', 'cyrillic', 'other', 'other', 'latin']);
+});
+
+test('the taste map ranks what fits many loved tracks over what YouTube shows everyone', async () => {
+  const { tasteMap } = await import('./tgcloud/lib/wave.js');
+  const { buildPreferenceProfile } = await import('./tgcloud/lib/recommendations.js');
+  const anchors = Array.from({ length: 10 }, (_, index) => ({ videoId: `a${index}`, title: `Мой ${index} - Песня`, liked: true }));
+  const row = (title, position) => ({ youtubeVideoId: title, title, artist: null, position });
+  const lists = new Map(anchors.map((anchor, index) => [anchor.videoId, [
+    row('Sting - Evergreen', 0),
+    ...(index < 4 ? [row('Близкий - Первая', 5), row('Близкий - Вторая', 6)] : []),
+    row(`Случайный ${index} - Раз`, 10),
+    row('Мой 1 - Песня (Lyrics)', 11),
+  ]]));
+  const map = tasteMap({ anchors, lists, found: [row('Мой 2 - Другая', 0)], owned: new Set(['moi 1|песня']), profile: buildPreferenceProfile(anchors) });
+  const place = title => map.findIndex(song => song.title === title);
+  assert.ok(place('Близкий - Первая') < place('Sting - Evergreen'));
+  assert.ok(place('Мой 2 - Другая') >= 0 && place('Мой 1 - Песня (Lyrics)') === -1, 'songs of loved artists, but not the ones already there');
+});
+
+test('My Vibe learns a taste map in the background, and a YouTube mix is not the taste', async () => {
+  for (const id of ['song0000000', 'song0010000', 'song0020000']) await love(id);
+  youtube.playlist = ['song0300000', 'song0310000'];
+  await call('importPlaylist', { url: 'https://www.youtube.com/watch?v=song0300000&list=RDsong0300000' });
+  await call('getMyVibe');
+  assert.deepEqual(local.queue.map(entry => entry.name), ['buildTaste']);
+  await call('getMyVibe');
+  assert.equal(local.queue.length, 1, 'one build at a time');
+  youtube.calls.length = 0;
+  await task('buildTaste', local.queue[0].input);
+  assert.ok(youtube.calls.filter(path => path === 'search').length <= 2);
+  const rows = await db.select().from(schema.recommendationSeeds).all();
+  const { map } = rows.find(row => row.sourceKey === `taste:${mira.id}`).candidates;
+  assert.ok(map.length > 10);
+  assert.ok(!rows.some(row => ['similar:song0300000', 'similar:song0310000'].includes(row.sourceKey)), 'nothing is looked up for the mix');
+  const page = await call('getMyVibe', { limit: 10 });
+  assert.ok(!page.tracks.some(track => track.familiar && track.videoId.startsWith('song03')));
 });
 
 test('metadata is refreshed from day 25 and dropped at day 30', async () => {

@@ -116,13 +116,15 @@ function videoDetail(item) {
     liveBroadcastContent: item.snippet?.liveBroadcastContent ?? null,
     categoryId: item.snippet?.categoryId ?? null,
     views: Number(item.statistics?.viewCount) || 0,
+    // "https://en.wikipedia.org/wiki/Hip_hop_music" -> "Hip_hop_music"; plain "Music" says nothing.
+    genres: (item.topicDetails?.topicCategories ?? []).map(url => url.split('/').at(-1)).filter(genre => genre !== 'Music'),
   };
 }
 
 /** Details of up to 50 videos; missing videos are left out. */
 export async function getVideos(ids) {
   if (!ids.length) return [];
-  const result = await request('videos', { part: 'snippet,contentDetails,status,statistics', id: ids.join(','), maxResults: '50' });
+  const result = await request('videos', { part: 'snippet,contentDetails,status,statistics,topicDetails', id: ids.join(','), maxResults: '50' });
   return (result.items ?? []).map(videoDetail);
 }
 
@@ -148,16 +150,16 @@ export async function getSimilarIds(videoId) {
 
 /** Regional music chart. Costs 1 quota unit, so it backs the cold start of My Vibe. */
 export async function getTrendingMusic(regionCode) {
-  const result = await request('videos', { part: 'snippet,contentDetails,status,statistics', chart: 'mostPopular', videoCategoryId: '10', regionCode, maxResults: '50' });
+  const result = await request('videos', { part: 'snippet,contentDetails,status,statistics,topicDetails', chart: 'mostPopular', videoCategoryId: '10', regionCode, maxResults: '50' });
   return (result.items ?? []).map(videoDetail);
 }
 
 /** Video ids for a music search. `search.list` costs 100 units: cache the results. */
-export async function searchVideoIds(query, { channelId, maxResults = 25 } = {}) {
+export async function searchVideoIds(query, { maxResults = 25, short = false } = {}) {
   const result = await request('search', {
     part: 'snippet',
-    ...(query ? { q: query } : {}),
-    ...(channelId ? { channelId } : {}),
+    q: query,
+    ...(short ? { videoDuration: 'short' } : {}), // under 4 minutes: songs, not hour-long compilations
     type: 'video',
     videoCategoryId: '10',
     videoEmbeddable: 'true',

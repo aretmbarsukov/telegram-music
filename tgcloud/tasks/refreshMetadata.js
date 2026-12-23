@@ -1,4 +1,4 @@
-import { db, and, asc, isNull, lt, lte, ne, or } from 'sdk/db';
+import { db, and, asc, isNull, like, lt, lte, ne, or } from 'sdk/db';
 import { recommendationSeeds, youtubeMetadata } from '../schema.js';
 import { YouTubeError } from '../lib/errors.js';
 import { markMetadataFailed, saveMetadata } from '../lib/metadata.js';
@@ -15,6 +15,8 @@ export default async function refreshMetadata() {
   const now = Date.now();
   // Seeds live 7 days and serve as a fallback for a while; none may pass day 30.
   await db.delete(recommendationSeeds).where(lt(recommendationSeeds.expiresAt, now - 22 * DAY)).run();
+  // A taste map is built from seeds, so what it holds is older than the map itself.
+  await db.delete(recommendationSeeds).where(and(like(recommendationSeeds.sourceKey, 'taste:%'), lt(recommendationSeeds.expiresAt, now - DAY))).run();
 
   let checked = 0;
   for (let batch = 0; batch < BATCHES; batch++) {

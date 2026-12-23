@@ -342,12 +342,16 @@ function sendSignal(videoId, signal) {
   return api(`/api/tracks/${encodeURIComponent(videoId)}/signal`, { method: 'POST', body: JSON.stringify({ signal }) }).catch(() => {});
 }
 
-/** Tells the server how the current track ended. A skip only says something in My Vibe. */
+/**
+ * Tells the server how the current track ended. A skip only says something in
+ * My Vibe, and only in the first half: later it is "heard enough", not "not mine".
+ */
 function sendPlaySignal(reason) {
   const id = queue.current;
   const { currentTime, duration } = state.playback;
-  const finished = reason === 'ended' || (duration > 0 && currentTime / duration >= 0.8);
-  if (!id || (reason !== 'ended' && reason !== 'manual') || (!finished && !isVibe())) return null;
+  const progress = duration > 0 ? currentTime / duration : 0;
+  const finished = reason === 'ended' || progress >= 0.8;
+  if (!id || (reason !== 'ended' && reason !== 'manual') || (!finished && (!isVibe() || progress >= 0.5))) return null;
   return sendSignal(id, finished ? 'finish' : 'skip');
 }
 
