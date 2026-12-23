@@ -18,7 +18,7 @@
 - Taste map: the task `buildTaste`, queued by My Vibe once a day per listener, looks up what is similar to the 40 most loved tracks and searches for the 6 favourite artists, then ranks the songs (`tasteMap` in `wave.js`). It is kept as `taste:<user id>` in `recommendation_seeds`; there is no schema change. The first build costs up to about 700 quota units, a repeat within a week a few units.
 - The platform stopped a dry run with `tgcloud run` after 3 seconds; tasks and endpoints are treated the same, which is not measured. So a build does up to 8 lookups and 1 search per run, stores each wave of 5 seeds before the next, starts no wave after 1.2 s and queues the next run (15 at most).
 - Scoring also uses the languages, genres (`topicDetails` of the YouTube API) and versions the listener has. Automatic mixes do not count; frequent plays do. Old likes fade to a half.
-- Mood and activity are searched in the listener's language and genre, for songs under 4 minutes; two of the first four such searches had found nothing usable.
+- Mood and activity are searched in the listener's language, once among all songs and once in the listener's genre, for songs under 4 minutes, the most viewed first, and nothing under 300 thousand views. Four real searches showed why: sorted by relevance, or below about 300 thousand views, such words bring up beats, sport clips and generated songs.
 - A skip in the second half of a track is no longer a signal against it.
 
 ## My Vibe as an endless personal stream — 2026-12-22

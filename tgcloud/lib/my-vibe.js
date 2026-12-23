@@ -39,13 +39,16 @@ function toCandidate(sourceKey, video, position) {
   };
 }
 
+/** A search for a mood finds hits and spam full of tags; the spam has few views. */
+const TOPIC_MIN_VIEWS = 300_000;
+
 /** Candidates (or the error) per seed. Searches cannot be batched, video details can. */
 async function fetchSeeds(seeds) {
   const found = new Map(await Promise.all(seeds.map(async seed => {
     try {
       if (seed.kind === 'trending') return [seed.sourceKey, { videos: await getTrendingMusic(seed.regionCode) }];
       if (seed.kind === 'similar') return [seed.sourceKey, { ids: await getSimilarIds(seed.videoId) }];
-      return [seed.sourceKey, { ids: await searchVideoIds(seed.query, { maxResults: 50, short: seed.short }) }];
+      return [seed.sourceKey, { ids: await searchVideoIds(seed.query, { maxResults: 50, short: seed.short, popular: seed.kind === 'topic', language: seed.language }) }];
     } catch (error) {
       return [seed.sourceKey, { error }];
     }
@@ -54,11 +57,13 @@ async function fetchSeeds(seeds) {
   const details = await Promise.allSettled(chunks(ids, 50).map(getVideos));
   const videos = new Map(details.flatMap(result => result.value ?? []).map(video => [video.videoId, video]));
   const detailsError = details.find(result => result.reason)?.reason;
+  const topics = new Set(seeds.filter(seed => seed.kind === 'topic').map(seed => seed.sourceKey));
   return new Map([...found].map(([sourceKey, entry]) => {
     if (entry.error) return [sourceKey, entry.error];
     if (detailsError && entry.ids?.length && !entry.ids.some(id => videos.has(id))) return [sourceKey, detailsError];
     const playable = (entry.videos ?? entry.ids.map(id => videos.get(id)).filter(Boolean))
-      .filter(video => isPlayable(video, TRACK_LENGTH) && !NON_MUSIC_TITLE.test(video.title) && (!video.categoryId || video.categoryId === '10'));
+      .filter(video => isPlayable(video, TRACK_LENGTH) && !NON_MUSIC_TITLE.test(video.title) && (!video.categoryId || video.categoryId === '10')
+        && (!topics.has(sourceKey) || video.views >= TOPIC_MIN_VIEWS));
     return [sourceKey, playable.map((video, position) => toCandidate(sourceKey, video, position))];
   }));
 }

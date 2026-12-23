@@ -45,17 +45,19 @@ const WORDS = {
 };
 const NOUNS = {
   en: { any: 'songs', Hip_hop_music: 'rap songs', Rock_music: 'rock songs', Electronic_music: 'electronic music' },
-  uk: { any: 'українські пісні', Hip_hop_music: 'український реп', Rock_music: 'український рок', Electronic_music: 'українська електронна музика' },
-  ru: { any: 'русские песни', Hip_hop_music: 'русский рэп', Rock_music: 'русский рок', Electronic_music: 'русская электронная музыка' },
+  uk: { any: 'українські пісні', Hip_hop_music: 'український реп', Rock_music: 'український рок', Electronic_music: 'український електропоп' },
+  ru: { any: 'русские песни', Hip_hop_music: 'русский рэп', Rock_music: 'русский рок', Electronic_music: 'русский электропоп' },
 };
+/** "спокойные" (песни) -> "спокойный" (рэп), "спокійні" -> "спокійний"; other words stay. */
+const singular = word => word?.replace(/е$/u, 'й').replace(/і$/u, 'ий');
 
 /** The genre at least 40 % of the loved tracks share, or 'any'. */
 const mainGenre = genres => Object.keys(genres ?? {}).find(genre => genres[genre] >= 0.4 && NOUNS.en[genre]) ?? 'any';
 
 /**
  * The searches behind the chosen activity, mood and language, in the
- * listener's own language and genre: first everything at once, then, for when
- * YouTube finds too little, one wish at a time and without the genre.
+ * listener's own language: songs in general and songs of the listener's genre,
+ * then, for when YouTube finds too little, one wish at a time and longer songs.
  */
 export function topicTiers({ activity, mood, language }, profile, genres) {
   if (!activity && !mood && !language) return [];
@@ -64,12 +66,13 @@ export function topicTiers({ activity, mood, language }, profile, genres) {
   const noun = genre => (language === 'instrumental' ? 'instrumental music' : NOUNS[spoken][genre]);
   const seed = (parts, weight, short = true) => {
     const query = parts.filter(Boolean).join(' ');
-    return { sourceKey: `mood:${short ? 'short:' : ''}${query}`, kind: 'topic', query, short, weight };
+    return { sourceKey: `mood:${short ? 'short:' : ''}${query}`, kind: 'topic', query, short, language: spoken, weight };
   };
+  const wishes = [words[mood], noun('any'), words[activity]];
   const genre = mainGenre(genres);
-  const tiers = [[seed([words[mood], noun(genre), words[activity]], 1)]];
-  if (activity && mood) tiers.push([seed([words[mood], noun(genre)], 0.8), seed([noun(genre), words[activity]], 0.8)]);
-  tiers.push([seed([words[mood], noun('any'), words[activity]], 0.6, false)]);
+  const tiers = [[seed(wishes, 1), ...(genre === 'any' || language === 'instrumental' ? [] : [seed([singular(words[mood]), noun(genre), singular(words[activity])], 0.9)])]];
+  if (activity && mood) tiers.push([seed([words[mood], noun('any')], 0.8), seed([noun('any'), words[activity]], 0.8)]);
+  tiers.push([seed(wishes, 0.6, false)]);
   return tiers;
 }
 

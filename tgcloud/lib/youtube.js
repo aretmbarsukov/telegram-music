@@ -154,12 +154,18 @@ export async function getTrendingMusic(regionCode) {
   return (result.items ?? []).map(videoDetail);
 }
 
-/** Video ids for a music search. `search.list` costs 100 units: cache the results. */
-export async function searchVideoIds(query, { maxResults = 25, short = false } = {}) {
+/**
+ * Video ids for a music search. `search.list` costs 100 units: cache the results.
+ * short: under 4 minutes, so songs and not hour-long compilations
+ * popular: the most viewed first, because general words bring up spam otherwise
+ */
+export async function searchVideoIds(query, { maxResults = 25, short = false, popular = false, language } = {}) {
   const result = await request('search', {
     part: 'snippet',
     q: query,
-    ...(short ? { videoDuration: 'short' } : {}), // under 4 minutes: songs, not hour-long compilations
+    ...(short ? { videoDuration: 'short' } : {}),
+    ...(popular ? { order: 'viewCount' } : {}),
+    ...(language ? { relevanceLanguage: language } : {}),
     type: 'video',
     videoCategoryId: '10',
     videoEmbeddable: 'true',

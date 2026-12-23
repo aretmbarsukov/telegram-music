@@ -258,7 +258,11 @@ test('My Vibe follows the settings: language, character, mood and a start track'
   const calm = await page({ settings: { mood: 'calm', activity: 'sleep' } });
   assert.equal(calm.tracks.length, 10);
   assert.equal(youtube.calls.filter(path => path === 'search').length, 1);
-  assert.ok((await db.select().from(schema.recommendationSeeds).all()).some(row => row.sourceKey === 'mood:short:calm songs sleep'));
+  const seedRow = async key => (await db.select().from(schema.recommendationSeeds).all()).find(row => row.sourceKey === key);
+  assert.ok((await seedRow('mood:short:calm songs sleep')).candidates.length);
+  await page({ settings: { mood: 'calm', language: 'ru' } });
+  const found = (await seedRow('mood:short:спокойные русские песни')).candidates;
+  assert.ok(found.length && found.every(song => song.views >= 300_000), 'videos hardly anyone watched are left out');
 
   const similar = await page({ trackId: 'song0150000' });
   assert.ok(similar.tracks.length === 10 && !ids(similar).includes('song0150000'));
@@ -284,9 +288,17 @@ test('titles tell the artists, the song and the language', async () => {
   assert.equal(songKey({ title: 'Ноггано ft Гуф & АК 47 - Тем Кто с Нами' }), songKey({ title: 'АК-47 - Тем кто с нами (feat. Гуф & Ноггано)' }));
   assert.notEqual(songKey({ title: 'Баста - Урбан' }), songKey({ title: same[0] }));
   assert.deepEqual(['Осень (Remix)', 'Song (slowed + reverb)', 'Alive'].map(versionOf), ['remix', 'edit', null]);
-  assert.deepEqual(['Song (Karaoke)', '3 часа музыки', 'Echo Sax End [Looped]', 'Playlist'].map(isSong), [false, false, false, false]);
+  assert.deepEqual(['Song (Karaoke)', '3 часа музыки', 'Echo Sax End [Looped]', 'Playlist', 'Андеграунд бит, Минус для рэпа', '[FREE] Лирический рэп минус'].map(isSong), [false, false, false, false, false, false]);
   assert.ok(isSong('плейлист твоего старшего брата') && isSong('Часы'));
   assert.deepEqual(['Їхній голос', 'Ты и дождь', 'Осень', 'Ұнайды', 'Տարիներ', 'Dernière Danse'].map(title => scriptOf({ title })), ['uk', 'ru', 'cyrillic', 'other', 'other', 'latin']);
+});
+
+test('a mood is searched among all songs and in the genre of the listener', async () => {
+  const { topicTiers } = await import('./tgcloud/lib/wave.js');
+  const queries = settings => topicTiers(settings, { languages: { ru: 1 } }, { Hip_hop_music: 0.8, Pop_music: 0.4 })[0].map(seed => seed.query);
+  assert.deepEqual(queries({ mood: 'calm', language: 'ru' }), ['спокойные русские песни', 'спокойный русский рэп']);
+  assert.deepEqual(queries({ activity: 'workout', language: 'uk' }), ['українські пісні для тренування', 'український реп для тренування']);
+  assert.deepEqual(queries({ mood: 'sad', language: 'uk' }), ['сумні українські пісні', 'сумний український реп']);
 });
 
 test('the taste map ranks what fits many loved tracks over what YouTube shows everyone', async () => {
