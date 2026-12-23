@@ -197,6 +197,8 @@ async function listen(count, { react = () => 'finish', ...input } = {}) {
   }
   return tracks;
 }
+/** Runs the queued parts of the taste map until it is done. */
+const buildTaste = async () => { while (local.queue.length) await task('buildTaste', local.queue.shift().input); };
 const isLatin = track => !/[а-яіїєґ]/i.test(track.title);
 /** Chance without surprises. */
 const steady = t => {
@@ -640,11 +642,11 @@ test('the plays tell how each track went', async t => {
   await call('previewLink', { url: 'https://youtu.be/song0200000' });
   await call('previewLink', { url: 'https://youtu.be/song0210000' });
   const [first, second] = ['song0200000', 'song0210000'];
-  const plays = async (rows, { likedAt = null, savedAt = null, disliked = false, playing } = {}) => {
+  const plays = async (rows, { likedAt = null, savedAt = null, disliked = false, playing, title } = {}) => {
     await db.delete(schema.playbackHistory).run();
     const values = rows.map(([minutesAgo, videoId, extra], index) => ({ id: `h${index}`, userId: mira.id, videoId, playedAt: Math.round(now - minutesAgo * MINUTE), ...extra }));
     for (let index = 0; index < values.length; index += 100) await db.insert(schema.playbackHistory).values(values.slice(index, index + 100)).run();
-    return loadPlays(mira.id, [{ videoId: first, likedAt: likedAt && now - likedAt * MINUTE, savedAt: savedAt && now - savedAt * MINUTE, disliked }], { playing, now });
+    return loadPlays(mira.id, [{ videoId: first, title, likedAt: likedAt && now - likedAt * MINUTE, savedAt: savedAt && now - savedAt * MINUTE, disliked }], { playing, now });
   };
   const outcomes = async (...args) => (await plays(...args)).map(play => play.outcome);
   const heard = seconds => ({ heard: seconds, duration: 200, source: 'vibe' });
@@ -662,8 +664,19 @@ test('the plays tell how each track went', async t => {
   assert.deepEqual(await outcomes([[5, first, heard(200)]], { playing: second }), [1, -1], 'its row may come a moment later');
 
   const own = async (...args) => (await plays(...args)).map(play => play.own);
+  // Older plays do not tell where they come from: a saved song was most likely looked for in the library.
+  const old = await plays([[90, first], [90 - 47.5 / 60, second], [80, first]], { savedAt: 900 });
+  assert.deepEqual(old.map(({ outcome, own }) => [outcome, own]), [[null, null], [1, null], [null, null]]);
   assert.deepEqual(await own([[30, first, heard(9)], [10, first, heard(9)], [5, second, heard(9)]], { likedAt: 20 }), [false, true, false]);
   assert.deepEqual(await own([[30, first, { heard: 9, duration: 200 }]], { savedAt: 90 }), [null], 'played from the library');
+  // "Night Ferry" and "Golden Hour" are the artists of the two songs.
+  const known = async (...args) => (await plays(...args)).map(play => play.known);
+  assert.deepEqual(await known([[30, first, heard(9)], [20, second, heard(9)], [10, first, heard(9)]], { likedAt: 15, title: 'Night Ferry - Afterglow' }), [false, false, null], 'a new song tells whether its artist was loved then');
+  assert.deepEqual(await known([[30, first, heard(9)], [20, second, heard(9)], [10, second]], { likedAt: 25, title: 'Golden Hour - Other' }), [false, true, true]);
+  const quick = async (...args) => (await plays(...args)).map(play => play.quick);
+  assert.deepEqual(await quick([[30, first, heard(29)], [20, second, heard(31)], [10, second, { heard: 3, duration: 200 }], [5, first, { source: 'vibe' }]], { playing: first }), [true, false, false, true]);
+  assert.deepEqual(await quick([[30, first, heard(9)]], { likedAt: 29 }), [false], 'liked and gone on is no skip');
+
   const current = (await plays([[200, first, heard(9)], [70, first, heard(9)], [30, second, heard(9)]])).map(play => play.current);
   assert.deepEqual(current, [false, true, true], 'a long pause ends a run');
   const year = 365 * 24 * 60;
@@ -679,16 +692,19 @@ test('loved tracks whose similar songs get skipped lead the stream less, those w
   youtube.similar = videoId => Array.from({ length: 36 }, (_, index) => `song${String(groupOf(videoId) + index % 12).padStart(3, '0')}000${Math.floor(index / 12)}`);
   for (const id of ['song0080000', 'song0200000']) await love(id);
   await call('getMyVibe');
-  const build = async () => { for (let round = 0; round < local.queue.length; round++) await task('buildTaste', local.queue[round].input); };
-  await build();
-  await listen(8, { react: track => (groupOf(track.videoId) === 20 ? 'finish' : 'skip') });
-  t.mock.timers.tick(30 * 3_600_000);
-  cache.clear();
-  local.queue.length = 0;
-  await call('getMyVibe');
-  await build();
-  const next = ids(await call('getMyVibe', { limit: 5, settings: { character: 'unfamiliar' } }));
-  assert.ok(next.filter(videoId => groupOf(videoId) === 20).length >= 4, next.join());
+  await buildTaste();
+  /** How many of the next songs on the day after are from the second direction, when only `welcome` was heard. */
+  const nextDay = async welcome => {
+    await db.delete(schema.playbackHistory).run();
+    await listen(8, { react: track => (groupOf(track.videoId) === welcome ? 'finish' : 'skip') });
+    t.mock.timers.tick(30 * 3_600_000);
+    cache.clear();
+    await call('getMyVibe');
+    await buildTaste();
+    return ids(await call('getMyVibe', { limit: 6, settings: { character: 'unfamiliar' } })).filter(videoId => groupOf(videoId) === 20).length;
+  };
+  const [welcome, unwelcome] = [await nextDay(20), await nextDay(8)];
+  assert.ok(welcome >= unwelcome + 2, `${welcome} against ${unwelcome} of 6`);
 });
 
 test('saved songs come as often as the listener wants them', async t => {
@@ -715,6 +731,167 @@ test('among the saved songs, those of the genre that goes well now come first', 
   }
   const page = await call('getMyVibe', { limit: 4, settings: { character: 'favorite' } });
   assert.deepEqual(page.tracks.map(track => Number(track.videoId.slice(4, 7)) % 3), [1, 1, 1, 1], ids(page).join());
+});
+
+const makeTrack = (title, extra) => ({ videoId: title, title, available: true, ...extra });
+const makeCandidate = (title, position = 0, extra) => ({ youtubeVideoId: title, title, artist: null, position, views: 3e7, ...extra });
+/** A stream from a ready pool, without a database: `count` tracks, one after the other. */
+async function stream({ map, tasteTracks, count, ...options }) {
+  const { buildPool, pickNext } = await import('./tgcloud/lib/wave.js');
+  const { buildPreferenceProfile } = await import('./tgcloud/lib/recommendations.js');
+  const profile = buildPreferenceProfile(tasteTracks);
+  const session = [];
+  const tracks = [];
+  for (let index = 0; index < count; index++) {
+    const pool = buildPool({ candidates: [], seeds: [], tasteTracks, map, profile, history: [], session, settings: {}, strict: false, random: () => 0.5 });
+    const since = kind => { const last = [...tracks].reverse().findIndex(entry => entry.kind === kind); return last < 0 ? index : last; };
+    const [entry] = pickNext(pool, { history: [], session, settings: {}, limit: 1, own: { every: 6, since: since('own') }, strangers: { every: 4, since: since('stranger') }, ...options });
+    session.push(entry.track.videoId);
+    tracks.push(entry);
+  }
+  return tracks;
+}
+
+test('new songs of loved artists lead the stream, strangers come in between', async () => {
+  const loved = Array.from({ length: 12 }, (_, index) => makeTrack(`Любий ${index} - Перша`, { liked: true, ageDays: index }));
+  const map = [
+    ...Array.from({ length: 40 }, (_, index) => ({ ...makeCandidate(`Чужий ${index} - Пісня`), score: 1 - index / 100 })),
+    ...loved.flatMap((_, artist) => Array.from({ length: 5 }, (_, index) => ({ ...makeCandidate(`Любий ${artist} - Нова ${index}`), score: 0.3, label: 'Інша' }))),
+  ];
+  const entries = (await stream({ map, tasteTracks: loved, count: 24 })).filter(entry => !entry.familiar);
+  const tracks = entries.map(entry => entry.track.title);
+  assert.equal(entries.find(entry => entry.track.title === 'Любий 3 - Нова 0').reason, 'Бо ти слухаєш Любий 3');
+  const strangers = tracks.filter(title => title.startsWith('Чужий')).length;
+  assert.ok(tracks.length === 20 && strangers >= 4 && strangers <= 6, `${strangers} of ${tracks.length}`);
+});
+
+test('after skips in a row only the artists the listener loves are left', async () => {
+  const loved = Array.from({ length: 12 }, (_, index) => makeTrack(`Любий ${index} - Перша`, { liked: true }));
+  const map = [
+    ...Array.from({ length: 20 }, (_, index) => ({ ...makeCandidate(`Чужий ${index} - Пісня`), score: 1 })),
+    ...loved.map((_, artist) => ({ ...makeCandidate(`Любий ${artist} - Нова`), score: 0.1 })),
+  ];
+  const tracks = await stream({ map, tasteTracks: loved, count: 10, careful: true });
+  assert.ok(tracks.every(entry => entry.track.title.startsWith('Любий')), tracks.map(entry => entry.track.title).join());
+  const others = await stream({ map: map.slice(0, 20), tasteTracks: loved.slice(0, 1), count: 6, careful: true });
+  assert.equal(others.length, 6, 'strangers are better than silence');
+});
+
+test('an artist heard often lately gives way to the other loved ones', async () => {
+  const others = Array.from({ length: 30 }, (_, index) => `Любий ${index}`);
+  const loved = [...Array.from({ length: 8 }, (_, index) => makeTrack(`Зірка - Хіт ${index}`, { liked: true })), ...others.map(name => makeTrack(`${name} - Перша`, { liked: true }))];
+  const map = [
+    ...Array.from({ length: 20 }, (_, index) => ({ ...makeCandidate(`Зірка - Нова ${index}`), score: 0.8 })),
+    ...others.flatMap(name => Array.from({ length: 6 }, (_, index) => ({ ...makeCandidate(`${name} - Нова ${index}`), score: 0.3 }))),
+  ];
+  const tracks = await stream({ map, tasteTracks: loved, count: 48 });
+  const star = tracks.filter(entry => !entry.familiar && entry.track.title.startsWith('Зірка')).length;
+  assert.ok(star >= 3 && star <= 5, `${star} of 48`);
+});
+
+test('a song of a stranger hardly anyone knows waits, unless such songs are the taste', async () => {
+  const { buildPool } = await import('./tgcloud/lib/wave.js');
+  const { buildPreferenceProfile } = await import('./tgcloud/lib/recommendations.js');
+  const map = [{ ...makeCandidate('Невідомий - Пісня', 0, { views: 200_000 }), score: 0.7 }, { ...makeCandidate('Відомий - Пісня', 0, { views: 90_000_000 }), score: 0.6 }];
+  const first = views => {
+    const tasteTracks = Array.from({ length: 12 }, (_, index) => makeTrack(`Любий ${index} - Перша`, { liked: true, views }));
+    const pool = buildPool({ candidates: [], seeds: [], tasteTracks, map, profile: buildPreferenceProfile(tasteTracks), history: [], session: [], settings: {}, strict: false, random: () => 0.5 });
+    return pool.filter(entry => !entry.familiar)[0].track.title;
+  };
+  assert.deepEqual([first(50_000_000), first(90_000)], ['Відомий - Пісня', 'Невідомий - Пісня']);
+});
+
+test('the taste map has many songs of every loved artist, none that was just played, and few of a stranger', async () => {
+  const { tasteMap } = await import('./tgcloud/lib/wave.js');
+  const { songKey } = await import('./tgcloud/lib/songs.js');
+  const { buildPreferenceProfile } = await import('./tgcloud/lib/recommendations.js');
+  const anchors = Array.from({ length: 10 }, (_, index) => makeTrack(`Любий ${index} - Перша`, { liked: true }));
+  const lists = new Map(anchors.map((anchor, index) => [anchor.videoId, [
+    ...Array.from({ length: 10 }, (_, number) => makeCandidate(`Чужий - Пісня ${number}`, number)), makeCandidate(`Сусід ${index} - Раз`, 12),
+  ]]));
+  const found = Array.from({ length: 30 }, (_, number) => makeCandidate(`Любий 3 - Нова ${number}`, number));
+  const map = tasteMap({ anchors, lists, found, owned: new Set(), heard: new Set([songKey({ title: 'Любий 3 - Нова 7' })]), profile: buildPreferenceProfile(anchors) });
+  const count = name => map.filter(song => song.title.startsWith(name)).length;
+  assert.equal(count('Любий 3'), 29);
+  assert.ok(count('Чужий') <= 5 && count('Сусід') === 10, `${count('Чужий')} ${count('Сусід')}`);
+  assert.ok(!map.some(song => song.title === 'Любий 3 - Нова 7'));
+});
+
+test('what is in a third of all lists is a match for loved artists, but an evergreen for strangers', async () => {
+  const { tasteMap } = await import('./tgcloud/lib/wave.js');
+  const { buildPreferenceProfile } = await import('./tgcloud/lib/recommendations.js');
+  const anchors = Array.from({ length: 20 }, (_, index) => makeTrack(`Любий ${index} - Перша`, { liked: true }));
+  const lists = new Map(anchors.map((anchor, index) => [anchor.videoId, [
+    ...(index < 9 ? [makeCandidate('Сусід - Усюди', 1), makeCandidate('Любий 3 - Нова', 2)] : []),
+    ...(index < 4 ? [makeCandidate('Близький - Пісня', 3)] : []),
+  ]]));
+  const map = tasteMap({ anchors, lists, found: [], owned: new Set(), profile: buildPreferenceProfile(anchors) });
+  assert.deepEqual(map.map(song => song.title), ['Любий 3 - Нова', 'Близький - Пісня', 'Сусід - Усюди']);
+});
+
+test('the stream learns how many strangers are welcome, and leaves them out after skips in a row', async t => {
+  steady(t);
+  // One song each of twelve artists. The other songs of these artists are new songs of loved artists.
+  const loved = Array.from({ length: 12 }, (_, index) => String(index + 8).padStart(3, '0'));
+  for (const artist of loved) await love(`song${artist}0000`);
+  await call('getMyVibe');
+  await buildTaste();
+  const isStranger = track => !loved.includes(track.videoId.slice(4, 7));
+  const strangers = async react => {
+    await db.delete(schema.playbackHistory).run();
+    return (await listen(26, { react })).slice(6).filter(isStranger).length;
+  };
+  const [welcome, unwelcome] = [await strangers(track => (isStranger(track) || track.familiar ? 'finish' : 'skip')), await strangers(track => (isStranger(track) ? 'skip' : 'finish'))];
+  assert.ok(welcome >= unwelcome + 3 && unwelcome >= 1, `${welcome} against ${unwelcome} of 20`);
+
+  await db.delete(schema.playbackHistory).run();
+  const session = (await listen(4, { react: () => 'skip' })).map(track => track.videoId);
+  cache.clear();
+  const { tracks } = await call('getMyVibe', { limit: 8, session });
+  assert.deepEqual(tracks.filter(isStranger).map(track => track.title), []);
+  await play(session[3], 1);
+  cache.clear();
+  assert.ok((await call('getMyVibe', { limit: 8, session })).tracks.some(isStranger), 'a track heard brings them back');
+});
+
+test('what YouTube plays after the song just liked does not bury the taste', async t => {
+  steady(t);
+  youtube.similar = () => [];
+  // One artist with many loved songs, so every other one counts for little.
+  const star = Array.from({ length: 20 }, (_, index) => youtube.addSong(`star00000${String(index).padStart(2, '0')}`, `Star - Song ${index}`, 'Star', 50_000_000));
+  for (const id of star.slice(0, 15)) await love(id);
+  for (let artist = 8; artist < 20; artist++) await love(`song${String(artist).padStart(3, '0')}0000`);
+  await call('getMyVibe');
+  await buildTaste();
+  // Three strangers liked just now, and YouTube plays a crowd of others after each of them.
+  const liked = ['song0290000', 'song0300000', 'song0310000'];
+  const crowdOf = id => Array.from({ length: 20 }, (_, index) => `crowd${id.slice(4, 7)}0${String(index).padStart(2, '0')}`);
+  for (const id of liked) for (const other of crowdOf(id)) youtube.addSong(other, `Crowd ${other} - Song`, `Crowd ${other}`, 50_000_000);
+  youtube.similar = id => (liked.includes(id) ? crowdOf(id) : []);
+  for (const id of liked) {
+    await play(id, 1);
+    await love(id);
+  }
+  const next = ids(await call('getMyVibe', { limit: 12, session: liked }));
+  assert.ok(next.filter(id => id.startsWith('crowd')).length <= 3, next.join());
+});
+
+test('a taste map made by older rules serves until the new one is there', async () => {
+  for (const id of ['song0100000', 'song0200000']) await love(id);
+  await call('getMyVibe');
+  await buildTaste();
+  const taste = eq(schema.recommendationSeeds.sourceKey, `taste:${mira.id}`);
+  const row = await db.select().from(schema.recommendationSeeds).where(taste).get();
+  const { rules, ...older } = row.candidates;
+  cache.clear();
+  await call('getMyVibe');
+  assert.equal(local.queue.length, 0, 'the map is up to date');
+  await db.update(schema.recommendationSeeds).set({ candidates: older }).where(taste).run();
+  cache.clear();
+  assert.equal((await call('getMyVibe')).tracks.length, 5);
+  assert.equal(local.queue.length, 1);
+  await buildTaste();
+  assert.equal((await db.select().from(schema.recommendationSeeds).where(taste).get()).candidates.rules, rules);
 });
 
 test('New Year songs play around the New Year only', async t => {

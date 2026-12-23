@@ -7,7 +7,7 @@ import { LAST_WAVE_MS, loadSeedCandidates } from './seeds.js';
 import { artistNames, nameKey } from './songs.js';
 import { loadTasteMap, NO_TASTE } from './taste.js';
 import { DAY, MINUTE } from './util.js';
-import { buildPool, dailyAnchors, freshArtists, ownEvery, pickNext, similarSeed, topicTiers, toTrack } from './wave.js';
+import { buildPool, dailyAnchors, freshArtists, ownEvery, pickNext, similarSeed, strangerEvery, topicTiers, toTrack } from './wave.js';
 import { hasSpareQuota } from './youtube.js';
 
 /** What one request may ask YouTube for: a search costs 100 quota units, the rest 1 or 2. */
@@ -16,6 +16,14 @@ const LOOKUPS_PER_REQUEST = 6;
 /** Seeds are added until this many artists could play next, or this many tiers are loaded. */
 const ENOUGH_ARTISTS = 12;
 const MAX_TIERS = 10;
+/**
+ * What YouTube plays after a loved song is half noise, and after the song just
+ * liked it is no better than after any other. So its lists may tip the scales
+ * between songs that fit anyway, but not lead the stream.
+ */
+const SIMILAR_WEIGHT = 0.3;
+/** After so many skips in a row, the track going on included, only safe choices are left. */
+const CAREFUL_AFTER = 4;
 
 /** Minutes ahead of UTC, for when the listener's own time is not known. */
 const KYIV = 120;
@@ -41,14 +49,14 @@ function* seedTiers({ settings, strict, start, taste, genres, plays, profile, no
   }
   const topics = topicTiers(settings, profile, genres);
   if (topics.length) {
-    yield [...topics[0], ...steer(1)];
+    yield [...topics[0], ...steer(strict ? 1 : SIMILAR_WEIGHT)];
     yield* topics.slice(1);
     // A song just skipped is no example of what the listener wants.
     yield pool().filter(entry => !entry.skipped).slice(0, 4).map(entry => ({ ...similarSeed(entry.track, 0.5), topic: true }));
     if (strict) return;
   }
-  const anchors = dailyAnchors(taste, Math.floor(now / DAY)).map(track => similarSeed(track, 0.8));
-  yield [...(topics.length ? [] : steer(1)), ...anchors, ...(settings.character === 'popular' ? [trendingSeed(profile)] : [])];
+  const anchors = dailyAnchors(taste, Math.floor(now / DAY)).map(track => similarSeed(track, 0.8 * SIMILAR_WEIGHT));
+  yield [...(topics.length ? [] : steer(SIMILAR_WEIGHT)), ...anchors, ...(settings.character === 'popular' ? [trendingSeed(profile)] : [])];
   yield* fallbackTiers(profile);
 }
 
@@ -93,7 +101,7 @@ export async function getMyVibe(userId, { limit = 5, settings = {}, session = []
   if (isStrict({ settings, start })) for (const play of plays) play.current &&= session.includes(play.videoId);
   if (start?.title) { // Choosing a track to start from is as good as a like.
     const first = plays.findIndex(play => play.current);
-    plays.splice(first < 0 ? plays.length : first, 0, { ...start, at: now, own: null, outcome: 2, current: true });
+    plays.splice(first < 0 ? plays.length : first, 0, { ...start, at: now, own: null, known: null, quick: false, outcome: 2, current: true });
   }
   let notice = coldStart ? 'Вибери улюблених виконавців або постав ♥ кільком трекам, і вайб стане твоїм.' : undefined;
 
@@ -111,7 +119,7 @@ export async function getMyVibe(userId, { limit = 5, settings = {}, session = []
       const [kind, id] = sourceKey.split(/:(.*)/s);
       if (kind === 'similar') near.set(youtubeVideoId, [...(near.get(youtubeVideoId) ?? []).filter(([other]) => other !== id), [id, 1 - position / 100]]);
     }
-    model = learn(plays.map(play => ({ ...play, at: local(play.at), features: describeTrack(play, { near: near.get(play.videoId), own: play.own }) })), local(now));
+    model = learn(plays.map(play => ({ ...play, at: local(play.at), features: describeTrack(play, { near: near.get(play.videoId), own: play.own, known: play.known }) })), local(now));
   };
   relearn([]);
   let pool = [];
@@ -119,8 +127,14 @@ export async function getMyVibe(userId, { limit = 5, settings = {}, session = []
   // A song liked in this run was new when it played.
   const has = new Set(taste.filter(isFamiliar).map(track => track.videoId));
   for (const play of plays) if (play.current && play.own === false) has.delete(play.videoId);
-  const lastOwn = [...session].reverse().findIndex(id => has.has(id));
-  const sinceOwn = lastOwn < 0 ? session.length : lastOwn;
+  const since = isKind => {
+    const last = [...session].reverse().findIndex(isKind);
+    return last < 0 ? session.length : last;
+  };
+  const strange = new Set(plays.filter(play => play.current && play.known === false).map(play => play.videoId));
+  const slots = { own: since(id => has.has(id)), strangers: since(id => strange.has(id)) };
+  const goodAt = [...plays].reverse().findIndex(play => !play.quick || !play.current);
+  const careful = (goodAt < 0 ? plays.length : goodAt) >= CAREFUL_AFTER;
   // When everything that fits the settings was played, the stream goes on with
   // less strict settings instead of playing the same few songs in a circle.
   for (const [index, wish] of widerWishes(settings, start).entries()) {
@@ -142,7 +156,12 @@ export async function getMyVibe(userId, { limit = 5, settings = {}, session = []
         if (++tiers >= MAX_TIERS || isRich()) break;
       }
     }
-    picked = pickNext(pool, { picked, history, session, settings: wish.settings, limit, own: { every: ownEvery(model), since: sinceOwn } });
+    picked = pickNext(pool, {
+      picked, history, session, settings: wish.settings, limit, careful,
+      own: { every: ownEvery(model), since: slots.own },
+      // A chosen mood or track leads by itself.
+      strangers: strict ? null : { every: strangerEvery(model), since: slots.strangers },
+    });
     if (picked.length >= limit) break;
     if (wish.notice) notice ??= wish.notice;
   }

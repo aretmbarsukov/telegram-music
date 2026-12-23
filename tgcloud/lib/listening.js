@@ -32,9 +32,10 @@ function languagesOf(track) {
 /**
  * `[name, value]` of every feature of a track.
  * near: `[id of a loved track, closeness]` for every list of similar tracks it is in
- * own: whether the listener had it before, null when that should not count
+ * own: whether the listener had it before, known: whether the listener loved
+ *   something of the artist before; null when that should not count
  */
-export function describeTrack(track, { near = [], own = null } = {}) {
+export function describeTrack(track, { near = [], own = null, known = null } = {}) {
   const genres = track.genres ?? [];
   return [
     ...artistKeys(track).map((key, index) => [`artist:${key}`, index ? 0.6 : 1]),
@@ -44,14 +45,15 @@ export function describeTrack(track, { near = [], own = null } = {}) {
     [`version:${versionOf(track.title) ?? 'original'}`, 1],
     [`fame:${fameOf(track.views)}`, 1],
     ...(own === null ? [] : [[`own:${own}`, 1]]),
+    ...(known === null ? [] : [[`known:${known}`, 1]]),
   ];
 }
 
 /** How many plays it takes to believe half of what they say, by the type of the feature. */
 const DOUBT = {
-  usual: { artist: 2, near: 3, genre: 4, language: 4, version: 4, fame: 4, own: 3 },
-  moment: { artist: 6, near: 4, genre: 2, language: 2, version: 4, fame: 12, own: 4 },
-  current: { artist: 1.5, near: 1.5, genre: 2, language: 2, version: 2, fame: 4, own: 2 },
+  usual: { artist: 2, near: 3, genre: 4, language: 4, version: 4, fame: 4, own: 3, known: 4 },
+  moment: { artist: 12, near: 8, genre: 4, language: 4, version: 8, fame: 24, own: 8, known: 8 },
+  current: { artist: 1.5, near: 1.5, genre: 2, language: 2, version: 2, fame: 4, own: 2, known: 2 },
 };
 
 /** Plays count half after this many days, and in the current run after this many tracks. */

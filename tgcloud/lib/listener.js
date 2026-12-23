@@ -1,6 +1,7 @@
 import { db, sql } from 'sdk/db';
 import { describeArtists, loadArtists } from './artists.js';
 import { outcomeOf, SEASON, YEAR } from './listening.js';
+import { artistKeys } from './songs.js';
 import { getUser } from './users.js';
 import { DAY, isoDurationToSeconds, MINUTE } from './util.js';
 
@@ -72,6 +73,19 @@ export async function loadHistory(userId) {
 const LAST_PLAYS = 1000;
 /** A longer pause ends a run of listening. */
 const RUN_PAUSE = 45 * MINUTE;
+/** Whoever goes on before so many seconds did not want the track. */
+const QUICK_SKIP = 30;
+
+/** Since when the listener has a liked or saved song of an artist. */
+function lovedSince(taste) {
+  const since = new Map();
+  for (const track of taste) {
+    const at = Math.min(track.likedAt ?? Infinity, track.savedAt ?? Infinity);
+    if (!track.title || at === Infinity) continue;
+    for (const artist of artistKeys(track)) since.set(artist, Math.min(at, since.get(artist) ?? Infinity));
+  }
+  return since;
+}
 
 /**
  * How the plays went, the oldest first: see learn in lib/listening.js.
@@ -88,9 +102,10 @@ export async function loadPlays(userId, taste, { playing = null, now }) {
     const row = await db.get(sql`SELECT title, channel_title, duration, genres, views FROM youtube_metadata WHERE video_id = ${playing}`);
     rows.push({ ...row, video_id: playing, played_at: now, heard: null, seconds: null, source: 'vibe' });
   }
-  const known = new Map(taste.map(track => [track.videoId, track]));
+  const tasteOf = new Map(taste.map(track => [track.videoId, track]));
+  const since = lovedSince(taste);
   const plays = rows.map((row, index) => {
-    const { likedAt = null, savedAt = null, disliked = false } = known.get(row.video_id) ?? {};
+    const { likedAt = null, savedAt = null, disliked = false } = tasteOf.get(row.video_id) ?? {};
     const isLast = index === rows.length - 1;
     const end = isLast ? now : rows[index + 1].played_at;
     const seconds = row.seconds ?? isoDurationToSeconds(row.duration);
@@ -99,8 +114,10 @@ export async function loadPlays(userId, taste, { playing = null, now }) {
     if (share === null && !isLast && seconds > 0 && end - row.played_at < seconds * 1000 + 10 * MINUTE) share = Math.min(1, (end - row.played_at) / 1000 / seconds);
     if (isLast && row.video_id === playing) share = share >= 0.5 ? 1 : 0;
     // What the listener plays from the library says nothing about how welcome it
-    // is in the stream, and a skip there is a search for another song.
-    const fromLibrary = row.heard !== null && row.source !== 'vibe';
+    // is in the stream, and a skip there is a search for another song. Older
+    // plays do not tell where they come from: a saved song came from the library.
+    const saved = (likedAt !== null && likedAt < row.played_at) || (savedAt !== null && savedAt < row.played_at);
+    const fromLibrary = row.source !== 'vibe' && (row.heard !== null || saved);
     if (fromLibrary && share < 0.5) share = null;
     const likedNow = likedAt !== null && likedAt >= row.played_at && likedAt < end + 10 * MINUTE;
     return {
@@ -111,7 +128,9 @@ export async function loadPlays(userId, taste, { playing = null, now }) {
       views: row.views,
       at: row.played_at,
       pause: end - row.played_at,
-      own: fromLibrary ? null : (likedAt !== null && likedAt < row.played_at) || (savedAt !== null && savedAt < row.played_at),
+      own: row.source === 'vibe' ? saved : null,
+      known: saved || fromLibrary ? null : (since.get(artistKeys({ title: row.title, channel: row.channel_title })[0]) ?? Infinity) < row.played_at,
+      quick: share !== null && !likedNow && (row.heard ?? share * seconds) < QUICK_SKIP,
       outcome: outcomeOf({ liked: likedNow, disliked, share }),
       current: false,
     };
