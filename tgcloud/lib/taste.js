@@ -5,7 +5,7 @@ import { saveArtists } from './artists.js';
 import { YouTubeError } from './errors.js';
 import { loadHistory, loadPerson, loadTasteTracks } from './listener.js';
 import { saveMetadata } from './metadata.js';
-import { artistSeed, buildPreferenceProfile, popularSeed, trackWeight } from './recommendations.js';
+import { artistSeed, buildPreferenceProfile, findChannel, latestSeed, popularSeed, trackWeight } from './recommendations.js';
 import { LAST_WAVE_MS, loadSeedCandidates } from './seeds.js';
 import { artistKeys, isSong, songKey } from './songs.js';
 import { chunks, DAY } from './util.js';
@@ -16,7 +16,7 @@ import { getVideos, hasSpareQuota, looksLikeMusic } from './youtube.js';
 
 const tasteKey = userId => `taste:${userId}`;
 const BUILD_BUDGET = { lookups: 6, searches: 1 };
-const MAP_ARTISTS = 12;
+const MAP_ARTISTS = 24;
 /** An artist with fewer songs found than this is searched for, but only the first few artists: a search is expensive. */
 const ENOUGH_SONGS = 5;
 const SEARCHED_ARTISTS = 4;
@@ -54,14 +54,24 @@ export async function chooseArtists(userId, names) {
   await queueBuild(userId);
 }
 
+/** Played videos nobody knows the genres of, the last played first. */
+async function loadUndescribed(userId) {
+  const rows = await db.all(sql`SELECT h.video_id FROM playback_history h JOIN youtube_metadata m ON m.video_id = h.video_id
+    WHERE h.user_id = ${userId} AND m.genres IS NULL AND m.status != 'UNAVAILABLE' GROUP BY h.video_id ORDER BY max(h.played_at) DESC LIMIT 200`);
+  return rows.map(row => row.video_id);
+}
+
 /**
  * Fresh titles of the most loved tracks, straight from YouTube (1 quota unit
- * for 50 tracks), their genres and the ids of what is no music at all.
+ * for 50 tracks), their genres and the ids of what is no music at all. Played
+ * tracks without genres get theirs too.
  */
-async function describeLoved(taste, now) {
-  const loved = taste.filter(track => trackWeight(track) > 0).sort((a, b) => trackWeight(b) - trackWeight(a)).slice(0, 100);
-  const videos = (await Promise.all(chunks(loved.map(track => track.videoId), 50).map(getVideos))).flat();
-  await saveMetadata(videos, now);
+async function describeLoved(userId, taste, now) {
+  const loved = taste.filter(track => trackWeight(track) > 0).sort((a, b) => trackWeight(b) - trackWeight(a)).slice(0, 100).map(track => track.videoId);
+  const wanted = new Set([...loved, ...await loadUndescribed(userId)]);
+  const found = (await Promise.all(chunks([...wanted], 50).map(getVideos))).flat();
+  await saveMetadata(found, now);
+  const videos = found.filter(video => loved.includes(video.videoId));
   const described = videos.filter(video => video.genres.length);
   const genres = {};
   for (const genre of described.flatMap(video => video.genres)) genres[genre] = (genres[genre] ?? 0) + 1 / described.length;
@@ -93,8 +103,8 @@ function chosenAnchors(chosen, found) {
 
 /**
  * Builds the taste map from what is similar to the loved tracks (2 quota units
- * each) and the popular songs of the favourite artists (2 units, or 100 for a
- * search), cached for a week and shared. A run has time for a few of them, so
+ * each) and the popular and latest songs of the favourite artists (4 units, or
+ * 100 for a search), cached for a week and shared. A run has time for a few of them, so
  * the map grows from run to run. Returns true while something is still to be
  * looked up.
  */
@@ -108,7 +118,7 @@ export async function buildTaste(userId, { first = true, now = Date.now(), budge
   const spare = await hasSpareQuota();
   if (first) {
     try {
-      ({ genres, notMusic } = await describeLoved(taste, now));
+      ({ genres, notMusic } = await describeLoved(userId, taste, now));
       taste = await loadTasteTracks(userId, history, now);
     } catch (error) {
       if (!(error instanceof YouTubeError)) throw error;
@@ -124,18 +134,20 @@ export async function buildTaste(userId, { first = true, now = Date.now(), budge
   const left = { lookups: budget.lookups, searches: spare ? budget.searches : 0, until };
   const loaded = [];
   let notice;
+  const known = new Set();
   const load = async seeds => {
-    const known = new Set(loaded.map(candidate => candidate.sourceKey));
-    const result = await loadSeedCandidates(seeds.filter(seed => !known.has(seed.sourceKey)), left, now);
+    const result = await loadSeedCandidates(seeds.filter(({ sourceKey }) => !known.has(sourceKey) && known.add(sourceKey)), left, now);
     loaded.push(...result.candidates);
     notice ??= result.notice;
     return result.left === 0;
   };
-  const popular = new Map(artists.filter(artist => artist.channelId).map(artist => [artist.channelId, popularSeed(artist)]));
-  let done = await load([...popular.values(), ...anchors.map(track => similarSeed(track))]);
+  const loadChannels = ofArtists => load(ofArtists.filter(artist => artist.channelId).flatMap(artist => [popularSeed(artist), latestSeed(artist)]));
+  let done = await loadChannels(artists);
+  if (done) done = await load(anchors.map(track => similarSeed(track)));
   const isFound = candidate => !candidate.sourceKey.startsWith('similar:');
+  if (done) done = await loadChannels(artists.filter(artist => !artist.channelId).map(artist => ({ ...artist, channelId: findChannel(artist, loaded) })));
   if (done) {
-    const songs = artist => loaded.filter(candidate => isFound(candidate) && artistKeys({ title: candidate.title, channel: candidate.artist }).includes(artist.key)).length;
+    const songs = artist => new Set(loaded.filter(candidate => isFound(candidate) && artistKeys({ title: candidate.title, channel: candidate.artist }).includes(artist.key)).map(candidate => candidate.youtubeVideoId)).size;
     done = await load(artists.slice(0, SEARCHED_ARTISTS).filter(artist => songs(artist) < ENOUGH_SONGS).map(artist => artistSeed(artist.label))) || !spare;
   }
   const all = new Map([...anchors, ...chosenAnchors(person.chosen, loaded.filter(isFound))].map(track => [track.videoId, track]));

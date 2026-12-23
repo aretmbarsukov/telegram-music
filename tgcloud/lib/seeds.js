@@ -3,7 +3,7 @@ import { recommendationSeeds } from '../schema.js';
 import { RECOMMENDATIONS_TTL_MS } from './config.js';
 import { YouTubeError } from './errors.js';
 import { chunks, DAY } from './util.js';
-import { getPopularIds, getSimilarIds, getTrendingMusic, getVideos, isPlayable, looksLikeMusic, NON_MUSIC_TITLE, searchVideoIds } from './youtube.js';
+import { getLatestIds, getPopularIds, getSimilarIds, getTrendingMusic, getVideos, isPlayable, looksLikeMusic, NON_MUSIC_TITLE, searchVideoIds } from './youtube.js';
 
 /** The tracks behind the seeds of My Vibe: asked from YouTube, kept in `recommendation_seeds`. */
 
@@ -40,6 +40,7 @@ async function fetchSeeds(seeds) {
       if (seed.kind === 'trending') return [seed.sourceKey, { videos: await getTrendingMusic(seed.regionCode) }];
       if (seed.kind === 'similar') return [seed.sourceKey, { ids: await getSimilarIds(seed.videoId) }];
       if (seed.kind === 'popular') return [seed.sourceKey, { ids: await getPopularIds(seed.channelId) }];
+      if (seed.kind === 'latest') return [seed.sourceKey, { ids: await getLatestIds(seed.channelId) }];
       return [seed.sourceKey, { ids: await searchVideoIds(seed.query, { maxResults: 50, short: seed.short, popular: seed.kind === 'topic', language: seed.language }) }];
     } catch (error) {
       return [seed.sourceKey, { error }];
@@ -49,8 +50,9 @@ async function fetchSeeds(seeds) {
   const details = await Promise.allSettled(chunks(ids, 50).map(getVideos));
   const videos = new Map(details.flatMap(result => result.value ?? []).map(video => [video.videoId, video]));
   const detailsError = details.find(result => result.reason)?.reason;
-  const viewed = new Set(seeds.filter(seed => seed.kind === 'topic' || seed.kind === 'popular').map(seed => seed.sourceKey));
-  const isMusic = (sourceKey, video) => (sourceKey.startsWith('popular:') ? looksLikeMusic(video) : !video.categoryId || video.categoryId === '10');
+  const ofChannel = new Set(seeds.filter(seed => seed.channelId).map(seed => seed.sourceKey));
+  const viewed = new Set([...ofChannel, ...seeds.filter(seed => seed.kind === 'topic').map(seed => seed.sourceKey)]);
+  const isMusic = (sourceKey, video) => (ofChannel.has(sourceKey) ? looksLikeMusic(video) : !video.categoryId || video.categoryId === '10');
   return new Map([...found].map(([sourceKey, entry]) => {
     if (entry.error) return [sourceKey, entry.error];
     if (detailsError && entry.ids?.length && !entry.ids.some(id => videos.has(id))) return [sourceKey, detailsError];
@@ -61,7 +63,7 @@ async function fetchSeeds(seeds) {
   }));
 }
 
-const isLookup = seed => ['similar', 'popular', 'trending'].includes(seed.kind);
+const isLookup = seed => ['similar', 'popular', 'latest', 'trending'].includes(seed.kind);
 
 /**
  * Candidates for every seed. A seed cached in `recommendation_seeds` never

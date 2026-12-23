@@ -139,9 +139,10 @@ export async function getMyVibe(userId, { limit = 5, settings = {}, session = []
     if (picked.length >= limit) break;
     if (wish.notice) notice ??= wish.notice;
   }
-  const tracks = pickNext(pool, { picked, history, session, settings: {}, limit, repeat: true }).map(toTrack);
-  // The history, the likes and the profile need titles of the new tracks. They
-  // may come from the seed cache, so they count as fetched a cache lifetime ago.
-  await saveMetadata(tracks.filter(track => !taste.some(known => known.videoId === track.videoId && known.title)), now - RECOMMENDATIONS_TTL_MS);
-  return { tracks, coldStart, ...(notice ? { notice } : {}) };
+  picked = pickNext(pool, { picked, history, session, settings: {}, limit, repeat: true });
+  // The history, the likes and the profile need to know the new tracks. They may
+  // come from the seed cache, so they count as fetched a cache lifetime ago.
+  const known = new Set(taste.filter(track => track.title).map(track => track.videoId));
+  await saveMetadata(picked.map(entry => entry.track).filter(track => !known.has(track.videoId)), now - RECOMMENDATIONS_TTL_MS);
+  return { tracks: picked.map(toTrack), coldStart, ...(notice ? { notice } : {}) };
 }

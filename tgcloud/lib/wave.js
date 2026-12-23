@@ -228,9 +228,18 @@ function sessionSeedWeights(candidates, session, taste) {
   return factors;
 }
 
-function reasonFor(entry, profile) {
+function partOfDay(time) {
+  const hour = new Date(time).getUTCHours();
+  return hour < 5 || hour > 22 ? 'вночі' : hour < 11 ? 'вранці' : hour < 17 ? 'вдень' : 'ввечері';
+}
+
+/** From this effect of the hour on, it is what speaks for a track. */
+const TELLING = 0.4;
+
+function reasonFor(entry, profile, now) {
   if (entry.familiar) return entry.taste?.liked ? 'З улюбленого' : 'З твоєї музики';
   if (entry.seed?.kind === 'topic') return 'Під твої налаштування';
+  if (entry.moment > TELLING) return `Ти любиш таке ${partOfDay(now)}`;
   const label = entry.seed?.kind === 'similar' ? entry.seed.label : entry.label;
   if (label) return `Схоже на «${label.slice(0, 80)}»`;
   const artist = profile.artists.find(feature => feature.key === entry.artists[0]);
@@ -338,18 +347,20 @@ export function buildPool({ candidates, seeds, tasteTracks, map = [], genres = n
     entry.score = entry.base + (offTopic ? 0.4 : 1.2) * entry.closeness - (offTopic ? 0.4 : 0)
       + Object.values(effects).reduce((sum, effect) => sum + effect, 0)
       + 0.8 * (main ?? 0) + 0.3 * Math.max(0, ...others)
-      // Among the loved tracks, those not heard for a while go first.
-      + (entry.familiar ? 0.2 * cap(trackWeight(entry.taste), 4) + 0.4 * Math.min(1, (lastPlayed.get(key) ?? 300) / 300) : 0)
-      + (settings.character === 'popular' ? 3 : settings.character === 'unfamiliar' ? 0 : 0.1) * popularity(track.views)
-      + (entry.familiar ? 0 : 0.5 * genreFit(track.genres, genres))
-      // The language of a known artist is fine, whatever the title looks like.
-      + (entry.familiar || settings.language || main > 0 || !profile.languages ? 0 : 1.5 * fit(profile.languages[scriptOf(track)], USUAL_LANGUAGE))
-      + (entry.familiar || !version ? 0 : 0.7 * fit(profile.versions[version] ?? 0))
-      + SURPRISE * random();
+      + SURPRISE * random()
+      + (entry.familiar
+        // Among the loved tracks, those not heard for a while go first.
+        ? 0.2 * cap(trackWeight(entry.taste), 4) + 0.4 * Math.min(1, (lastPlayed.get(key) ?? 300) / 300)
+        : (settings.character === 'popular' ? 3 : settings.character === 'unfamiliar' ? 0 : 0.1) * popularity(track.views)
+          + 0.5 * genreFit(track.genres, genres)
+          // The language of a known artist is fine, whatever the title looks like.
+          + (settings.language || main > 0 || !profile.languages ? 0 : 1.5 * fit(profile.languages[scriptOf(track)], USUAL_LANGUAGE))
+          + (version ? 0.7 * fit(profile.versions[version] ?? 0) : 0));
     entry.skipped = !entry.familiar && skippedSongs.has(key);
     entry.loved = main >= LOVED || entry.artists.some(artist => profile.leading?.has(artist));
     entry.direction = entry.seed?.sourceKey ?? entry.label ?? null;
-    entry.reason = reasonFor(entry, profile);
+    entry.moment = effects.moment;
+    entry.reason = reasonFor(entry, profile, now);
     entries.push(entry);
   }
   return entries.sort((a, b) => b.score - a.score);

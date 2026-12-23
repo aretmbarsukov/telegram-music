@@ -6,12 +6,14 @@ import { DAY, isoDurationToSeconds, MINUTE } from './util.js';
 
 /** What the database knows about a listener of My Vibe. */
 
+const genresOf = ({ genres }) => (genres ? JSON.parse(genres) : null);
+
 /** Everything the listener liked, saved, played often, finished, skipped or disliked: one entry per video. */
 export async function loadTasteTracks(userId, history, now) {
   const plays = new Map(history.map(track => [track.videoId, track.plays]));
   const rows = await db.all(sql`SELECT t.video_id, max(t.liked_at) AS liked_at, max(t.saved_at) AS saved_at, max(t.custom_title) AS custom_title,
       sum(t.finishes) AS finishes, sum(t.skips) AS skips, max(t.disliked) AS disliked,
-      m.title, m.channel_title, m.channel_id, m.thumbnail_url, m.duration, m.status
+      m.title, m.channel_title, m.channel_id, m.thumbnail_url, m.duration, m.genres, m.views, m.status
     FROM (
       SELECT video_id, created_at AS liked_at, NULL AS saved_at, NULL AS custom_title, 0 AS finishes, 0 AS skips, 0 AS disliked FROM favorites WHERE user_id = ${userId}
       UNION ALL
@@ -34,6 +36,8 @@ export async function loadTasteTracks(userId, history, now) {
     channelId: row.channel_id,
     thumbnail: row.thumbnail_url,
     duration: row.duration,
+    genres: genresOf(row),
+    views: row.views,
     available: row.status !== 'UNAVAILABLE',
     liked: row.liked_at !== null,
     likedAt: row.liked_at,
@@ -93,7 +97,7 @@ export async function loadPlays(userId, taste, { playing = null, now }) {
       videoId: row.video_id,
       title: row.title,
       channel: row.channel_title,
-      genres: row.genres ? JSON.parse(row.genres) : [],
+      genres: genresOf(row),
       views: row.views,
       at: row.played_at,
       pause: end - row.played_at,

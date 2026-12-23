@@ -16,6 +16,7 @@ const SONGS = { uk: ['Світанок і ми', 'Дорога додому', '�
 const songs = NAMES.flatMap((name, artist) => SONGS[artist < 4 ? 'uk' : artist < 8 ? 'ru' : 'en'].map((song, index) =>
   [`song${String(artist).padStart(3, '0')}000${index}`, `${name} - ${song}`, name, `PT3M${10 + index}S`]));
 const everything = [...catalog, ...songs];
+const GENRES = ['Pop_music', 'Rock_music', 'Hip_hop_music'];
 const channelIdOf = title => `UC${title.replace(/\s/g, '')}`;
 const video = ([id, title, channelTitle, duration]) => ({
   id,
@@ -23,6 +24,7 @@ const video = ([id, title, channelTitle, duration]) => ({
   contentDetails: { duration },
   status: { embeddable: true, privacyStatus: 'public' },
   statistics: { viewCount: String(10_000 * (1 + (Number(id.slice(4, 7)) || 0) ** 3)) },
+  ...(id.startsWith('song') ? { topicDetails: { topicCategories: ['Music', GENRES[Number(id.slice(4, 7)) % 3]].map(name => `https://en.wikipedia.org/wiki/${name}`) } } : {}),
 });
 
 export function createFakeYouTube() {
@@ -52,8 +54,9 @@ export function createFakeYouTube() {
           return respond(200, { items: [{ id: params.get('id'), snippet: { title: 'Luna demo playlist' }, contentDetails: { itemCount: fake.playlist.length }, status: { privacyStatus: 'public' } }] });
         case 'playlistItems': {
           const listId = params.get('playlistId');
-          if (listId.startsWith('UULP')) { // the popular videos of a channel
+          if (/^UUL[PF]/.test(listId)) { // the popular and the latest videos of a channel
             const found = songs.filter(([, , channel]) => channelIdOf(channel) === `UC${listId.slice(4)}`);
+            if (listId.startsWith('UULF')) found.reverse();
             if (!found.length) return respond(404, { error: { errors: [{ reason: 'playlistNotFound' }] } });
             return respond(200, { items: found.map(([videoId]) => ({ contentDetails: { videoId } })) });
           }

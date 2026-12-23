@@ -276,6 +276,9 @@ test('My Vibe follows the settings: language, character, mood and a start track'
   const favorite = await page({ settings: { character: 'favorite' } });
   assert.deepEqual(ids(favorite).slice(0, 3).sort(), ['song0000000', 'song0100000', 'song0200000']);
   assert.ok(new Set(ids(favorite)).size === 10 && /вже прозвучало/.test(favorite.notice), 'new songs follow when the favourites are over');
+  await love('song0310000');
+  const popular = await page({ settings: { character: 'popular' } });
+  assert.ok(popular.tracks.slice(0, 5).filter(track => track.familiar).length <= 1, 'the hits of the world, not only of the library');
   const unfamiliar = await page({ settings: { character: 'unfamiliar' } });
   assert.ok(unfamiliar.tracks.length === 10 && !unfamiliar.tracks.some(track => track.familiar));
 
@@ -376,6 +379,18 @@ test('the popular songs of an artist come from the channel, a search is only the
   assert.ok(youtube.calls.filter(path => path === 'search').length <= 4);
 });
 
+test('the own channel of an artist is found among similar tracks, and it brings the latest songs too', async () => {
+  const elsewhere = youtube.addSong('song0200009', 'Night Ferry - Lights', 'Some Label');
+  youtube.similar = () => ['song0200000', 'song0210000'];
+  await love(elsewhere);
+  await call('getMyVibe');
+  for (let round = 0; round < local.queue.length; round++) await task('buildTaste', local.queue[round].input);
+  const rows = await db.select().from(schema.recommendationSeeds).all();
+  const songsOf = key => rows.find(row => row.sourceKey === key)?.candidates.map(song => song.youtubeVideoId);
+  assert.deepEqual(songsOf('popular:UCNightFerry'), ['song0200000', 'song0200001', 'song0200002']);
+  assert.deepEqual(songsOf('latest:UCNightFerry'), ['song0200002', 'song0200001', 'song0200000']);
+});
+
 test('the taste map is built from cheap lookups when the searches of the day are used up', async () => {
   await kv.set(`youtube-quota:${new Date().toISOString().slice(0, 10)}`, 6_000);
   await call('setVibeArtists', { artists: ['Neon Harbor', 'Nobody Knows'] });
@@ -430,6 +445,7 @@ test('titles tell the artists, the song and the language', async () => {
   assert.deepEqual(artistKeys({ title: 'MACAN, ALBLAK 52 - FLAGMAN', channel: 'GOLDEN SOUND' }), ['macan', 'alblak 52']);
   assert.deepEqual(artistKeys({ title: 'Guf feat. Баста - Только Сегодня (slowed + reverb)' }), ['guf', 'basta']);
   assert.deepEqual(artistKeys({ title: 'Гуф - Письмо домой' }), ['guf'], 'both spellings are one artist');
+  assert.deepEqual(artistKeys({ title: 'Max Korzh - Горы' }), artistKeys({ title: 'Макс Корж - Малиновый закат' }));
   assert.deepEqual(artistKeys({ title: '8. Jah Khalib - Колыбельная' }), ['jah khalib']);
   assert.deepEqual(artistKeys({ title: 'Топит', channel: 'ANNA ASTI - Topic' }), ['anna asti']);
   assert.deepEqual(...['Наталья Могилевская - Луна', 'Наталія Могилевська - Мадонна'].map(title => artistKeys({ title })));
@@ -518,6 +534,19 @@ test('My Vibe learns a taste map in the background, and a YouTube mix is not the
   assert.ok(!page.tracks.some(track => track.familiar && track.videoId.startsWith('song03')));
 });
 
+test('the genre and the views of what was played are known, also of what was played before they were kept', async () => {
+  const known = async () => {
+    const rows = await db.select().from(schema.youtubeMetadata).all();
+    return rows.filter(row => row.videoId.startsWith('song')).every(row => row.genres?.length === 1 && row.views > 0);
+  };
+  await love('song0200000');
+  for (const { videoId } of (await call('getMyVibe', { limit: 10 })).tracks) await play(videoId, 1);
+  assert.equal(await known(), true);
+  await db.update(schema.youtubeMetadata).set({ genres: null, views: null }).run();
+  for (let round = 0; round < local.queue.length; round++) await task('buildTaste', local.queue[round].input);
+  assert.equal(await known(), true);
+});
+
 test('My Vibe turns to what gets heard and away from what gets skipped, within one run', async t => {
   steady(t);
   for (const id of ['song0000000', 'song0010000', 'song0200000', 'song0210000']) await love(id);
@@ -544,12 +573,16 @@ test('My Vibe knows what the listener wants to hear at which hour', async t => {
       for (const id of other) await play(id, 0.02);
     }
   }
-  const latinAt = async hour => {
+  const tracksAt = async hour => {
     at(11, hour);
-    return (await call('getMyVibe', { limit: 10 })).tracks.filter(isLatin).length;
+    return (await call('getMyVibe', { limit: 10 })).tracks;
   };
-  const [morning, evening] = [await latinAt(8), await latinAt(20)];
-  assert.ok(morning >= evening + 3, `${morning} in the morning, ${evening} in the evening`);
+  const [morning, evening] = [await tracksAt(8), await tracksAt(20)];
+  const [latinThen, latinLater] = [morning, evening].map(tracks => tracks.filter(isLatin).length);
+  assert.ok(latinThen >= latinLater + 3, `${latinThen} in the morning, ${latinLater} in the evening`);
+  // 8 and 20 o'clock UTC are 10 and 22 in Kyiv.
+  const reasons = tracks => new Set(tracks.map(track => track.reason));
+  assert.ok(reasons(morning).has('Ти любиш таке вранці') && reasons(evening).has('Ти любиш таке ввечері'), [...reasons(morning), ...reasons(evening)].join());
 });
 
 test('the plays tell how each track went', async t => {
@@ -622,6 +655,20 @@ test('saved songs come as often as the listener wants them', async t => {
   assert.ok(heard >= 7 && skipped <= 3 && skipped >= 1, `${heard} against ${skipped} of 20`);
 });
 
+test('among the saved songs, those of the genre that goes well now come first', async t => {
+  steady(t);
+  // Of the made-up artists in English, 10, 13, 16... play rock and 9, 12, 15... pop.
+  for (const artist of ['09', 10, 12, 13, 15, 16, 18, 19]) await love(`song0${artist}0000`);
+  for (const [rock, pop] of [[22, 21], [25, 24], [28, 27]]) {
+    for (const [artist, share] of [[rock, 1], [pop, 0]]) {
+      await call('previewLink', { url: `https://youtu.be/song0${artist}0000` });
+      await play(`song0${artist}0000`, share);
+    }
+  }
+  const page = await call('getMyVibe', { limit: 4, settings: { character: 'favorite' } });
+  assert.deepEqual(page.tracks.map(track => Number(track.videoId.slice(4, 7)) % 3), [1, 1, 1, 1], ids(page).join());
+});
+
 test('New Year songs play around the New Year only', async t => {
   const { isHolidaySong } = await import('./tgcloud/lib/songs.js');
   const holiday = ['Дискотека Авария - Новогодняя', 'Mariah Carey - All I Want for Christmas Is You', 'Щедрик', 'Wham! - Last Christmas', 'Винник - З Новим роком', 'Ёлочка гори', 'Jingle Bells'];
@@ -670,6 +717,19 @@ test('what went well lately, at this hour, on such days and in this run decides 
   const workdays = [1, 2, 5, 6].flatMap(day => [[24 * day, rap, 1], [24 * day, rock, -1]]);
   assert.deepEqual([best([...weekend, ...workdays]), best([...weekend, ...workdays], wednesday + 3 * 24 * HOUR)], ['rap', 'rock'], 'rap on workdays, rock at the weekend');
   assert.equal(best([...days.flatMap(day => [[24 * day, rap, 1], [24 * day, rock, -1]]), [0.2, rap, -1, true], [0.15, rap, -1, true], [0.1, rock, 1, true], [0.05, rap, -1, true]]), 'rock', 'not today');
+
+  // The type of a song also is its language, how known it is and whether it is a remix, a slowed or a live version.
+  const liked = (track, plays) => {
+    const model = learn(plays.map(([played, outcome], index) => ({ at: wednesday - (index + 1) * 24 * HOUR, features: describeTrack(played), outcome, current: false })), wednesday);
+    return Object.values(model.effect(describeTrack(track))).reduce((sum, effect) => sum + effect, 0) > 0;
+  };
+  const titled = (title, views) => ({ title, views });
+  const byLanguage = ['Їжак - Перша', 'Рысь - Ночь', 'Fox - First', 'Єнот - Друга', 'Рыба - День', 'Wolf - Second'].map(title => [titled(title), /[a-z]/i.test(title) ? 1 : -1]);
+  assert.deepEqual([liked(titled('Кот - Дорога'), byLanguage), liked(titled('Bear - Third'), byLanguage)], [false, true], 'a title in plain Cyrillic letters');
+  const byVersion = ['Fox - First', 'Wolf - Second (slowed)', 'Bear - Third', 'Lynx - Fourth (slowed + reverb)'].map(title => [titled(title), title.includes('slowed') ? 1 : -1]);
+  assert.deepEqual([liked(titled('Owl - Fifth (Slowed)'), byVersion), liked(titled('Owl - Fifth'), byVersion)], [true, false]);
+  const byFame = [['Fox - First', 2e8], ['Wolf - Second', 4e5], ['Bear - Third', 9e8], ['Lynx - Fourth', 1e5]].map(([title, views]) => [titled(title, views), views < 1e6 ? 1 : -1]);
+  assert.deepEqual([liked(titled('Owl - Fifth', 7e5), byFame), liked(titled('Owl - Fifth', 5e8), byFame)], [true, false]);
 });
 
 test('metadata is refreshed from day 25 and dropped at day 30', async () => {

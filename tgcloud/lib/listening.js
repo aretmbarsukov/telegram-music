@@ -1,4 +1,4 @@
-import { artistKeys, scriptOf } from './songs.js';
+import { artistKeys, scriptOf, versionOf } from './songs.js';
 import { DAY, HOUR } from './util.js';
 
 /**
@@ -22,6 +22,12 @@ export function outcomeOf({ liked, disliked, share }) {
 /** YouTube's counts of views in steps: hardly known songs and worldwide hits are a matter of taste too. */
 const fameOf = views => (views ? Math.min(9, Math.max(5, Math.floor(Math.log10(views)))) : 'unknown');
 
+/** Many Cyrillic titles have no letter that tells the language, so those that do count for both. */
+function languagesOf(track) {
+  const script = scriptOf(track);
+  return script === 'uk' || script === 'ru' ? ['cyrillic', script] : [script];
+}
+
 /**
  * `[name, value]` of every feature of a track.
  * near: `[id of a loved track, closeness]` for every list of similar tracks it is in
@@ -33,7 +39,8 @@ export function describeTrack(track, { near = [], own = null } = {}) {
     ...artistKeys(track).map((key, index) => [`artist:${key}`, index ? 0.6 : 1]),
     ...near.map(([id, closeness]) => [`near:${id}`, closeness / Math.sqrt(near.length)]),
     ...genres.map(genre => [`genre:${genre}`, 1 / Math.sqrt(genres.length)]),
-    [`language:${scriptOf(track)}`, 1],
+    ...languagesOf(track).map(language => [`language:${language}`, 1]),
+    [`version:${versionOf(track.title) ?? 'original'}`, 1],
     [`fame:${fameOf(track.views)}`, 1],
     ...(own === null ? [] : [[`own:${own}`, 1]]),
   ];
@@ -41,9 +48,9 @@ export function describeTrack(track, { near = [], own = null } = {}) {
 
 /** How many plays it takes to believe half of what they say, by the type of the feature. */
 const DOUBT = {
-  usual: { artist: 2, near: 3, genre: 4, language: 4, fame: 4, own: 3 },
-  moment: { artist: 6, near: 4, genre: 2, language: 2, fame: 12, own: 4 },
-  current: { artist: 1.5, near: 1.5, genre: 2, language: 2, fame: 4, own: 2 },
+  usual: { artist: 2, near: 3, genre: 4, language: 4, version: 4, fame: 4, own: 3 },
+  moment: { artist: 6, near: 4, genre: 2, language: 2, version: 4, fame: 12, own: 4 },
+  current: { artist: 1.5, near: 1.5, genre: 2, language: 2, version: 2, fame: 4, own: 2 },
 };
 
 /** Plays count half after this many days, and in the current run after this many tracks. */

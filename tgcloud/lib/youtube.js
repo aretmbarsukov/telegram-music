@@ -156,6 +156,9 @@ export const getSimilarIds = async videoId => (await listVideoIds(`RD${videoId}`
  */
 export const getPopularIds = channelId => listVideoIds(`UULP${channelId.slice(2)}`);
 
+/** The 50 latest videos of a channel without Shorts and streams, also undocumented. */
+export const getLatestIds = channelId => listVideoIds(`UULF${channelId.slice(2)}`);
+
 /** Regional music chart. Costs 1 quota unit, so it backs the cold start of My Vibe. */
 export async function getTrendingMusic(regionCode) {
   const result = await request('videos', { part: 'snippet,contentDetails,status,statistics,topicDetails', chart: 'mostPopular', videoCategoryId: '10', regionCode, maxResults: '50' });
