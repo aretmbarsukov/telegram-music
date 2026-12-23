@@ -78,6 +78,9 @@ export const playbackHistory = table('playback_history', {
   userId: integer('user_id').notNull(),
   videoId: text('video_id').notNull(),
   playedAt: integer('played_at').notNull(),
+  heard: integer('heard'), // seconds really played; null: not known
+  duration: integer('duration'), // of the track, in seconds
+  source: text('source'), // 'vibe' when My Vibe chose the track
 }, t => ({
   playedIdx: index('idx_history_played').on(t.userId, t.playedAt),
 }));

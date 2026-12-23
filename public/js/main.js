@@ -4,6 +4,7 @@
 // re-rendered as HTML strings; all interaction goes through a handful of
 // delegated listeners registered once with a shared AbortSignal.
 
+import { PlayMeter } from './play-meter.js';
 import { PlayerQueue } from './player-queue.js';
 import { YouTubePlayer } from './youtube-player.js';
 import { bindPlaybackShortcuts } from './keyboard.js';
@@ -69,6 +70,9 @@ let health = null;
 let healthPromise = null;
 let seeking = false;
 let lastRecorded = null;
+// The play going on: { saved, meter, duration, halfway }, `saved` resolves to its id in the history.
+let play = null;
+let reported = Promise.resolve();
 let vibeRequest = 0;
 let vibeSettingsTimer = null;
 let failedInARow = 0;
@@ -243,7 +247,7 @@ async function fetchVibe(session = []) {
   try {
     const data = await api('/api/recommendations/my-vibe', {
       method: 'POST',
-      body: JSON.stringify({ settings: vibe.settings, session: session.slice(-50), ...(vibe.start ? { trackId: vibe.start.id } : {}) }),
+      body: JSON.stringify({ settings: vibe.settings, session: session.slice(-50), utcOffset: -new Date().getTimezoneOffset(), ...(vibe.start ? { trackId: vibe.start.id } : {}) }),
     });
     if (request !== vibeRequest) return null;
     for (const row of data.tracks) vibe.reasons[rememberTrack(row)] = row.reason;
@@ -293,6 +297,7 @@ async function runSearch(query) {
 // ---------- playback ----------
 function startTrack(id) {
   if (!id) return;
+  finishPlay();
   lastRecorded = null;
   Object.assign(state.playback, { currentTime: 0, duration: 0 });
   engine.load(id, { autoplay: true });
@@ -327,11 +332,11 @@ function step(direction, reason = 'manual') {
     engine.seek(0);
     return;
   }
-  const learned = direction > 0 ? sendPlaySignal(reason) : null;
+  finishPlay();
   const id = direction > 0 ? queue.next(reason) : queue.previous();
   if (id) startTrack(id);
   if (direction > 0 && isVibe()) {
-    void Promise.resolve(learned).then(() => rebuildVibe({ advance: !id }));
+    void rebuildVibe({ advance: !id });
     return;
   }
   if (id) return;
@@ -341,27 +346,36 @@ function step(direction, reason = 'manual') {
 
 const isVibe = () => queue.context?.type === 'vibe';
 
-function sendSignal(videoId, signal) {
-  return api(`/api/tracks/${encodeURIComponent(videoId)}/signal`, { method: 'POST', body: JSON.stringify({ signal }) }).catch(() => {});
+/** Tells the server how long the current track was heard: My Vibe learns from it. */
+function reportPlay() {
+  const { saved, meter, duration } = play;
+  if (!duration) return;
+  const body = JSON.stringify({ heard: Math.round(meter.heard), duration: Math.round(duration) });
+  reported = Promise.all([saved, reported])
+    .then(([id]) => id && api(`/api/history/${encodeURIComponent(id)}`, { method: 'PATCH', body })).catch(() => {});
 }
 
-/**
- * Tells the server how the current track ended. A skip only says something in
- * My Vibe, and only in the first half: later it is "heard enough", not "not mine".
- * Nor does it say anything about a favourite: "saved, next one".
- */
-function sendPlaySignal(reason) {
-  const id = queue.current;
-  const { currentTime, duration } = state.playback;
-  const progress = duration > 0 ? currentTime / duration : 0;
-  const finished = reason === 'ended' || progress >= 0.8;
-  if (!id || (reason !== 'ended' && reason !== 'manual') || (!finished && (!isVibe() || progress >= 0.5 || state.favorites.includes(id)))) return null;
-  return sendSignal(id, finished ? 'finish' : 'skip');
+function measurePlay(currentTime, duration) {
+  if (!play || !duration) return;
+  play.meter.tick(currentTime);
+  play.duration = duration;
+  if (play.halfway || play.meter.heard < duration / 2) return;
+  // Until now the next tracks were chosen for a skip. Half of the track heard
+  // means "more like this", and it is stored even if the window gets closed.
+  play.halfway = true;
+  reportPlay();
+  void rebuildVibe();
+}
+
+function finishPlay() {
+  if (play) reportPlay();
+  play = null;
 }
 
 // My Vibe is rebuilt after every track, like and dislike: what the server
 // chooses now replaces everything that was waiting in the queue.
 async function rebuildVibe({ advance = false } = {}) {
+  await reported;
   if (!isVibe()) return;
   const ids = await fetchVibe(queue.snapshot().items.slice(0, queue.index + 1));
   if (!ids || !isVibe()) return;
@@ -456,7 +470,7 @@ async function dislikeCurrent() {
   const id = queue.current;
   if (!id) return;
   state.favorites = state.favorites.filter(item => item !== id);
-  const saved = sendSignal(id, 'dislike');
+  const saved = api(`/api/tracks/${encodeURIComponent(id)}/signal`, { method: 'POST', body: JSON.stringify({ signal: 'dislike' }) }).catch(() => {});
   notify(tr('disliked'));
   const next = queue.next('manual');
   if (next) startTrack(next);
@@ -470,7 +484,9 @@ function recordPlayback(id) {
   lastRecorded = id;
   if (!state.recent.includes(id)) state.recent.unshift(id);
   else state.recent = [id, ...state.recent.filter(item => item !== id)];
-  api('/api/history', { method: 'POST', body: JSON.stringify({ videoId: id }) }).catch(() => {});
+  const saved = api('/api/history', { method: 'POST', body: JSON.stringify({ videoId: id, ...(isVibe() ? { source: 'vibe' } : {}) }) })
+    .then(row => row.id).catch(() => null);
+  play = { saved, meter: new PlayMeter(), duration: 0, halfway: false };
 }
 
 function setVolume(percent) {
@@ -1048,6 +1064,7 @@ cleanups.push(engine.on('time', ({ currentTime, duration }) => {
   state.playback.currentTime = currentTime;
   state.playback.duration = duration;
   renderProgress();
+  measurePlay(currentTime, duration);
 }));
 cleanups.push(engine.on('ended', () => step(1, 'ended')));
 cleanups.push(engine.on('volume', renderVolume));
@@ -1260,6 +1277,7 @@ $$('[data-action="theme"]').forEach(button => button.setAttribute('aria-pressed'
 
 // ---------- unmount ----------
 export function unmount() {
+  finishPlay();
   domController.abort();
   for (const cleanup of cleanups.splice(0)) {
     try { cleanup(); } catch { /* Keep tearing down. */ }

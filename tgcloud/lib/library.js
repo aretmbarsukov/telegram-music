@@ -28,8 +28,16 @@ export async function listHistory(userId) {
   return rows.map(row => ({ id: row.id, videoId: row.video_id, playedAt: iso(row.played_at), ...trackView(row) }));
 }
 
-export async function addHistory(userId, videoId) {
-  await db.insert(playbackHistory).values({ id: newId(), userId, videoId, playedAt: Date.now() }).run();
+/** `source`: 'vibe' when My Vibe chose the track. Returns the id for setPlayTime. */
+export async function addHistory(userId, videoId, source = null) {
+  const id = newId();
+  await db.insert(playbackHistory).values({ id, userId, videoId, playedAt: Date.now(), source }).run();
+  return id;
+}
+
+/** How long a track of the history was heard, in seconds. */
+export async function setPlayTime(userId, id, heard, duration) {
+  await db.update(playbackHistory).set({ heard, duration }).where(and(eq(playbackHistory.id, id), eq(playbackHistory.userId, userId))).run();
 }
 
 export const SIGNALS = ['finish', 'skip', 'dislike'];

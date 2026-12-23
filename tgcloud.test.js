@@ -147,6 +147,19 @@ test('search filters non-music and marks playlists that have the track', async (
   assert.deepEqual(tracks.find(track => track.videoId === '60ItHLz5WEA').playlistIds, [playlistId]);
 });
 
+test('the history keeps how long each track was heard', async () => {
+  const { id } = await call('addHistory', { videoId: '60ItHLz5WEA', source: 'vibe' });
+  await call('addHistory', { videoId: '9bZkp7q19f0', source: 'elsewhere' });
+  const rows = async () => (await db.select().from(schema.playbackHistory).all()).map(({ videoId, heard, duration, source }) => [videoId, heard, duration, source]);
+  assert.deepEqual(await rows(), [['60ItHLz5WEA', null, null, 'vibe'], ['9bZkp7q19f0', null, null, null]]);
+  await call('setPlayTime', { id, heard: 106.4, duration: 212.3 });
+  await call('setPlayTime', { id, heard: 3, duration: 212 }, other);
+  assert.deepEqual((await rows())[0], ['60ItHLz5WEA', 106, 212, 'vibe'], 'only the listener changes it');
+  for (const input of [{ heard: -1, duration: 212 }, { heard: 'x', duration: 212 }, { heard: 5, duration: 0 }]) {
+    await assert.rejects(call('setPlayTime', { id, ...input }), /Invalid play time/);
+  }
+});
+
 test('rate limits and the daily quota stop requests to YouTube', async () => {
   for (let index = 0; index < 10; index++) await call('searchTracks', { query: 'music' });
   await assert.rejects(call('searchTracks', { query: 'music' }), error => error.parameters.code === 'RATE_LIMITED');
@@ -494,6 +507,37 @@ test('My Vibe learns a taste map in the background, and a YouTube mix is not the
   assert.ok(!page.tracks.some(track => track.familiar && track.videoId.startsWith('song03')));
 });
 
+test('a play tells how well a track went: by the heart and by how long it was heard', async () => {
+  const { outcomeOf } = await import('./tgcloud/lib/listening.js');
+  const plays = [{ liked: true, share: 0.1 }, { share: 1 }, { share: 0.8 }, { share: 0.5 }, { share: 0 }, { disliked: true, share: 1 }, { share: null }];
+  assert.deepEqual(plays.map(outcomeOf), [2, 1, 1, 0, -1, -2, null]);
+});
+
+test('what went well lately, at this hour, on such days and in this run decides what fits now', async () => {
+  const { describeTrack, learn } = await import('./tgcloud/lib/listening.js');
+  const HOUR = 3_600_000;
+  const wednesday = Date.UTC(2026, 11, 23, 21);
+  const song = (artist, genre) => describeTrack({ title: `${artist} - Song`, genres: [genre] });
+  const rap = song('Rapper', 'Hip_hop_music');
+  const rock = song('Rocker', 'Rock_music');
+  /** Which of two songs nobody heard yet fits better, by the plays: [hours before `now`, features, outcome, in this run]. */
+  const best = (plays, now = wednesday) => {
+    const model = learn(plays.map(([ago, features, outcome, current = false]) => ({ at: wednesday - ago * HOUR, features, outcome, current })), now);
+    const value = features => Object.values(model.effect(features)).reduce((sum, effect) => sum + effect, 0);
+    return value(song('New', 'Hip_hop_music')) > value(song('New', 'Rock_music')) ? 'rap' : 'rock';
+  };
+  const days = [1, 2, 3, 6];
+  assert.equal(best(days.flatMap(day => [[24 * day, rap, 1], [24 * day, rock, -1]])), 'rap');
+  assert.equal(best([...days.flatMap(day => [[24 * day, rap, -1], [24 * day, rock, 1]]), ...days.flatMap(day => [[24 * day + 5_000, rap, 1], [24 * day + 5_000, rock, -1]])]), 'rock', 'the last weeks count more than last spring');
+
+  const byHour = days.flatMap(day => [[24 * day, rap, 1], [24 * day, rock, -1], [24 * day + 12, rap, -1], [24 * day + 12, rock, 1]]);
+  assert.deepEqual([best(byHour), best(byHour, wednesday + 12 * HOUR)], ['rap', 'rock'], 'rap in the evening, rock in the morning');
+  const weekend = [3, 4, 10, 11].flatMap(day => [[24 * day, rap, -1], [24 * day, rock, 1]]);
+  const workdays = [1, 2, 5, 6].flatMap(day => [[24 * day, rap, 1], [24 * day, rock, -1]]);
+  assert.deepEqual([best([...weekend, ...workdays]), best([...weekend, ...workdays], wednesday + 3 * 24 * HOUR)], ['rap', 'rock'], 'rap on workdays, rock at the weekend');
+  assert.equal(best([...days.flatMap(day => [[24 * day, rap, 1], [24 * day, rock, -1]]), [0.2, rap, -1, true], [0.15, rap, -1, true], [0.1, rock, 1, true], [0.05, rap, -1, true]]), 'rock', 'not today');
+});
+
 test('metadata is refreshed from day 25 and dropped at day 30', async () => {
   await call('previewLink', { url: 'https://youtu.be/60ItHLz5WEA' });
   const age = days => db.update(schema.youtubeMetadata).set({ refreshedAt: Date.now() - days * 86_400_000, retryAt: null }).run();
@@ -563,7 +607,7 @@ test('every REST request of the Mini App has a deployed endpoint', async () => {
   const endpoints = new Set((await readdir('tgcloud/endpoints')).map(file => file.replace('.js', '')));
   const requests = [
     ['/api/me'], ['/api/playlists'], ['/api/playlists', 'POST'], ['/api/playlists/p1'], ['/api/playlists/p1', 'PATCH'], ['/api/playlists/p1', 'DELETE'],
-    ['/api/playlists/p1/sync', 'POST'], ['/api/playlists/p1/tracks', 'POST'], ['/api/playlists/p1/tracks/i1', 'DELETE'], ['/api/history'], ['/api/history', 'POST'],
+    ['/api/playlists/p1/sync', 'POST'], ['/api/playlists/p1/tracks', 'POST'], ['/api/playlists/p1/tracks/i1', 'DELETE'], ['/api/history'], ['/api/history', 'POST'], ['/api/history/h1', 'PATCH'],
     ['/api/favorites'], ['/api/favorites/v1', 'POST'], ['/api/favorites/v1', 'DELETE'], ['/api/recommendations/my-vibe', 'POST'], ['/api/recommendations/artists'], ['/api/recommendations/artists', 'PUT'], ['/api/tracks/v1/signal', 'POST'],
     ['/api/youtube/search?q=%D1%96'], ['/api/youtube/preview', 'POST'], ['/api/youtube/import', 'POST'],
   ];

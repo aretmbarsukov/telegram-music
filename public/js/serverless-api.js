@@ -13,6 +13,7 @@ const ROUTES = [
   ['DELETE', /^\/api\/playlists\/([^/]+)\/tracks\/([^/]+)$/, 'removeTrack', ['playlistId', 'itemId']],
   ['GET', /^\/api\/history$/, 'listHistory'],
   ['POST', /^\/api\/history$/, 'addHistory'],
+  ['PATCH', /^\/api\/history\/([^/]+)$/, 'setPlayTime', ['id']],
   ['GET', /^\/api\/favorites$/, 'listFavorites'],
   ['POST', /^\/api\/favorites\/([^/]+)$/, 'setFavorite', ['videoId'], { liked: true }],
   ['DELETE', /^\/api\/favorites\/([^/]+)$/, 'setFavorite', ['videoId'], { liked: false }],
