@@ -46,6 +46,22 @@ test('pale and dark covers still give their own hue', () => {
   near(cover([70, [22, 34, 70]], [30, BLACK]), 225); // Night blue.
 });
 
+test('a hint of beige on a grey cover is no colour, a small dark blue beside red is', () => {
+  const paper = lookOf({ id, title: 'Artist - Song', pixels: cover([88, GREY], [12, [176, 160, 138]]) }).colours;
+  const none = lookOf({ id, title: 'Artist - Song', pixels: null }).colours;
+  assert.ok(apart(hue(paper[0]), hue(none[0])) < 5, `${paper[0]} instead of ${none[0]}`);
+  const night = lookOf({ id, title: 'Artist - Song', pixels: cover([60, [200, 40, 50]], [28, BLACK], [12, [30, 44, 92]]) }).colours;
+  assert.ok(night.some(colour => apart(hue(colour), 225) < 25), `no blue: ${night}`);
+});
+
+test('the three colours of a track differ from each other', () => {
+  const GOLD = [214, 170, 40], BRICK = [200, 60, 50];
+  for (const [most, rest] of [[GOLD, BRICK], [GREEN, TEAL], [RED, ORANGE], [ORANGE, TEAL], [BLUE, [150, 60, 220]], [GOLD, GOLD]]) {
+    const [one, two, three] = lookOf({ id, title: 'Artist - Song', pixels: cover([60, most], [40, rest]) }).colours.map(hue);
+    assert.ok(Math.min(apart(one, two), apart(two, three), apart(one, three)) > 9, `${most} with ${rest} gave ${[one, two, three].map(Math.round)}`);
+  }
+});
+
 test('hues that a cover lacks lie between its own or right beside them', () => {
   const sky = lookOf({ id, title: 'Artist - Song', pixels: cover([50, [40, 220, 150]], [50, [120, 90, 240]]) }).colours.map(hue);
   assert.ok(sky.every(value => value > 130 && value < 275), `green and violet gave ${sky}`);

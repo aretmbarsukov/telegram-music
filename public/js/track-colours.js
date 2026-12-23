@@ -84,11 +84,11 @@ function readCover(pixels) {
     return { weight, hue: turn((bin + .5 + (weight && near(weights, bin, [-.6, -.75, 0, .75, .6]) / weight)) * BIN), chroma: weight && near(chromas, bin) / weight };
   }).sort((one, other) => other.weight - one.weight);
   const [{ weight: strongest }] = peaks;
-  // A few coloured lights in the dark count when they agree.
-  if (strongest < (strongest > total / 2 ? .0005 : .0025)) return { hues: [], light };
+  // A few coloured lights in the dark count when they agree, the beige of old paper does not.
+  if (strongest < (strongest > total / 2 ? .0009 : .0025)) return { hues: [], light };
   const found = [];
   for (const peak of peaks) {
-    if (peak.weight < .15 * strongest || found.length === 3) break;
+    if (peak.weight < .12 * strongest || found.length === 3) break;
     if (found.every(({ hue }) => Math.abs(between(hue, peak.hue)) > 28)) found.push(peak);
   }
   return { hues: found, light };
@@ -112,12 +112,13 @@ export function lookOf({ id, title = '', mood = null, pixels = null }) {
   const own = numberOf(id);
   let hues = vibe.hues.map(hue => ({ hue: hue + own * (known ? 14 : 75), chroma: .1 }));
   if (cover?.hues.length) {
-    // Hues that the cover lacks lie beside its first one, or between two that are far apart.
+    // Hues that the cover lacks lie beside its own, or between two that are far apart.
     const [first, second, third] = cover.hues.map(({ hue, chroma }) => ({ hue: withoutOlive(hue), chroma }));
     const way = second ? between(first.hue, second.hue) : 0;
     const side = Math.sign(way || (known ? between(first.hue, vibe.hues[0]) : own)) || 1;
-    const beside = step => ({ ...first, hue: first.hue + (isOlive(first.hue + step) ? -2 * step : step) });
-    hues = [first, second ?? beside(34 * side), third ?? beside((Math.abs(way) > 75 ? 32 : -28) * side)];
+    const beside = (one, step) => ({ ...one, hue: one.hue + (isOlive(one.hue + step) ? -2 * step : step) });
+    const last = Math.abs(way) > 75 ? 32 * side : -28 * side;
+    hues = [first, second ?? beside(first, 34 * side), third ?? (second && isOlive(first.hue + last) ? beside(second, 28 * side) : beside(first, last))];
   }
   const light = .68 + vibe.light + (cover ? clamp((cover.light - .5) * .12, -.04, .04) : 0);
   // Yellow and green are bright by nature, blue and violet deep.

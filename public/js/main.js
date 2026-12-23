@@ -507,6 +507,14 @@ function setVolume(percent) {
   saveSettings();
 }
 
+/** A finger cannot hover: where the slider is hidden, the first tap on the speaker opens it and the next one mutes. */
+function openVolume({ pointerType }) {
+  const box = $('#volume-box');
+  if (pointerType !== 'touch' || box.classList.contains('is-open') || !window.matchMedia('(max-width: 900px)').matches) return false;
+  box.classList.add('is-open');
+  return true;
+}
+
 function toggleMute() {
   settings.muted = !settings.muted;
   if (!settings.muted && settings.volume === 0) settings.volume = 50;
@@ -978,6 +986,8 @@ function playingFrom() {
 async function takeColours() {
   const id = queue.current;
   const look = id ? await trackLook({ id, title: state.tracks[id]?.title, mood: isVibe() ? state.vibe.settings.mood : null }) : null;
+  // A track that cannot be played is skipped at once: its colours would only flash.
+  await new Promise(resolve => { setTimeout(resolve, 400); });
   if (id !== queue.current || look === state.look) return;
   state.look = look;
   dress($('#player-bar'), look);
@@ -1173,7 +1183,7 @@ function handleAction(button, event) {
     case 'previous': step(-1); break;
     case 'shuffle': queue.toggleShuffle(); renderNowPlaying(); break;
     case 'repeat': queue.cycleRepeat(); renderNowPlaying(); break;
-    case 'mute': toggleMute(); break;
+    case 'mute': if (!openVolume(event)) toggleMute(); break;
     case 'queue': state.queueOpen = !state.queueOpen; renderQueue(); break;
     case 'queue-close': state.queueOpen = false; renderQueue(); break;
     case 'queue-jump': if (queueIndex >= 0 && queueIndex !== queue.index) startTrack(queue.jumpTo(queueIndex)); break;
@@ -1266,6 +1276,9 @@ $('#volume-box').addEventListener('wheel', event => {
   event.preventDefault();
   setVolume((settings.muted ? 0 : settings.volume) - Math.sign(event.deltaY) * 5);
 }, { signal, passive: false });
+document.addEventListener('pointerdown', event => {
+  if (!event.target.closest('#volume-box')) $('#volume-box').classList.remove('is-open');
+}, { signal });
 
 // Warm up the YouTube player API on the first interaction so the first Play is quick.
 const warmUp = () => { void engine.ensurePlayer().catch(() => {}); };
