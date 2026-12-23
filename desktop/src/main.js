@@ -71,7 +71,22 @@ function createMainWindow() {
     new Notification({ title: 'Luna грає далі', body: 'Керуй музикою на панелі завдань. Закрити зовсім: значок Luna біля годинника → «Вийти».', icon }).show();
   });
   mainWindow.on('closed', () => { mainWindow = null; });
+  reportShown(mainWindow);
   void mainWindow.loadURL(APP_ORIGIN).catch(() => {});
+}
+
+/** Tells the page whether its window can be seen, so that it stops drawing while only the music goes on. */
+function reportShown(win) {
+  let last = null;
+  const report = () => {
+    const shown = win.isVisible() && !win.isMinimized() && (win.isFocused() || !mini?.isUnderGame(win));
+    if (shown !== last) win.webContents.send('window:shown', shown);
+    last = shown;
+  };
+  for (const event of ['show', 'hide', 'minimize', 'restore', 'focus']) win.on(event, report);
+  const timer = setInterval(report, 1_000); // No event tells that a game covers the window.
+  win.on('closed', () => clearInterval(timer));
+  win.webContents.on('dom-ready', () => { last = null; report(); });
 }
 
 function showMain() {

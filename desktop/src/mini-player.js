@@ -38,6 +38,8 @@ export function createMiniPlayer({ taskbar, settings, uiDir, preload }) {
 
   const toDip = rect => (process.platform === 'win32' ? screen.screenToDipRect(null, rect) : rect);
 
+  const covers = (foreground, display) => Boolean(foreground) && coversScreen(toDip(foreground), display.bounds);
+
   /** Bounds of the strip now, or null when it should not be seen. */
   function place() {
     if (settings.get('mini') === 'off') return null;
@@ -45,7 +47,7 @@ export function createMiniPlayer({ taskbar, settings, uiDir, preload }) {
     if (!found) return null;
     const bar = toDip(found.taskbar);
     const display = screen.getDisplayMatching(bar);
-    if (found.foreground && coversScreen(toDip(found.foreground), display.bounds)) return null;
+    if (covers(found.foreground, display)) return null;
     const bounds = miniBounds({ taskbar: bar, tray: found.tray && toDip(found.tray), screen: display.bounds, workArea: display.workArea, side: settings.get('mini') });
     return bounds && { bounds, screen: display.bounds };
   }
@@ -130,6 +132,8 @@ export function createMiniPlayer({ taskbar, settings, uiDir, preload }) {
     sendStateTo(contents) {
       if (lastState) contents.send('player:state', lastState);
     },
+    /** Whether a full-screen program covers the screen that `win` is on. `win` itself must not have the focus. */
+    isUnderGame: win => covers(taskbar?.read()?.foreground, screen.getDisplayMatching(win.getBounds())),
     update,
     windows: { strip, panel },
     destroy() {

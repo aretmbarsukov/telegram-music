@@ -1,7 +1,7 @@
 {
   "name": "luna-desktop",
   "productName": "Luna",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "private": true,
   "description": "Luna for Windows: the music player with a mini-player on the taskbar",
   "author": "Luna",

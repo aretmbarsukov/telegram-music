@@ -7,5 +7,7 @@ contextBridge.exposeInMainWorld('lunaDesktop', {
   requestLogin: () => ipcRenderer.send('session:expired'),
   publish: state => ipcRenderer.send('player:state', state),
   onCommand: handler => { ipcRenderer.on('player:command', (_event, name, value) => handler(name, value)); },
+  // Chromium keeps the page running while nobody can see it (see reportShown() in main.js).
+  onShown: handler => { ipcRenderer.on('window:shown', (_event, shown) => handler(shown)); },
   onSession: handler => { ipcRenderer.on('session:changed', () => handler()); },
 });

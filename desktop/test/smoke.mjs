@@ -38,6 +38,9 @@ try {
     args: [...(process.env.LUNA_EXE ? [] : [join(root, 'desktop')]), `--user-data-dir=${await mkdtemp(join(tmpdir(), 'luna-data-'))}`, ...(process.platform === 'linux' ? ['--no-sandbox'] : [])],
     env: { ...env, LUNA_ORIGIN: origin },
   });
+  await app.context().addInitScript(() => {
+    document.addEventListener('DOMContentLoaded', () => window.lunaDesktop?.onShown(value => { window.windowShown = value; }));
+  });
   if (!process.env.REAL_YOUTUBE) {
     await app.context().addInitScript(() => {
       window.YT = {
@@ -91,6 +94,10 @@ try {
   await until(() => page.evaluate(() => document.getElementById('volume').value === '35'), 'volume');
   await page.screenshot({ path: join(shots, 'main.png') });
 
+  // The page hears whether its window can be seen, so that it draws nothing in vain.
+  const pageShown = (value, what) => until(() => page.evaluate(expected => window.windowShown === expected, value), what, 5_000);
+  await pageShown(true, 'the page hears after loading that its window is open');
+
   // Closing the window keeps the music and the mini-player.
   const shown = name => app.evaluate(({ BrowserWindow }, part) => {
     const win = BrowserWindow.getAllWindows().find(item => item.webContents.getURL().includes(part));
@@ -99,6 +106,7 @@ try {
   const bounds = name => app.evaluate(({ BrowserWindow }, part) => BrowserWindow.getAllWindows().find(win => win.webContents.getURL().includes(part)).getBounds(), name);
   const mainClose = () => app.evaluate(({ BrowserWindow }, part) => BrowserWindow.getAllWindows().find(win => win.webContents.getURL().includes(part)).close(), origin);
   await mainClose();
+  await pageShown(false, 'the page hears that its window is closed');
   await wait(1_500);
   assert.equal(await shown(origin), false);
   assert.ok(await strip.evaluate(() => document.getElementById('root').classList.contains('is-playing')), 'plays while hidden');
@@ -106,6 +114,8 @@ try {
   if (process.platform === 'win32') {
     const screenshot = name => execFileSync('powershell', ['-NoProfile', '-Command', `Add-Type -AssemblyName System.Windows.Forms,System.Drawing; $b=[Windows.Forms.Screen]::PrimaryScreen.Bounds; $i=New-Object Drawing.Bitmap $b.Width,$b.Height; [Drawing.Graphics]::FromImage($i).CopyFromScreen($b.Location,[Drawing.Point]::Empty,$b.Size); $i.Save('${join(shots, name)}')`]);
     const mouse = (x, y, click = false) => execFileSync('powershell', ['-NoProfile', '-Command', `Add-Type -AssemblyName System.Windows.Forms; [Windows.Forms.Cursor]::Position=New-Object Drawing.Point ${Math.round(x)},${Math.round(y)}; ${click ? `Add-Type -Name M -Namespace W -MemberDefinition '[DllImport("user32.dll")] public static extern void mouse_event(uint f,uint x,uint y,uint d,int e);'; Start-Sleep -Milliseconds 150; [W.M]::mouse_event(2,0,0,0,0); Start-Sleep -Milliseconds 250; [W.M]::mouse_event(4,0,0,0,0)` : ''}`]);
+    /** A black full-screen window for three seconds. */
+    const startGame = () => spawn('powershell', ['-NoProfile', '-Command', "Add-Type -AssemblyName System.Windows.Forms; $f=New-Object Windows.Forms.Form; $f.FormBorderStyle='None'; $f.WindowState='Maximized'; $f.TopMost=$true; $f.BackColor='Black'; $f.Add_Shown({ $f.Activate() }); $t=New-Object Windows.Forms.Timer; $t.Interval=3000; $t.Add_Tick({ $f.Close() }); $t.Start(); [void]$f.ShowDialog()"]);
     await until(() => shown('mini.html'), 'the strip on the taskbar');
     // The accent-coloured cover, read from the screen: a buried window still counts as visible.
     const coverOnScreen = () => {
@@ -166,7 +176,7 @@ try {
     for (const round of [1, 2]) {
       mouse(400, 300);
       await until(async () => !(await shown('panel.html')), 'the panel closes before the game');
-      const game = spawn('powershell', ['-NoProfile', '-Command', "Add-Type -AssemblyName System.Windows.Forms; $f=New-Object Windows.Forms.Form; $f.FormBorderStyle='None'; $f.WindowState='Maximized'; $f.TopMost=$true; $f.BackColor='Black'; $f.Add_Shown({ $f.Activate() }); $t=New-Object Windows.Forms.Timer; $t.Interval=3000; $t.Add_Tick({ $f.Close() }); $t.Start(); [void]$f.ShowDialog()"]);
+      const game = startGame();
       await until(async () => !(await shown('mini.html')), `the strip hides under a game (${round})`);
       await new Promise(done => { game.on('exit', done); });
       await until(() => shown('mini.html'), `the strip returns after a game (${round})`);
@@ -193,6 +203,20 @@ try {
     mouse(...await onStrip('[data-command="next"]'), true);
     await until(async () => await title() !== fourth, 'a real click on Next while the main window is minimized');
     await minimize(false);
+    // The page also hears about a minimized window and about a game that covers it.
+    const main = method => app.evaluate(({ BrowserWindow }, [part, name]) => { BrowserWindow.getAllWindows().find(item => item.webContents.getURL().includes(part))[name](); }, [origin, method]);
+    await main('restore');
+    await main('show');
+    await pageShown(true, 'the page hears that its window is open again');
+    await main('minimize');
+    await pageShown(false, 'the page hears that its window is minimized');
+    await main('restore');
+    await pageShown(true, 'the page hears that its window is restored');
+    const cover = startGame();
+    await pageShown(false, 'the page hears that a game covers its window');
+    await new Promise(done => { cover.on('exit', done); });
+    await pageShown(true, 'the page hears that the game is over');
+    await main('hide');
     // Windows draws the taskbar over every window while Start or Search is open; the strip must return afterwards.
     mouse(mini.x + mini.width + 120, mini.y - 200);
     execFileSync('powershell', ['-NoProfile', '-Command', "(New-Object -ComObject WScript.Shell).SendKeys('^{ESC}')"]);
