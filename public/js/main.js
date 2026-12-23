@@ -400,6 +400,7 @@ async function startVibe({ restart = false } = {}) {
     engine.toggle();
     return;
   }
+  const { context } = queue;
   vibe.starting = true;
   renderNowPlaying();
   if (restart || !vibe.next.length || Date.now() - vibe.fetchedAt > VIBE_STALE_MS) {
@@ -407,6 +408,7 @@ async function startVibe({ restart = false } = {}) {
   }
   vibe.starting = false;
   renderNowPlaying();
+  if (queue.context !== context) return; // A playlist or a track was chosen while it loaded.
   const ids = vibe.next;
   vibe.next = [];
   if (!ids.length) {
