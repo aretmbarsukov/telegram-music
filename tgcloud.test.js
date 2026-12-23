@@ -297,6 +297,47 @@ test('My Vibe follows the settings: language, character, mood and a start track'
   assert.equal((await page({ settings: { mood: 'nope', character: 7 } })).tracks.length, 10, 'unknown settings mean anything');
 });
 
+test('a stream by a track goes where the track leads, whatever was heard before it', async t => {
+  steady(t);
+  // Of the made-up artists in English, 10, 13, 16... play rock and 9, 12, 15... pop.
+  const [pop, rock] = [['song0090000', 'song0120000', 'song0150000'], 'song0100000'];
+  for (const videoId of [...pop, rock]) await call('previewLink', { url: `https://youtu.be/${videoId}` });
+  for (const videoId of pop) await play(videoId, 1);
+  const seeds = async () => (await db.select().from(schema.recommendationSeeds).all()).map(row => row.sourceKey);
+  const page = await call('getMyVibe', { trackId: rock, limit: 6 });
+  const kinds = page.tracks.map(track => Number(track.videoId.slice(4, 7)) % 3);
+  assert.ok(kinds.filter(kind => kind === 1).length >= 4 && !kinds.includes(0), ids(page).join());
+  assert.deepEqual(await seeds(), [`similar:${rock}`], 'only the track leads');
+  await play(page.tracks[0].videoId, 1);
+  await call('getMyVibe', { trackId: rock, session: [page.tracks[0].videoId] });
+  assert.deepEqual((await seeds()).sort(), [`similar:${rock}`, `similar:${page.tracks[0].videoId}`].sort(), 'and what was heard since');
+});
+
+test('a track YouTube knows nothing similar to leads to what is like the other songs of its artist', async () => {
+  await love('song0200000');
+  const { similar } = youtube;
+  youtube.similar = videoId => (videoId === 'song0140000' ? [] : similar(videoId));
+  await call('previewLink', { url: 'https://youtu.be/song0140000' });
+  const page = await call('getMyVibe', { trackId: 'song0140000', limit: 10 });
+  assert.ok(!youtube.calls.includes('search'), 'no 100-unit search is needed');
+  assert.deepEqual([...new Set(page.tracks.filter(track => !track.familiar).map(track => track.reason.split(' - ')[0]))], ['Схоже на «Echo Garden']);
+  assert.ok(page.tracks.length === 10 && !page.notice, page.notice);
+});
+
+test('a mood brings songs, not videos about something else with music in them', async () => {
+  const { buildPool } = await import('./tgcloud/lib/wave.js');
+  const { buildPreferenceProfile } = await import('./tgcloud/lib/recommendations.js');
+  const candidates = [
+    ['Кот - Бег', ['Hip_hop_music', 'Pop_music']], ['Тренировка бойца под музыку', ['Hip_hop_music', 'Mixed_martial_arts', 'Physical_fitness']],
+    ['Хор - Молитва', ['Religion']], ['Лис - Прыжок', []], ['Ёж - Шаг', ['Rhythm_and_blues', 'Jazz']],
+  ].map(([title, genres], position) => ({ sourceKey: 'a', youtubeVideoId: title, title, artist: null, genres, position }));
+  const titles = kind => buildPool({
+    candidates, seeds: [{ sourceKey: 'a', kind, weight: 1 }], tasteTracks: [], profile: buildPreferenceProfile([]), history: [], session: [], settings: {}, strict: true, random: () => 0,
+  }).map(entry => entry.track.title);
+  assert.deepEqual(titles('topic'), ['Кот - Бег', 'Лис - Прыжок', 'Ёж - Шаг']);
+  assert.equal(titles('similar').length, 5);
+});
+
 test('narrow settings never play the same few songs in a circle', async () => {
   for (const id of ['song0050000', 'song0060000', 'song0100000', 'song0200000']) await love(id);
   for (const settings of [
@@ -688,13 +729,32 @@ test('New Year songs play around the New Year only', async t => {
   for (const id of ['song0200000', 'song0210000']) await love(id);
   const carol = youtube.addSong('song0220009', 'Carolers - Last Christmas', 'Carolers');
   youtube.similar = () => [carol, 'song0230000', 'song0240000', 'song0250000', 'song0260000', 'song0270000'];
-  const hasCarol = async input => ids(await call('getMyVibe', { limit: 10, ...input })).includes(carol);
+  const hasCarol = async input => ids(await call('getMyVibe', { limit: 20, ...input })).includes(carol);
   assert.equal(await hasCarol(), false);
   assert.equal(await hasCarol({ settings: { mood: 'happy' } }), false);
   assert.equal(await hasCarol({ trackId: 'song0200000' }), true, 'whoever starts from a track wants what is like it');
   t.mock.timers.setTime(Date.UTC(2026, 11, 28, 18));
   cache.clear();
   assert.equal(await hasCarol(), true);
+});
+
+test('a song about a season comes sooner in that season and later in the opposite one', async () => {
+  const { buildPool } = await import('./tgcloud/lib/wave.js');
+  const { buildPreferenceProfile } = await import('./tgcloud/lib/recommendations.js');
+  const { seasonOf } = await import('./tgcloud/lib/songs.js');
+  const titles = [
+    ['Снег идёт', 'Білий сніг', 'Кот - Зимний сон', 'Winter'], ['Весна', 'Кот - Весняний дощ'], ['Ай лето, лето', 'Літо', 'Summertime Sadness'], ['Осень', 'Осінь прийшла', 'Autumn Leaves'],
+  ];
+  assert.deepEqual(titles.map(list => list.map(seasonOf)), [[0, 0, 0, 0], [1, 1], [2, 2, 2], [3, 3, 3]]);
+  const others = ['Сколько лет', 'Полетаем', 'Пролетело', 'Літак', 'Donna Summer - Hot Stuff', 'Весенний снегопад', undefined];
+  assert.deepEqual(others.filter(title => seasonOf(title) !== null), []);
+
+  const order = month => buildPool({
+    candidates: ['Кот - Осень', 'Пёс - Лето', 'Лис - Дорога', 'Ёж - Зима'].map((title, index) => ({ sourceKey: 'similar:a', youtubeVideoId: title, title, artist: null, position: index })),
+    seeds: [{ sourceKey: 'similar:a', kind: 'similar', weight: 1 }], tasteTracks: [], profile: buildPreferenceProfile([]),
+    history: [], session: [], settings: {}, strict: false, random: () => 0, now: Date.UTC(2026, month, 20),
+  }).map(entry => entry.track.title.split(' - ')[1]);
+  assert.deepEqual([order(1), order(6)], [['Зима', 'Осень', 'Дорога', 'Лето'], ['Лето', 'Осень', 'Дорога', 'Зима']]);
 });
 
 test('a play tells how well a track went: by the heart and by how long it was heard', async () => {
@@ -726,6 +786,14 @@ test('what went well lately, at this hour, on such days and in this run decides 
   const workdays = [1, 2, 5, 6].flatMap(day => [[24 * day, rap, 1], [24 * day, rock, -1]]);
   assert.deepEqual([best([...weekend, ...workdays]), best([...weekend, ...workdays], wednesday + 3 * 24 * HOUR)], ['rap', 'rock'], 'rap on workdays, rock at the weekend');
   assert.equal(best([...days.flatMap(day => [[24 * day, rap, 1], [24 * day, rock, -1]]), [0.2, rap, -1, true], [0.15, rap, -1, true], [0.1, rock, 1, true], [0.05, rap, -1, true]]), 'rock', 'not today');
+
+  const lastWinter = [357, 363, 366, 371].flatMap(day => [[24 * day, rap, 1], [24 * day, rock, -1]]);
+  const summer = [150, 160, 170, 180].flatMap(day => [[24 * day, rap, -1], [24 * day, rock, 1]]);
+  assert.deepEqual([best(summer), best([...summer, ...lastWinter])], ['rock', 'rap'], 'the same weeks of last year tell what the season asks for');
+  // What goes well all year round is known already and must not count twice.
+  const momentOf = plays => learn(plays.map(([ago, features, outcome]) => ({ at: wednesday - ago * HOUR, features, outcome, current: false })), wednesday).effect(rap).moment;
+  const lately = days.flatMap(day => [[24 * day, rap, 1], [24 * day, rock, -1]]);
+  assert.ok(momentOf([...lately, ...lastWinter]) < momentOf(lately) + 0.1);
 
   // The type of a song also is its language, how known it is and whether it is a remix, a slowed or a live version.
   const liked = (track, plays) => {

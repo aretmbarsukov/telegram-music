@@ -6,7 +6,8 @@ import { DAY, HOUR } from './util.js';
  * outcome, and every track has features: its artists, genres, language and the
  * loved tracks YouTube plays it after. Three levels explain the outcomes by the
  * features, each one what the level before left open: what usually goes well,
- * what goes well at this hour of such a day, and what goes well in this run.
+ * what goes well at this hour of such a day in this season, and what goes well
+ * in this run.
  *
  * Pure: lib/listener.js loads the plays, lib/wave.js picks the tracks.
  */
@@ -60,12 +61,18 @@ const HALF_LIFE_TRACKS = 5;
 const HOUR_WIDTH = 2.5;
 /** What a play at the weekend says about a workday, and the other way round. */
 const OTHER_DAY = 0.5;
+/** The same weeks a year ago tell what the season asks for: as much as plays from two months ago. */
+export const YEAR = 365 * DAY;
+export const SEASON = 21 * DAY;
+const LAST_YEAR = 0.5;
+/** A play with less weight than this is left out, which saves most of the time. */
+const LEAST = 0.02;
 
 /** Ridge regression, one feature after the other: what do the features explain of `left`? */
 function explain(plays, left, weights, doubt, rounds = 6) {
   const columns = new Map();
   plays.forEach(({ features }, index) => {
-    if (weights[index] < 0.02) return;
+    if (weights[index] < LEAST) return;
     for (const [name, value] of features) {
       const column = columns.get(name) ?? columns.set(name, { cells: [], effect: 0, weight: doubt[name.slice(0, name.indexOf(':'))] }).get(name);
       column.cells.push([index, value]);
@@ -85,7 +92,10 @@ function explain(plays, left, weights, doubt, rounds = 6) {
       column.effect += change;
     }
   }
-  return { left, effect: features => features.reduce((sum, [name, value]) => sum + value * (columns.get(name)?.effect ?? 0), 0) };
+  const effect = features => features.reduce((sum, [name, value]) => sum + value * (columns.get(name)?.effect ?? 0), 0);
+  // What was left out here may count at the next level.
+  plays.forEach(({ features }, index) => { if (weights[index] < LEAST) left[index] -= effect(features); });
+  return { left, effect };
 }
 
 const isWeekend = time => [0, 6].includes(new Date(time).getUTCDay());
@@ -103,7 +113,8 @@ export function learn(plays, now) {
   const moment = explain(plays, usual.left, plays.map(({ at }, index) => {
     const apart = Math.abs(at % DAY - now % DAY) / HOUR;
     const hours = Math.min(apart, 24 - apart);
-    return recency[index] * Math.exp(-((hours / HOUR_WIDTH) ** 2) / 2) * (isWeekend(at) === isWeekend(now) ? 1 : OTHER_DAY);
+    const lately = Math.abs(now - at - YEAR) <= SEASON ? LAST_YEAR : recency[index];
+    return lately * Math.exp(-((hours / HOUR_WIDTH) ** 2) / 2) * (isWeekend(at) === isWeekend(now) ? 1 : OTHER_DAY);
   }), DOUBT.moment);
   let rank = plays.filter(play => play.current).length;
   const current = explain(plays, moment.left, plays.map(play => (play.current ? 2 ** (-(--rank) / HALF_LIFE_TRACKS) : 0)), DOUBT.current);

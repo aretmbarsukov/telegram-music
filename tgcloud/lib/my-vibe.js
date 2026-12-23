@@ -1,11 +1,10 @@
-import { db, sql } from 'sdk/db';
 import { RECOMMENDATIONS_TTL_MS } from './config.js';
-import { loadHistory, loadPerson, loadPlays, loadTasteTracks } from './listener.js';
+import { loadHistory, loadPerson, loadPlays, loadTasteTracks, loadTrack } from './listener.js';
 import { describeTrack, learn } from './listening.js';
 import { saveMetadata } from './metadata.js';
-import { artistSeed, buildPreferenceProfile, fallbackTiers, isColdStart, isFamiliar, trendingSeed } from './recommendations.js';
+import { artistSeed, buildPreferenceProfile, fallbackTiers, findChannel, isColdStart, isFamiliar, latestSeed, popularSeed, trendingSeed } from './recommendations.js';
 import { LAST_WAVE_MS, loadSeedCandidates } from './seeds.js';
-import { artistNames } from './songs.js';
+import { artistNames, nameKey } from './songs.js';
 import { loadTasteMap, NO_TASTE } from './taste.js';
 import { DAY, MINUTE } from './util.js';
 import { buildPool, dailyAnchors, freshArtists, ownEvery, pickNext, similarSeed, topicTiers, toTrack } from './wave.js';
@@ -21,14 +20,6 @@ const MAX_TIERS = 10;
 /** Minutes ahead of UTC, for when the listener's own time is not known. */
 const KYIV = 120;
 
-/** The track a run of My Vibe starts from ("My Vibe by this track"). */
-async function loadStartTrack(videoId, taste) {
-  const known = taste.find(track => track.videoId === videoId && track.title);
-  if (known) return known;
-  const row = await db.get(sql`SELECT title, channel_title FROM youtube_metadata WHERE video_id = ${videoId}`);
-  return { videoId, title: row?.title ?? '', channel: row?.channel_title ?? null };
-}
-
 /** Seeds in the order they are needed. `pool()` is what the previous tiers brought. */
 function* seedTiers({ settings, strict, start, taste, genres, plays, profile, now, pool }) {
   // The last tracks of this run the listener liked or heard lead the way.
@@ -38,7 +29,14 @@ function* seedTiers({ settings, strict, start, taste, genres, plays, profile, no
   if (start) {
     yield [{ ...similarSeed(start), topic: true }, ...steer(0.8)];
     const [artist] = artistNames(start);
-    if (artist) yield [artistSeed(artist, 0.8)];
+    if (!artist) return;
+    // YouTube has no list for a new song yet. Then the artist's other songs lead the way.
+    const key = nameKey(artist);
+    const others = () => pool().filter(entry => entry.artists[0] === key && !entry.skipped).slice(0, 4);
+    const channelId = profile.artists.find(known => known.key === key)?.channelId ?? findChannel({ key }, [{ artist: start.channel, channelId: start.channelId }]);
+    if (channelId) yield [popularSeed({ channelId }, 0.8), latestSeed({ channelId })];
+    if (!others().length) yield [artistSeed(artist, 0.8)];
+    yield others().map(entry => ({ ...similarSeed(entry.track, 0.5), topic: true }));
     return;
   }
   const topics = topicTiers(settings, profile, genres);
@@ -53,6 +51,9 @@ function* seedTiers({ settings, strict, start, taste, genres, plays, profile, no
   yield [...(topics.length ? [] : steer(1)), ...anchors, ...(settings.character === 'popular' ? [trendingSeed(profile)] : [])];
   yield* fallbackTiers(profile);
 }
+
+/** Whether only tracks of the seeds fit, because nothing says whether a track from the library matches the wish. */
+const isStrict = ({ settings, start }) => Boolean(start || settings.mood || settings.activity || settings.language === 'instrumental');
 
 /**
  * The settings, then what to fall back to when nothing new fits them. The
@@ -84,10 +85,16 @@ export async function getMyVibe(userId, { limit = 5, settings = {}, session = []
   const taste = await loadTasteTracks(userId, history, now);
   const profile = buildPreferenceProfile(taste, person);
   const coldStart = isColdStart(profile);
-  const start = trackId ? await loadStartTrack(trackId, taste) : null;
-  if (start && !session.includes(trackId)) session = [trackId, ...session];
+  const start = trackId ? await loadTrack(trackId, taste) : null;
   const { map, near: stored, genres, common } = coldStart ? NO_TASTE : await loadTasteMap(userId, now);
   const plays = await loadPlays(userId, taste, { playing: session.at(-1), now });
+  if (start && !session.includes(trackId)) session = [trackId, ...session];
+  // A mood or a start track is a new direction: what was played before it says nothing about it.
+  if (isStrict({ settings, start })) for (const play of plays) play.current &&= session.includes(play.videoId);
+  if (start?.title) { // Choosing a track to start from is as good as a like.
+    const first = plays.findIndex(play => play.current);
+    plays.splice(first < 0 ? plays.length : first, 0, { ...start, at: now, own: null, outcome: 2, current: true });
+  }
   let notice = coldStart ? 'Вибери улюблених виконавців або постав ♥ кільком трекам, і вайб стане твоїм.' : undefined;
 
   const budget = { searches: await hasSpareQuota() ? SEARCHES_PER_REQUEST : 0, lookups: LOOKUPS_PER_REQUEST, until };
@@ -117,7 +124,7 @@ export async function getMyVibe(userId, { limit = 5, settings = {}, session = []
   // When everything that fits the settings was played, the stream goes on with
   // less strict settings instead of playing the same few songs in a circle.
   for (const [index, wish] of widerWishes(settings, start).entries()) {
-    const strict = Boolean(wish.start || wish.settings.mood || wish.settings.activity || wish.settings.language === 'instrumental');
+    const strict = isStrict(wish);
     const rebuild = () => { pool = buildPool({ candidates, seeds, tasteTracks: taste, map, genres, common: new Map(common), profile, history, session, settings: wish.settings, strict, model, near, now: local(now) }); };
     const isRich = () => freshArtists(pool, history, session) >= ENOUGH_ARTISTS;
     rebuild();
