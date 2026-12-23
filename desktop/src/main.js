@@ -8,9 +8,11 @@ import { readCode, startLinkServer } from './link-server.js';
 import { createMiniPlayer } from './mini-player.js';
 import { createSession } from './session.js';
 import { createSettings } from './settings.js';
+import { startUpdates } from './updater.js';
 
 const BOT = 'lunaa_musicbot';
-const APP_ORIGIN = (!app.isPackaged && process.env.LUNA_ORIGIN) || 'https://app9110127305.tgcloud.ai';
+// Tests point the app at the dev server; only this computer is accepted.
+const APP_ORIGIN = /^http:\/\/127\.0\.0\.1:\d+$/.test(process.env.LUNA_ORIGIN ?? '') ? process.env.LUNA_ORIGIN : 'https://app9110127305.tgcloud.ai';
 const LINK_TIMEOUT = 10 * 60_000;
 const COMMANDS = new Set(['toggle', 'next', 'previous', 'seek', 'volume', 'volumeBy', 'mute', 'favorite']);
 
@@ -28,6 +30,7 @@ let linkTimer = null;
 let session;
 let settings;
 let playing = false;
+let updates = null;
 
 // ---------- windows ----------
 function openExternal(url) {
@@ -131,7 +134,9 @@ async function signOut() {
 function menu() {
   const place = (label, value) => ({ label, type: 'radio', checked: settings.get('mini') === value, click: () => { settings.set({ mini: value }); mini?.update(); } });
   const { openAtLogin } = app.getLoginItemSettings();
+  const newVersion = updates?.version();
   return Menu.buildFromTemplate([
+    ...(newVersion ? [{ label: `Оновити до ${newVersion} і перезапустити`, click: updates.install }, { type: 'separator' }] : []),
     { label: 'Відкрити Luna', click: showMain },
     { type: 'separator' },
     { label: playing ? 'Пауза' : 'Слухати', enabled: Boolean(mainWindow), click: () => command('toggle') },
@@ -142,6 +147,7 @@ function menu() {
     { label: 'Запускати разом із Windows', type: 'checkbox', checked: openAtLogin, click: item => app.setLoginItemSettings({ openAtLogin: item.checked, args: ['--hidden'] }) },
     { label: 'Вийти з акаунта', enabled: Boolean(session.get()), click: () => { void signOut(); } },
     { type: 'separator' },
+    { label: `Версія ${app.getVersion()}`, enabled: false },
     { label: 'Вийти', click: () => app.quit() },
   ]);
 }
@@ -208,8 +214,23 @@ async function start() {
   tray.on('click', showMain);
   tray.on('right-click', () => tray.popUpContextMenu(menu()));
 
-  if (session.get() && process.argv.includes('--hidden')) createMainWindow();
-  else showMain();
+  // Started with Windows, or again after an update in the background: stay in the tray.
+  const hidden = process.argv.includes('--hidden') || settings.get('openHidden');
+  settings.set({ openHidden: false });
+  if (!hidden) showMain();
+  else if (session.get()) createMainWindow();
+
+  if (app.isPackaged) {
+    updates = startUpdates({
+      isIdle: () => !playing && !connectWindow && !mainWindow?.isVisible(),
+      beforeInstall: () => settings.set({ openHidden: !mainWindow?.isVisible() && !connectWindow }),
+      onReady: version => {
+        const note = new Notification({ title: `Luna ${version} готова`, body: 'Встановиться сама, коли музика не гратиме й вікно буде закрите. Натисни, щоб оновити зараз.', icon });
+        note.on('click', () => updates.install());
+        note.show();
+      },
+    });
+  }
 }
 
 if (app.requestSingleInstanceLock()) {

@@ -1,7 +1,7 @@
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 
-const DEFAULTS = { mini: 'right', width: 1240, height: 800, trayHintShown: false };
+const DEFAULTS = { mini: 'right', width: 1240, height: 800, trayHintShown: false, openHidden: false };
 
 /** Small JSON settings file. `mini`: 'right' | 'left' | 'off'. */
 export function createSettings(file) {

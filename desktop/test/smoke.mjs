@@ -2,6 +2,7 @@
 //   npm i --no-save playwright-core && node desktop/test/smoke.mjs [folder for screenshots]
 // Signing in, playback state, the mini-player and its commands. On Windows it
 // also checks the strip on the real taskbar. YouTube is a stub unless REAL_YOUTUBE=1.
+// LUNA_EXE: test an installed Luna.exe instead of the sources.
 import assert from 'node:assert/strict';
 import { spawn, execFileSync } from 'node:child_process';
 import { mkdir, mkdtemp } from 'node:fs/promises';
@@ -33,8 +34,8 @@ try {
   await until(() => fetch(`${origin}/api/health`).then(r => r.ok, () => false), 'dev server');
   const { ELECTRON_RUN_AS_NODE: _ignored, ...env } = process.env;
   app = await _electron.launch({
-    executablePath: require('electron'),
-    args: [join(root, 'desktop'), `--user-data-dir=${await mkdtemp(join(tmpdir(), 'luna-data-'))}`, ...(process.platform === 'linux' ? ['--no-sandbox'] : [])],
+    executablePath: process.env.LUNA_EXE ?? require('electron'),
+    args: [...(process.env.LUNA_EXE ? [] : [join(root, 'desktop')]), `--user-data-dir=${await mkdtemp(join(tmpdir(), 'luna-data-'))}`, ...(process.platform === 'linux' ? ['--no-sandbox'] : [])],
     env: { ...env, LUNA_ORIGIN: origin },
   });
   if (!process.env.REAL_YOUTUBE) {

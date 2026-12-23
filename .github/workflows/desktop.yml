@@ -20,22 +20,29 @@ jobs:
       - run: npm test
         working-directory: desktop
       - run: npm install --no-save --ignore-scripts playwright-core@1
-      - name: Smoke test on the Windows taskbar
-        run: node desktop/test/smoke.mjs shots
-      # Informative: YouTube may refuse a data-centre address, which says nothing about the app.
-      - name: The same with the real YouTube player
-        continue-on-error: true
-        env: { REAL_YOUTUBE: 1 }
-        run: |
-          node desktop/test/youtube-in-edge.mjs
-          node desktop/test/smoke.mjs shots/real-youtube
       - run: npm run dist
         working-directory: desktop
+      - name: Build a newer version for the update test
+        run: npm run dist -- -c.extraMetadata.version=99.0.0 -c.directories.output=release-next
+        working-directory: desktop
+      - name: Install Luna
+        run: node desktop/test/update.mjs (Get-Item desktop/release/Luna-Setup-*.exe).FullName desktop/release-next 99.0.0 --install-only
+      - name: Test the installed app on the Windows taskbar
+        run: |
+          $env:LUNA_EXE = "$env:LOCALAPPDATA\Programs\luna-desktop\Luna.exe"
+          node desktop/test/smoke.mjs shots
+      - name: The installed app updates itself
+        run: node desktop/test/update.mjs (Get-Item desktop/release/Luna-Setup-*.exe).FullName desktop/release-next 99.0.0
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: screenshots, path: shots, if-no-files-found: ignore }
       - uses: actions/upload-artifact@v4
-        with: { name: Luna-Setup, path: desktop/release/Luna-Setup-*.exe }
+        with:
+          name: Luna-Setup
+          path: |
+            desktop/release/Luna-Setup-*.exe
+            desktop/release/Luna-Setup-*.exe.blockmap
+            desktop/release/latest.yml
   # The installer waits in a draft release, which only the repository owner sees until it is published.
   draft-release:
     needs: build
@@ -55,7 +62,7 @@ jobs:
           (cd files && zip -qr screenshots.zip . -i '*.png')
           draft=$(gh release view "$tag" --json isDraft --jq .isDraft || echo missing)
           case "$draft" in
-            missing) gh release create "$tag" --draft --target "$GITHUB_SHA" --title "Luna for Windows ${tag#desktop-v}" --notes "" "$installer" files/screenshots.zip ;;
-            true) gh release edit "$tag" --draft --target "$GITHUB_SHA"; gh release upload "$tag" --clobber "$installer" files/screenshots.zip ;;
+            missing) gh release create "$tag" --draft --target "$GITHUB_SHA" --title "Luna for Windows ${tag#desktop-v}" --notes "" "$installer" "$installer.blockmap" files/latest.yml files/screenshots.zip ;;
+            true) gh release edit "$tag" --draft --target "$GITHUB_SHA"; gh release upload "$tag" --clobber "$installer" "$installer.blockmap" files/latest.yml files/screenshots.zip ;;
             *) echo "$tag is already published: raise the version in desktop/package.json" ;;
           esac
