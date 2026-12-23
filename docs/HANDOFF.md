@@ -11,6 +11,14 @@
 - Verified: `npm test`, lint, and the Mini App in headless Chromium against `npm run tg:dev`. The local SDK stand-in is drizzle-orm over node:sqlite. Live on @lunaa_musicbot since 2026-12-22 (Render suspended, library copied from Neon); the bot chat and playback in Telegram are still for the owner to confirm.
 - YouTube mixes (`RD…`) are endless and made a sync run out of time, so they take the first 50 tracks and sync once a day.
 
+## My Vibe no longer plays in a circle — 2026-12-23
+
+- Owner report: about ten tracks went round and round. The live data showed 12 of the owner's own songs, some back after exactly nine others: most likely "Favourite" with "Russian", which left 9 songs, because only titles with ы, э, ъ or ё counted as Russian. "Happy" with "Work" left one video, a compilation.
+- `getMyVibe` now goes on with wider settings when nothing new fits (`widerWishes`: favourites, then new songs like them; then without mood and activity; the language always stays) and says so in the notice. A song returns after 300 plays, a loved one after 100, and only when everything was played does the one played longest ago return.
+- Mood and activity are searched separately: the four real searches with both ("... для работы") had found 0 or 1 usable songs. An activity falls back to the mood it asks for.
+- A Cyrillic title without telling letters counts as Russian or Ukrainian according to what the listener mostly has.
+- The player's "repeat queue" is ignored in My Vibe.
+
 ## Better track choice in My Vibe — 2026-12-23
 
 - Owner request: choose tracks for My Vibe even better. Read-only data of the live bot showed why it was weak: an automatic YouTube mix (`RD…`) among the playlists counted as the listener's own taste, "MACAN, ALBLAK 52" was a third artist, "Гуф" and "Guf" were two, several favourites had no title, and YouTube's lists of similar tracks repeat the same evergreens after any song.

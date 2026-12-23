@@ -7,7 +7,7 @@ import { saveMetadata } from './metadata.js';
 import { artistSeed, buildPreferenceProfile, fallbackTiers, isColdStart, trackWeight, trendingSeed } from './recommendations.js';
 import { artistNames, songKey } from './songs.js';
 import { chunks, DAY } from './util.js';
-import { buildPool, dailyAnchors, freshArtists, pickNext, similarSeed, tasteAnchors, tasteMap, topicTiers } from './wave.js';
+import { buildPool, dailyAnchors, freshArtists, pickNext, similarSeed, tasteAnchors, tasteMap, topicTiers, toTrack } from './wave.js';
 import { getSimilarIds, getTrendingMusic, getVideos, hasSpareQuota, isPlayable, NON_MUSIC_TITLE, searchVideoIds } from './youtube.js';
 
 const TRACK_LENGTH = { minSeconds: 60, maxSeconds: 15 * 60 };
@@ -266,6 +266,25 @@ function* seedTiers({ settings, strict, start, taste, genres, session, profile, 
 }
 
 /**
+ * The settings, then what to fall back to when nothing new fits them. The
+ * language stays: another one is never what the listener meant. `notice` is
+ * shown when the stream goes on to the next wish.
+ */
+function widerWishes(settings, start) {
+  const wishes = [{ settings, start }];
+  if (settings.character === 'favorite') {
+    wishes[0].notice = 'Улюблене під ці налаштування вже прозвучало, тож додаємо нове, схоже на нього.';
+    wishes.push({ settings: { ...settings, character: null }, start });
+  }
+  if (start || settings.mood || settings.activity) {
+    const last = wishes.at(-1);
+    last.notice ??= 'Нових треків саме під ці налаштування більше немає, тож додаємо схожі на твою музику.';
+    wishes.push({ settings: { ...last.settings, mood: null, activity: null }, start: null });
+  }
+  return wishes;
+}
+
+/**
  * The next tracks of My Vibe, chosen from what the listener did up to now.
  * The Mini App asks again after every track and replaces what is queued.
  */
@@ -277,41 +296,41 @@ export async function getMyVibe(userId, { limit = 5, settings = {}, session = []
   const coldStart = isColdStart(profile);
   const start = trackId ? await loadStartTrack(trackId, taste) : null;
   if (start && !session.includes(trackId)) session = [trackId, ...session];
-  const strict = Boolean(start || settings.mood || settings.activity || settings.language === 'instrumental');
   const { map, genres } = coldStart ? NO_TASTE : await loadTasteMap(userId, now);
   let notice = coldStart ? 'Постав ♥ кільком трекам або імпортуй плейлист, і вайб стане твоїм.' : undefined;
 
+  const budget = { searches: await hasSpareQuota() ? SEARCHES_PER_REQUEST : 0, lookups: LOOKUPS_PER_REQUEST, until };
   const seeds = [];
   const candidates = [];
+  const loadedKeys = new Set();
+  let tiers = 0;
   let pool = [];
-  const rebuild = current => { pool = buildPool({ candidates, seeds, tasteTracks: taste, map, genres, profile, history, session, settings: current, strict }); };
-  rebuild(settings);
-
-  const loadTiers = async current => {
-    const budget = { searches: await hasSpareQuota() ? SEARCHES_PER_REQUEST : 0, lookups: LOOKUPS_PER_REQUEST, until };
-    const loadedKeys = new Set();
-    let tiers = 0;
-    for (const tier of seedTiers({ settings: current, strict, start, taste, genres, session, profile, now, pool: () => pool })) {
-      const fresh = tier.filter(seed => !loadedKeys.has(seed.sourceKey) && loadedKeys.add(seed.sourceKey));
-      if (!fresh.length) continue;
-      const loaded = await loadSeedCandidates(fresh, budget, now);
-      seeds.push(...fresh);
-      candidates.push(...loaded.candidates);
-      if (loaded.notice) notice = loaded.notice;
-      rebuild(current);
-      if (++tiers >= MAX_TIERS || freshArtists(pool, history, session) >= ENOUGH_ARTISTS) break;
+  let picked = [];
+  // When everything that fits the settings was played, the stream goes on with
+  // less strict settings instead of playing the same few songs in a circle.
+  for (const [index, wish] of widerWishes(settings, start).entries()) {
+    const strict = Boolean(wish.start || wish.settings.mood || wish.settings.activity || wish.settings.language === 'instrumental');
+    const rebuild = () => { pool = buildPool({ candidates, seeds, tasteTracks: taste, map, genres, profile, history, session, settings: wish.settings, strict }); };
+    const isRich = () => freshArtists(pool, history, session) >= ENOUGH_ARTISTS;
+    rebuild();
+    const ownOnly = wish.settings.character === 'favorite' && !strict;
+    if (!ownOnly && !(index > 0 && isRich())) {
+      for (const tier of seedTiers({ settings: wish.settings, strict, start: wish.start, taste, genres, session, profile, now, pool: () => pool })) {
+        const fresh = tier.filter(seed => !loadedKeys.has(seed.sourceKey) && loadedKeys.add(seed.sourceKey));
+        if (!fresh.length) continue;
+        const loaded = await loadSeedCandidates(fresh, budget, now);
+        seeds.push(...fresh);
+        candidates.push(...loaded.candidates);
+        if (loaded.notice) notice = loaded.notice;
+        rebuild();
+        if (++tiers >= MAX_TIERS || isRich()) break;
+      }
     }
-  };
-
-  let applied = settings;
-  if (settings.character !== 'favorite' || strict) await loadTiers(settings);
-  if (settings.character === 'favorite' && !pool.length) {
-    applied = { ...settings, character: null };
-    notice = 'Улюблених треків ще немає, тож граємо нові.';
-    await loadTiers(applied);
+    picked = pickNext(pool, { picked, history, session, settings: wish.settings, limit });
+    if (picked.length >= limit) break;
+    if (wish.notice) notice ??= wish.notice;
   }
-
-  const tracks = pickNext(pool, { history, session, settings: applied, limit });
+  const tracks = pickNext(pool, { picked, history, session, settings: {}, limit, repeat: true }).map(toTrack);
   // The history, the likes and the profile need titles of the new tracks. They
   // may come from the seed cache, so they count as fetched a cache lifetime ago.
   await saveMetadata(tracks.filter(track => !taste.some(known => known.videoId === track.videoId && known.title)), now - RECOMMENDATIONS_TTL_MS);

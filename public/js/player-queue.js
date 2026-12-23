@@ -136,7 +136,9 @@ export class PlayerQueue {
   /** Index the queue would move to, without moving. */
   peekNextIndex(reason = 'manual') {
     if (this.index < 0) return null;
-    return nextPlayableIndex(this.items, this.index, this.unavailable, this.repeat, reason);
+    // My Vibe always has something new to come, so its queue never starts over.
+    const repeat = this.repeat === 'queue' && this.context?.type === 'vibe' ? 'off' : this.repeat;
+    return nextPlayableIndex(this.items, this.index, this.unavailable, repeat, reason);
   }
 
   /** Track worth preloading: what plays after the current one ends naturally. */
