@@ -103,6 +103,11 @@ try {
     const screenshot = name => execFileSync('powershell', ['-NoProfile', '-Command', `Add-Type -AssemblyName System.Windows.Forms,System.Drawing; $b=[Windows.Forms.Screen]::PrimaryScreen.Bounds; $i=New-Object Drawing.Bitmap $b.Width,$b.Height; [Drawing.Graphics]::FromImage($i).CopyFromScreen($b.Location,[Drawing.Point]::Empty,$b.Size); $i.Save('${join(shots, name)}')`]);
     const mouse = (x, y, click = false) => execFileSync('powershell', ['-NoProfile', '-Command', `Add-Type -AssemblyName System.Windows.Forms; [Windows.Forms.Cursor]::Position=New-Object Drawing.Point ${Math.round(x)},${Math.round(y)}; ${click ? `Add-Type -Name M -Namespace W -MemberDefinition '[DllImport("user32.dll")] public static extern void mouse_event(uint f,uint x,uint y,uint d,int e);'; Start-Sleep -Milliseconds 150; [W.M]::mouse_event(2,0,0,0,0); [W.M]::mouse_event(4,0,0,0,0)` : ''}`]);
     await until(() => shown('mini.html'), 'the strip on the taskbar');
+    // The accent-coloured cover, read from the screen: a buried window still counts as visible.
+    const coverOnScreen = () => {
+      const pixel = execFileSync('powershell', ['-NoProfile', '-Command', `Add-Type -AssemblyName System.Drawing; $i=New-Object Drawing.Bitmap 1,1; [Drawing.Graphics]::FromImage($i).CopyFromScreen(${mini.x + 20},${mini.y + 22},0,0,$i.Size); $c=$i.GetPixel(0,0); "$($c.R) $($c.G) $($c.B)"`]).toString().trim().split(' ').map(Number);
+      return pixel[2] > 150 && pixel[2] - pixel[1] > 60;
+    };
     const area = await app.evaluate(({ screen }) => { const { bounds: all, workArea, scaleFactor } = screen.getPrimaryDisplay(); return { all, workArea, scaleFactor }; });
     const mini = await bounds('mini.html');
     console.log('Screen', JSON.stringify(area), 'strip', JSON.stringify(mini));
@@ -111,7 +116,8 @@ try {
     await wait(500);
     screenshot('taskbar.png');
     assert.equal(await shown('panel.html'), false);
-    mouse(mini.x + 60, mini.y + 20);
+    assert.ok(coverOnScreen(), 'the strip is drawn on the taskbar');
+    mouse(mini.x + 20, mini.y + 20);
     await until(() => shown('panel.html'), 'the panel on hover');
     await wait(400);
     screenshot('hover.png');
@@ -124,12 +130,20 @@ try {
     assert.ok(await shown('panel.html'), 'stays open under the pointer');
     mouse(large.x + target.x, large.y + target.y, true);
     await until(async () => await title() !== before, 'a real click on Next');
-    // Clicking the taskbar must not bury the strip.
-    mouse(mini.x - 60, mini.y + 20, true);
+    // Windows draws the taskbar over every window while Start or Search is open; the strip must return afterwards.
+    mouse(mini.x + mini.width + 120, mini.y - 200);
+    execFileSync('powershell', ['-NoProfile', '-Command', "(New-Object -ComObject WScript.Shell).SendKeys('^{ESC}')"]);
+    await wait(1_500);
+    screenshot('start-open.png');
+    execFileSync('powershell', ['-NoProfile', '-Command', "(New-Object -ComObject WScript.Shell).SendKeys('{ESC}')"]);
     await until(async () => !(await shown('panel.html')), 'the panel closes');
-    await wait(600);
+    await until(coverOnScreen, 'the strip after Start closes');
+    // A click on the taskbar itself (the clock) raises it over other windows.
+    mouse(area.all.width - 60, mini.y + 20, true);
+    await wait(1_000);
     screenshot('after-taskbar-click.png');
-    assert.ok(await shown('mini.html'));
+    mouse(area.all.width - 60, mini.y + 20, true);
+    await until(coverOnScreen, 'the strip after a click on the taskbar');
   }
   console.log(`OK, screenshots in ${shots}`);
 } catch (error) {

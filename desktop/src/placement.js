@@ -1,6 +1,9 @@
 // Where the mini-player goes. Pure geometry in device-independent pixels.
 
 export const MINI_WIDTH = 268;
+// Without the title, so that a small screen keeps room for the app icons.
+export const COMPACT_WIDTH = 142;
+const COMPACT_BELOW = 1400;
 export const PANEL = Object.freeze({ width: 356, height: 218 });
 const GAP = 8;
 
@@ -17,12 +20,13 @@ export function miniBounds({ taskbar, tray, screen, workArea, side = 'right' }) 
     return { x: right(workArea) - MINI_WIDTH - GAP, y: bottom(workArea) - 40 - GAP, width: MINI_WIDTH, height: 40 };
   }
   const height = Math.min(44, taskbar.height - 4);
+  const width = taskbar.width < COMPACT_BELOW ? COMPACT_WIDTH : MINI_WIDTH;
   const trayX = tray && tray.width > 0 && tray.x > taskbar.x + taskbar.width / 2 ? tray.x : right(taskbar) - 300;
-  const x = side === 'left' ? taskbar.x + GAP : trayX - MINI_WIDTH - GAP;
+  const x = side === 'left' ? taskbar.x + GAP : trayX - width - GAP;
   return {
     x: Math.round(Math.max(taskbar.x + GAP, x)),
     y: Math.round(taskbar.y + (taskbar.height - height) / 2),
-    width: MINI_WIDTH,
+    width,
     height: Math.round(height),
   };
 }

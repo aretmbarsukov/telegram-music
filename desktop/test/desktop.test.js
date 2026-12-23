@@ -70,6 +70,8 @@ test('the strip sits on the taskbar next to the clock, the panel above it', () =
   const mini = miniBounds({ taskbar, tray, screen, workArea });
   assert.deepEqual(mini, { x: 1374, y: 1034, width: 268, height: 44 });
   assert.equal(miniBounds({ taskbar, tray, screen, workArea, side: 'left' }).x, 8);
+  const small = { x: 0, y: 720, width: 1280, height: 48 };
+  assert.equal(miniBounds({ taskbar: small, tray: { ...tray, x: 1040, y: 720 }, screen: { ...screen, width: 1280, height: 768 }, workArea }).width, 142, 'compact on a small screen');
   const panel = panelBounds(mini, screen);
   assert.ok(panel.y + panel.height <= mini.y && panel.y >= 0);
   assert.ok(panel.x + panel.width <= 1920);

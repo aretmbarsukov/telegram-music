@@ -8,3 +8,4 @@ button { flex: none; width: 30px; height: 30px; }
 .i-pause, .is-playing .i-play { display: none; }
 .is-playing .i-pause { display: inline; }
 .is-loading #toggle { opacity: .5; }
+@media (max-width: 200px) { .text { display: none; } .art { margin-right: auto; } }
