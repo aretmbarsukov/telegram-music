@@ -1,12 +1,13 @@
 // Control for `REAL_YOUTUBE=1 smoke.mjs`: does YouTube play for an ordinary
-// browser at this address? If not, a failure there says nothing about the app.
+// browser at this address? The video (Big Buck Bunny) may be embedded anywhere, so
+// if even that fails, a failure there says nothing about the app.
 import { createServer } from 'node:http';
 import { createRequire } from 'node:module';
 
 const { chromium } = createRequire(import.meta.url)(process.env.PLAYWRIGHT ?? 'playwright-core');
 const html = `<!doctype html><div id="p"></div><script>
 window.seen = [];
-window.onYouTubeIframeAPIReady = () => new YT.Player('p', { videoId: 'kJQP7kiw5Fk', playerVars: { autoplay: 1 }, events: {
+window.onYouTubeIframeAPIReady = () => new YT.Player('p', { videoId: 'aqz-KE-bpKQ', playerVars: { autoplay: 1 }, events: {
   onReady: event => event.target.playVideo(), onStateChange: event => seen.push('state ' + event.data), onError: event => seen.push('error ' + event.data) } });
 </script><script src="https://www.youtube.com/iframe_api"></script>`;
 const server = createServer((_request, response) => response.writeHead(200, { 'Content-Type': 'text/html' }).end(html)).listen(8792, '127.0.0.1');
