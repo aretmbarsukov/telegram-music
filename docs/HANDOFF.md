@@ -16,7 +16,9 @@
 - Owner request: a convenient PC app with a mini-player on the taskbar that grows on hover and controls playback. It lives in `desktop/` (Electron, own package.json); see `desktop/README.md`.
 - The window loads the live Mini App page. `public/js/desktop-bridge.js` connects it to `window.lunaDesktop`: state for the mini-player, its commands, and the `Authorization: TMA` header (the format telegram-web-app.js uses).
 - Signing in needs both the changed `public/` and `tgcloud/lib/bot.js` (`/start pc_…`) on the live bot. Live since the same day (commit 2c063f8, `push` only).
-- `desktop/test/smoke.mjs` drives the real app against `scripts/dev-tgcloud.mjs`; in GitHub Actions it runs on a Windows desktop with real mouse moves and a stubbed YouTube.
+- `desktop/test/smoke.mjs` drives the real app against `scripts/dev-tgcloud.mjs`; in GitHub Actions it runs the **installed** app on a Windows desktop with real mouse moves and clicks and a stubbed YouTube, also with Windows' text size at 114 % and after a full-screen window covered the taskbar.
+- Owner report on 1.0.0: the strip's buttons and hover did nothing. The strip hides under full-screen games, and Electron gives a window with `focusable: false` + `backgroundThrottling: false` no mouse input after `hide()` + `show()` (electron/electron#56379). Don't set `backgroundThrottling: false` on the mini-player's windows. Windows' "Text size" also makes the scale fractional, so compare window bounds with a tolerance.
+- Owner request: no manual downloads. `desktop/src/updater.js` (electron-updater) takes new versions from the latest **published** GitHub release; `desktop/test/update.mjs` checks a real self-update in GitHub Actions. How to release: `desktop/README.md`. 1.0.0 has no updater, so it needs one last manual install.
 - Not verified: signing in through the real Telegram, how long the platform accepts the same init data, and real YouTube playback in the app.
 
 ## My Vibe no longer plays in a circle — 2026-12-23

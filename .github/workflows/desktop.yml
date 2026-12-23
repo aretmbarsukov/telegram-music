@@ -58,6 +58,35 @@ jobs:
             desktop/release/Luna-Setup-*.exe
             desktop/release/Luna-Setup-*.exe.blockmap
             desktop/release/latest.yml
+  # The mini-player without a debugger, on Windows Server and on Windows 11.
+  mouse:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, windows-11-arm]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - uses: actions/setup-node@v4
+        with: { node-version: 24 }
+      - run: npm ci
+        working-directory: desktop
+      - name: Compare versions of the mini-player
+        run: |
+          New-Item -Path HKCU:\Software\Microsoft\Accessibility -Force | Out-Null
+          Set-ItemProperty HKCU:\Software\Microsoft\Accessibility TextScaleFactor 114 -Type DWord
+          git show c64690a:desktop/src/mini-player.js | Out-File -Encoding utf8 desktop/src/mini-player.js
+          echo "=== 1.0.0"; node desktop/test/mouse.mjs shots/${{ matrix.os }}-1.0.0
+          git checkout desktop/src/mini-player.js
+          (Get-Content -Raw desktop/src/mini-player.js).Replace('contextIsolation: true }', 'contextIsolation: true, backgroundThrottling: false }') | Out-File -Encoding utf8 desktop/src/mini-player.js
+          echo "=== only the scale fixed"; node desktop/test/mouse.mjs shots/${{ matrix.os }}-scale
+          git checkout desktop/src/mini-player.js
+          echo "=== now"; node desktop/test/mouse.mjs shots/${{ matrix.os }}-now
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: 'screenshots-${{ matrix.os }}', path: shots, if-no-files-found: ignore }
   # The installer waits in a draft release, which only the repository owner sees until it is published.
   draft-release:
     needs: build
