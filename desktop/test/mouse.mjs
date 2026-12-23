@@ -71,7 +71,7 @@ function windows() {
     if (pid[0] !== luna.pid || !IsWindowVisible(hwnd)) continue;
     const rect = {};
     GetWindowRect(hwnd, rect);
-    if (rect.left < -10_000) continue; // Moved away.
+    if (rect.top > 6_000) continue; // Below the screen: hidden.
     found.push({ hwnd, x: rect.left, y: rect.top, width: rect.right - rect.left, height: rect.bottom - rect.top });
   }
   return found;
@@ -120,10 +120,6 @@ async function round(name) {
   await wait(1_200);
   report(`${name}: it stays open under the mouse`, Boolean(panel()));
   screenshot(`${name.replaceAll(' ', '-')}.png`);
-  if (process.env.LUNA_SHOW && name === 'first') { // TEMPORARY: the picture through the log.
-    const text = execFileSync('powershell', ['-NoProfile', '-Command', `Add-Type -AssemblyName System.Drawing; $i=[Drawing.Image]::FromFile('${join(shots, `${name}.png`)}'); $s=New-Object Drawing.Bitmap $i,800,([int](800*$i.Height/$i.Width)); $m=New-Object IO.MemoryStream; $s.Save($m,[Drawing.Imaging.ImageFormat]::Jpeg); [Convert]::ToBase64String($m.ToArray())`], { maxBuffer: 1e8 }).toString().trim();
-    for (let from = 0; from < text.length; from += 4_000) console.log(`IMG:${text.slice(from, from + 4_000)}`);
-  }
   // The middle button of the strip: play.
   await click(where.x + where.width - 54, where.y + where.height / 2);
   report(`${name}: a click on the strip works`, Boolean(await until(signIn)));
@@ -134,6 +130,16 @@ async function round(name) {
   await click(large.x + 60, large.y + 60);
   report(`${name}: a click in the large player works`, Boolean(await until(signIn)));
   await closeSignIn();
+  // A slider dragged outside: the large player stays until the button is up.
+  await move(where.x + 20, where.y + where.height / 2);
+  await until(panel);
+  await move(large.x + large.width / 2, large.y + large.height - 12);
+  mouseEvent(2, 0, 0, 0, 0);
+  await move(400, 300);
+  await wait(800);
+  report(`${name}: the large player stays while a button is held`, Boolean(panel()));
+  mouseEvent(4, 0, 0, 0, 0);
+  report(`${name}: it closes afterwards`, await until(() => !panel()));
 }
 
 const cover = seconds => new Promise(done => {

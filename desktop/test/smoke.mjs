@@ -92,7 +92,10 @@ try {
   await page.screenshot({ path: join(shots, 'main.png') });
 
   // Closing the window keeps the music and the mini-player.
-  const shown = name => app.evaluate(({ BrowserWindow }, part) => BrowserWindow.getAllWindows().find(win => win.webContents.getURL().includes(part))?.isVisible(), name);
+  const shown = name => app.evaluate(({ BrowserWindow }, part) => {
+    const win = BrowserWindow.getAllWindows().find(item => item.webContents.getURL().includes(part));
+    return Boolean(win?.isVisible() && win.getBounds().y < 5_000); // The mini-player hides below the screen.
+  }, name);
   const bounds = name => app.evaluate(({ BrowserWindow }, part) => BrowserWindow.getAllWindows().find(win => win.webContents.getURL().includes(part)).getBounds(), name);
   const mainClose = () => app.evaluate(({ BrowserWindow }, part) => BrowserWindow.getAllWindows().find(win => win.webContents.getURL().includes(part)).close(), origin);
   await mainClose();
@@ -159,7 +162,7 @@ try {
     mouse(...await onStrip('#toggle'), true);
     await until(isPlaying, 'a real click on Play on the strip');
     // A game covers the screen, the strip hides and comes back: it must still feel the mouse.
-    // (electron/electron#56379: focusable: false + backgroundThrottling: false lose it after hide() + show().)
+    // (Playwright's debugger hides some of these bugs: see mouse.mjs.)
     for (const round of [1, 2]) {
       mouse(400, 300);
       await until(async () => !(await shown('panel.html')), 'the panel closes before the game');

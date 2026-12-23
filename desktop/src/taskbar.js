@@ -4,6 +4,8 @@
 import koffi from 'koffi';
 
 const GW_HWNDPREV = 3;
+const GA_ROOT = 2;
+const MOUSE_BUTTONS = [1, 2];
 // The desktop itself also "covers the whole screen".
 const SHELL_CLASSES = new Set(['Progman', 'WorkerW', 'Shell_TrayWnd', 'Shell_SecondaryTrayWnd', 'Windows.UI.Core.CoreWindow', 'XamlExplorerHostIslandWindow']);
 
@@ -15,6 +17,11 @@ export function createTaskbar() {
   const GetWindowRect = user32.func('bool __stdcall GetWindowRect(HWND hwnd, _Out_ RECT *rect)');
   const GetForegroundWindow = user32.func('HWND __stdcall GetForegroundWindow()');
   const GetClassName = user32.func('int __stdcall GetClassNameW(HWND hwnd, _Out_ uint16_t *name, int size)');
+  koffi.struct('POINT', { x: 'int32_t', y: 'int32_t' });
+  const GetCursorPos = user32.func('bool __stdcall GetCursorPos(_Out_ POINT *point)');
+  const WindowFromPoint = user32.func('HWND __stdcall WindowFromPoint(POINT point)');
+  const GetAncestor = user32.func('HWND __stdcall GetAncestor(HWND hwnd, uint32_t flags)');
+  const GetAsyncKeyState = user32.func('int16_t __stdcall GetAsyncKeyState(int key)');
   const GetWindow = user32.func('HWND __stdcall GetWindow(HWND hwnd, uint32_t cmd)');
 
   const rectOf = hwnd => {
@@ -39,6 +46,12 @@ export function createTaskbar() {
         tray: rectOf(FindWindow(hwnd, null, 'TrayNotifyWnd', null)),
         foreground: front && !SHELL_CLASSES.has(classOf(front)) ? rectOf(front) : null,
       };
+    },
+    /** The top-level window under the mouse, and whether a mouse button is down. */
+    pointer() {
+      const point = {};
+      const child = GetCursorPos(point) ? WindowFromPoint(point) : null;
+      return { window: child && GetAncestor(child, GA_ROOT), pressed: MOUSE_BUTTONS.some(key => GetAsyncKeyState(key) < 0) };
     },
     /** Clicking the taskbar raises it over the strip. `handle`: BrowserWindow.getNativeWindowHandle(). */
     isAbove(handle) {

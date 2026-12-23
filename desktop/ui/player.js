@@ -48,8 +48,6 @@ document.addEventListener('click', event => {
 });
 document.addEventListener('contextmenu', event => { event.preventDefault(); mini.menu(); });
 document.addEventListener('wheel', event => { if (event.deltaY) mini.command('volumeBy', event.deltaY < 0 ? 5 : -5); });
-document.documentElement.addEventListener('pointerenter', () => mini.hover(true));
-document.documentElement.addEventListener('pointerleave', () => { if (!dragging) mini.hover(false); });
 
 if (seek) {
   for (const input of [seek, volume]) {
@@ -61,12 +59,7 @@ if (seek) {
     });
   }
   seek.addEventListener('change', () => mini.command('seek', Number(seek.value)));
-  window.addEventListener('pointerup', event => {
-    if (!dragging) return;
-    dragging = null;
-    const outside = event.clientX < 0 || event.clientY < 0 || event.clientX > innerWidth || event.clientY > innerHeight;
-    if (outside) mini.hover(false);
-  });
+  window.addEventListener('pointerup', () => { dragging = null; });
 }
 
 mini.onVisible(visible => root.classList.toggle('is-visible', visible));

@@ -1,17 +1,22 @@
 // The strip on the taskbar and the large player that opens above it on hover.
 // Neither takes the focus, so they never interrupt typing or a game.
+//
+// A window that can't take the focus stops getting clicks in Electron after
+// hide() and show() (electron/electron#56379), and the strip leaves the screen
+// for every full-screen game. So once shown, the windows are never hidden: they
+// move below the screen instead. `node test/mouse.mjs` checks it.
 import { BrowserWindow, screen } from 'electron';
 import { join } from 'node:path';
 import { coversScreen, miniBounds, panelBounds } from './placement.js';
 
 const TICK = 200;
+const POINTER_TICK = 80;
+const AWAY = 10_000;
 const CLOSE_DELAY = 260;
 const PANEL_FADE = 160;
-// TEMPORARY, for the comparison in GitHub Actions: t = throttling off, m = move away instead of hide.
-const VARIANT = process.env.LUNA_VARIANT ?? '';
 
 export function createMiniPlayer({ taskbar, settings, uiDir, preload }) {
-  let hovered = false;
+  let inside = false;
   let closeTimer = null;
   let hideTimer = null;
   let lastState = null;
@@ -20,9 +25,7 @@ export function createMiniPlayer({ taskbar, settings, uiDir, preload }) {
     const win = new BrowserWindow({
       width: 10, height: 10, show: false, frame: false, transparent: true, resizable: false, movable: false,
       minimizable: false, maximizable: false, focusable: false, skipTaskbar: true, alwaysOnTop: true, hasShadow: false,
-      // Never `backgroundThrottling: false` here: with `focusable: false` the
-      // window gets no mouse after hide() and show() (electron/electron#56379).
-      webPreferences: { preload, sandbox: true, contextIsolation: true, ...(VARIANT.includes('t') ? { backgroundThrottling: false } : {}) },
+      webPreferences: { preload, sandbox: true, contextIsolation: true },
     });
     win.setAlwaysOnTop(true, 'screen-saver');
     win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
@@ -48,8 +51,8 @@ export function createMiniPlayer({ taskbar, settings, uiDir, preload }) {
   }
 
   // With a fractional scale (Windows' "Text size" counts too) getBounds() is a
-  // pixel or two off what was asked for. Comparing with it exactly would move
-  // the window on every tick, and a window that keeps moving gets no clicks.
+  // pixel or two off what was asked for: comparing with it exactly would move
+  // the window on every tick.
   const asked = new WeakMap();
   function setBounds(win, bounds) {
     const actual = win.getBounds();
@@ -68,9 +71,8 @@ export function createMiniPlayer({ taskbar, settings, uiDir, preload }) {
     if (!win.isVisible()) win.showInactive();
   }
   function hide(win) {
-    if (!VARIANT.includes('m')) return win.hide();
     away.add(win);
-    setBounds(win, { ...win.getBounds(), x: -20_000, y: -20_000 });
+    setBounds(win, { ...win.getBounds(), y: AWAY });
   }
 
   function update() {
@@ -90,6 +92,7 @@ export function createMiniPlayer({ taskbar, settings, uiDir, preload }) {
     const placed = place();
     if (!placed) return;
     show(panel, panelBounds(placed.bounds, placed.screen));
+    panel.moveTop();
     panel.webContents.send('panel:visible', true);
   }
 
@@ -101,21 +104,25 @@ export function createMiniPlayer({ taskbar, settings, uiDir, preload }) {
     else hideTimer = setTimeout(() => { if (!panel.isDestroyed()) hide(panel); }, PANEL_FADE);
   }
 
+  // Asks Windows what is under the mouse instead of waiting for events from the
+  // pages. A slider may be dragged outside, so a pressed button keeps it open.
+  function watchPointer() {
+    if (!taskbar || strip.isDestroyed() || panel.isDestroyed()) return;
+    const { window, pressed } = taskbar.pointer();
+    const over = [strip, panel].some(win => isShown(win) && win.getNativeWindowHandle().readBigUInt64LE() === window);
+    const now = over || (inside && pressed);
+    if (now === inside) return;
+    inside = now;
+    clearTimeout(closeTimer);
+    if (inside) openPanel();
+    else closeTimer = setTimeout(closePanel, CLOSE_DELAY); // Time to cross the gap between the strip and the panel.
+  }
+
   const timer = setInterval(update, TICK);
+  const pointerTimer = setInterval(watchPointer, POINTER_TICK);
 
   return {
     owns: contents => contents === strip.webContents || contents === panel.webContents,
-    hover(inside) {
-      clearTimeout(closeTimer);
-      if (inside === hovered && inside) return;
-      if (inside) {
-        hovered = true;
-        openPanel();
-      } else {
-        // Time to cross the gap between the strip and the panel.
-        closeTimer = setTimeout(() => { hovered = false; closePanel(); }, CLOSE_DELAY);
-      }
-    },
     setState(state) {
       lastState = state;
       for (const win of [strip, panel]) if (!win.isDestroyed()) win.webContents.send('player:state', state);
@@ -127,6 +134,7 @@ export function createMiniPlayer({ taskbar, settings, uiDir, preload }) {
     windows: { strip, panel },
     destroy() {
       clearInterval(timer);
+      clearInterval(pointerTimer);
       clearTimeout(closeTimer);
       clearTimeout(hideTimer);
       for (const win of [strip, panel]) if (!win.isDestroyed()) win.destroy();

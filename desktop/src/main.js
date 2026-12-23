@@ -182,7 +182,6 @@ function registerMessages() {
     if (mainWindow) command(name, value);
     else showMain();
   });
-  ipcMain.on('mini:hover', (event, inside) => { if (fromMini(event)) mini.hover(Boolean(inside)); });
   ipcMain.on('mini:menu', event => { if (fromMini(event)) menu().popup(); });
   ipcMain.on('mini:open', event => { if (fromMini(event)) showMain(); });
   ipcMain.on('mini:ready', event => { if (fromMini(event)) mini.sendStateTo(event.sender); });
@@ -233,8 +232,9 @@ async function start() {
   }
 }
 
-// TEMPORARY, see VARIANT in mini-player.js.
-if (process.env.LUNA_VARIANT?.includes('o')) app.commandLine.appendSwitch('disable-features', 'CalculateNativeWinOcclusion');
+// Chromium pauses windows it believes to be covered and is slow to notice that
+// the mini-player is back from under a game.
+app.commandLine.appendSwitch('disable-features', 'CalculateNativeWinOcclusion');
 
 if (app.requestSingleInstanceLock()) {
   app.on('second-instance', showMain);
