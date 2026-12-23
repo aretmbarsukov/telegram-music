@@ -64,6 +64,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [windows-latest, windows-11-arm]
+        variant: [t, o, m, tm, om]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     steps:
@@ -73,20 +74,15 @@ jobs:
         with: { node-version: 24 }
       - run: npm ci
         working-directory: desktop
-      - name: Compare versions of the mini-player
+      - name: The mini-player under a real mouse
+        env: { LUNA_VARIANT: '${{ matrix.variant }}', LUNA_SHOW: '1' }
         run: |
           New-Item -Path HKCU:\Software\Microsoft\Accessibility -Force | Out-Null
           Set-ItemProperty HKCU:\Software\Microsoft\Accessibility TextScaleFactor 114 -Type DWord
-          git show c64690a:desktop/src/mini-player.js | Out-File -Encoding utf8 desktop/src/mini-player.js
-          echo "=== 1.0.0"; node desktop/test/mouse.mjs shots/${{ matrix.os }}-1.0.0
-          git checkout desktop/src/mini-player.js
-          (Get-Content -Raw desktop/src/mini-player.js).Replace('contextIsolation: true }', 'contextIsolation: true, backgroundThrottling: false }') | Out-File -Encoding utf8 desktop/src/mini-player.js
-          echo "=== only the scale fixed"; node desktop/test/mouse.mjs shots/${{ matrix.os }}-scale
-          git checkout desktop/src/mini-player.js
-          echo "=== now"; node desktop/test/mouse.mjs shots/${{ matrix.os }}-now
+          node desktop/test/mouse.mjs shots/${{ matrix.os }}-${{ matrix.variant }}
       - uses: actions/upload-artifact@v4
         if: always()
-        with: { name: 'screenshots-${{ matrix.os }}', path: shots, if-no-files-found: ignore }
+        with: { name: 'screenshots-${{ matrix.os }}-${{ matrix.variant }}', path: shots, if-no-files-found: ignore }
   # The installer waits in a draft release, which only the repository owner sees until it is published.
   draft-release:
     needs: build

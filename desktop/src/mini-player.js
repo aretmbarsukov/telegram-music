@@ -7,6 +7,8 @@ import { coversScreen, miniBounds, panelBounds } from './placement.js';
 const TICK = 200;
 const CLOSE_DELAY = 260;
 const PANEL_FADE = 160;
+// TEMPORARY, for the comparison in GitHub Actions: t = throttling off, m = move away instead of hide.
+const VARIANT = process.env.LUNA_VARIANT ?? '';
 
 export function createMiniPlayer({ taskbar, settings, uiDir, preload }) {
   let hovered = false;
@@ -20,7 +22,7 @@ export function createMiniPlayer({ taskbar, settings, uiDir, preload }) {
       minimizable: false, maximizable: false, focusable: false, skipTaskbar: true, alwaysOnTop: true, hasShadow: false,
       // Never `backgroundThrottling: false` here: with `focusable: false` the
       // window gets no mouse after hide() and show() (electron/electron#56379).
-      webPreferences: { preload, sandbox: true, contextIsolation: true },
+      webPreferences: { preload, sandbox: true, contextIsolation: true, ...(VARIANT.includes('t') ? { backgroundThrottling: false } : {}) },
     });
     win.setAlwaysOnTop(true, 'screen-saver');
     win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
@@ -58,16 +60,28 @@ export function createMiniPlayer({ taskbar, settings, uiDir, preload }) {
     win.setBounds(bounds);
   }
 
+  const away = new WeakSet();
+  const isShown = win => win.isVisible() && !away.has(win);
+  function show(win, bounds) {
+    away.delete(win);
+    setBounds(win, bounds);
+    if (!win.isVisible()) win.showInactive();
+  }
+  function hide(win) {
+    if (!VARIANT.includes('m')) return win.hide();
+    away.add(win);
+    setBounds(win, { ...win.getBounds(), x: -20_000, y: -20_000 });
+  }
+
   function update() {
     if (strip.isDestroyed()) return;
     const placed = place();
     if (!placed) {
-      if (strip.isVisible()) strip.hide();
+      if (isShown(strip)) hide(strip);
       closePanel(true);
       return;
     }
-    setBounds(strip, placed.bounds);
-    if (!strip.isVisible()) strip.showInactive();
+    show(strip, placed.bounds);
     if (taskbar.isAbove && !taskbar.isAbove(strip.getNativeWindowHandle())) strip.moveTop();
   }
 
@@ -75,17 +89,16 @@ export function createMiniPlayer({ taskbar, settings, uiDir, preload }) {
     clearTimeout(hideTimer);
     const placed = place();
     if (!placed) return;
-    setBounds(panel, panelBounds(placed.bounds, placed.screen));
-    panel.showInactive();
+    show(panel, panelBounds(placed.bounds, placed.screen));
     panel.webContents.send('panel:visible', true);
   }
 
   function closePanel(now = false) {
-    if (panel.isDestroyed() || !panel.isVisible()) return;
+    if (panel.isDestroyed() || !isShown(panel)) return;
     panel.webContents.send('panel:visible', false);
     clearTimeout(hideTimer);
-    if (now) panel.hide();
-    else hideTimer = setTimeout(() => { if (!panel.isDestroyed()) panel.hide(); }, PANEL_FADE);
+    if (now) hide(panel);
+    else hideTimer = setTimeout(() => { if (!panel.isDestroyed()) hide(panel); }, PANEL_FADE);
   }
 
   const timer = setInterval(update, TICK);

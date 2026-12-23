@@ -24,6 +24,11 @@ const GetWindowThreadProcessId = user32.func('uint32_t __stdcall GetWindowThread
 const IsWindowVisible = user32.func('bool __stdcall IsWindowVisible(intptr_t hwnd)');
 const PostMessage = user32.func('bool __stdcall PostMessageW(intptr_t hwnd, uint32_t msg, uintptr_t w, intptr_t l)');
 const SetCursorPos = user32.func('bool __stdcall SetCursorPos(int x, int y)');
+koffi.struct('POINT', { x: 'int32_t', y: 'int32_t' });
+const GetCursorPos = user32.func('bool __stdcall GetCursorPos(_Out_ POINT *point)');
+const WindowFromPoint = user32.func('intptr_t __stdcall WindowFromPoint(POINT point)');
+const GetForegroundWindow = user32.func('intptr_t __stdcall GetForegroundWindow()');
+const GetClassName = user32.func('int __stdcall GetClassNameW(intptr_t hwnd, _Out_ uint16_t *name, int size)');
 const mouseEvent = user32.func('void __stdcall mouse_event(uint32_t flags, uint32_t x, uint32_t y, uint32_t data, uintptr_t extra)');
 
 const wait = ms => new Promise(done => { setTimeout(done, ms); });
@@ -66,6 +71,7 @@ function windows() {
     if (pid[0] !== luna.pid || !IsWindowVisible(hwnd)) continue;
     const rect = {};
     GetWindowRect(hwnd, rect);
+    if (rect.left < -10_000) continue; // Moved away.
     found.push({ hwnd, x: rect.left, y: rect.top, width: rect.right - rect.left, height: rect.bottom - rect.top });
   }
   return found;
@@ -79,6 +85,20 @@ async function closeSignIn() {
   return until(() => !signIn());
 }
 
+const describe = hwnd => {
+  if (!hwnd) return 'nothing';
+  const name = Buffer.alloc(512);
+  const length = GetClassName(hwnd, name, 256);
+  const pid = [0];
+  GetWindowThreadProcessId(hwnd, pid);
+  return `${name.toString('utf16le', 0, length * 2)}${pid[0] === luna.pid ? ' (Luna)' : ''}`;
+};
+function mouseReport() {
+  const point = {};
+  GetCursorPos(point);
+  console.log(`       cursor ${point.x},${point.y} over ${describe(WindowFromPoint(point))}; in front: ${describe(GetForegroundWindow())}`);
+}
+
 let failed = 0;
 function report(what, ok) {
   if (!ok) failed += 1;
@@ -88,15 +108,22 @@ function report(what, ok) {
 async function round(name) {
   const where = await until(strip, 15_000);
   if (!where) return report(`${name}: the strip is on the taskbar`, false);
+  console.log(`${name}: strip ${where.x},${where.y} ${where.width}x${where.height}`);
   await closeSignIn();
   await move(400, 300);
   await until(() => !panel());
   await move(where.x + 20, where.y + where.height / 2);
-  const large = await until(panel);
-  report(`${name}: hover opens the large player`, Boolean(large));
+  const start = Date.now();
+  const large = await until(panel, 8_000);
+  if (!large || Date.now() - start > 1_000) mouseReport();
+  report(`${name}: hover opens the large player (${Date.now() - start} ms)`, Boolean(large));
   await wait(1_200);
   report(`${name}: it stays open under the mouse`, Boolean(panel()));
   screenshot(`${name.replaceAll(' ', '-')}.png`);
+  if (process.env.LUNA_SHOW && name === 'first') { // TEMPORARY: the picture through the log.
+    const text = execFileSync('powershell', ['-NoProfile', '-Command', `Add-Type -AssemblyName System.Drawing; $i=[Drawing.Image]::FromFile('${join(shots, `${name}.png`)}'); $s=New-Object Drawing.Bitmap $i,800,([int](800*$i.Height/$i.Width)); $m=New-Object IO.MemoryStream; $s.Save($m,[Drawing.Imaging.ImageFormat]::Jpeg); [Convert]::ToBase64String($m.ToArray())`], { maxBuffer: 1e8 }).toString().trim();
+    for (let from = 0; from < text.length; from += 4_000) console.log(`IMG:${text.slice(from, from + 4_000)}`);
+  }
   // The middle button of the strip: play.
   await click(where.x + where.width - 54, where.y + where.height / 2);
   report(`${name}: a click on the strip works`, Boolean(await until(signIn)));

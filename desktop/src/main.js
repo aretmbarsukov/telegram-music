@@ -233,6 +233,9 @@ async function start() {
   }
 }
 
+// TEMPORARY, see VARIANT in mini-player.js.
+if (process.env.LUNA_VARIANT?.includes('o')) app.commandLine.appendSwitch('disable-features', 'CalculateNativeWinOcclusion');
+
 if (app.requestSingleInstanceLock()) {
   app.on('second-instance', showMain);
   app.on('before-quit', () => { quitting = true; });
