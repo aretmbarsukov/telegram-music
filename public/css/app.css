@@ -176,10 +176,20 @@ button:disabled { cursor: default; opacity: .45; }
 .wave-tools { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; max-width: 100%; }
 .wave .button.ghost { display: block; border-color: rgba(255, 255, 255, .35); max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .wave-settings { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(280px, 100%), 1fr)); gap: 18px; width: 100%; padding: 18px; border-radius: var(--radius-lg); background: rgba(10, 8, 24, .55); }
+.wave-artists { grid-template-columns: minmax(0, 1fr); justify-items: center; }
+.wave-artists-head { text-align: center; }
+.wave-artists-head h2 { margin: 0 0 6px; font-size: 20px; }
+.wave-artists-head p { margin: 0; opacity: .85; }
+#wave-artist-list { display: grid; gap: 18px; }
+#wave-artists-save { position: sticky; bottom: 12px; }
+.wave-artists .search-form { width: min(420px, 100%); margin: 0; background: rgba(255, 255, 255, .1); border-color: rgba(255, 255, 255, .25); }
+.wave-artists .search-form input { color: #fff; }
+.wave-artists .search-form input::placeholder { color: rgba(255, 255, 255, .65); }
 .wave-group { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin: 0; padding: 0; border: 0; }
 .wave-group legend { width: 100%; margin-bottom: 8px; padding: 0; font-size: 12px; font-weight: 700; opacity: .75; }
 .chip { min-height: 34px; padding: 0 14px; border: 1px solid transparent; border-radius: var(--radius-pill); background: rgba(255, 255, 255, .14); color: #fff; font-weight: 600; }
 .chip:hover { background: rgba(255, 255, 255, .24); }
+.chip:disabled { opacity: .45; }
 .chip[aria-pressed="true"] { background: #fff; color: #17132b; }
 .dislike { filter: grayscale(1); font-size: 14px; }
 .dislike.big { font-size: 19px; }

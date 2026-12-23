@@ -290,6 +290,52 @@ test('narrow settings never play the same few songs in a circle', async () => {
   assert.equal(new Set(tracks.map(track => track.videoId)).size, 20);
 });
 
+test('a new listener names artists and My Vibe plays them and what is like them', async () => {
+  assert.deepEqual((await call('getMyVibe')).coldStart, true);
+  const { groups, chosen, max } = await call('getVibeArtists');
+  assert.ok(groups.length === 3 && groups.every(group => group.names.length > 10) && !chosen.length);
+  assert.deepEqual(await call('setVibeArtists', { artists: ['Neon Harbor', ' neon harbor ', 'Echo Garden'] }), { chosen: ['Neon Harbor', 'Echo Garden'] });
+  await assert.rejects(call('setVibeArtists', { artists: [''] }), /Некоректне/);
+  assert.deepEqual((await call('getVibeArtists')).chosen, ['Neon Harbor', 'Echo Garden']);
+  assert.equal((await call('setVibeArtists', { artists: Array.from({ length: 30 }, (_, index) => `Artist ${index}`) })).chosen.length, max);
+
+  local.queue.length = 0;
+  await call('setVibeArtists', { artists: ['Neon Harbor', 'Echo Garden'] });
+  for (let round = 0; round < local.queue.length; round++) await task('buildTaste', local.queue[round].input);
+  assert.ok(local.queue.length > 0 && local.queue.length < 10);
+  const page = await call('getMyVibe', { limit: 10 });
+  assert.equal(page.coldStart, false);
+  const artists = page.tracks.map(track => track.channel);
+  assert.ok(['Neon Harbor', 'Echo Garden'].every(name => artists.slice(0, 5).includes(name)), artists.join());
+  assert.ok(new Set(artists).size > 5, 'and others');
+});
+
+test('the popular songs of an artist come from the channel, a search is only the fallback', async () => {
+  for (const id of ['song0100000', 'song0110000', 'song0120000']) await love(id);
+  await call('getMyVibe');
+  youtube.calls.length = 0;
+  for (let round = 0; round < local.queue.length; round++) await task('buildTaste', local.queue[round].input);
+  const rows = await db.select().from(schema.recommendationSeeds).all();
+  assert.equal(rows.filter(row => row.sourceKey.startsWith('popular:') && row.candidates.length).length, 3);
+  assert.ok(youtube.calls.filter(path => path === 'search').length <= 4);
+});
+
+test('skipping a saved song does not count against it, and Telegram tells a new listener\'s language', async () => {
+  const { buildPreferenceProfile, fallbackTiers, popularSeed, searchLanguage, trackWeight } = await import('./tgcloud/lib/recommendations.js');
+  const loved = { videoId: 'x', title: 'Баста - Урбан', channel: 'GAZ LIVE', channelId: 'UCgaz', liked: true };
+  assert.equal(trackWeight({ ...loved, skips: 4 }), trackWeight(loved));
+  assert.ok(trackWeight({ skips: 1 }) < 0);
+  assert.deepEqual([null, 'uk', 'ru-RU', 'de'].map(locale => searchLanguage(buildPreferenceProfile([], { locale }))), ['en', 'uk', 'ru', 'en']);
+  // A label's channel counts as the artist's with two loved songs there, an own one at once.
+  const channelOf = (tracks, key) => buildPreferenceProfile(tracks).artists.find(artist => artist.key === key).channelId;
+  assert.equal(channelOf([loved], 'basta'), null);
+  assert.equal(channelOf([loved, { ...loved, videoId: 'y' }], 'basta'), 'UCgaz');
+  assert.equal(channelOf([{ ...loved, title: 'NAVAI - Есенин', channel: 'HammAli & Navai', channelId: 'UChn' }], 'navai'), 'UChn');
+  assert.equal(channelOf([{ ...loved, channel: 'Баста - Topic', channelId: 'UCtopic' }], 'basta'), null);
+  const chosen = buildPreferenceProfile([], { chosen: [{ name: 'MACAN', language: 'ru', channelId: 'UCmacan' }], locale: 'uk' });
+  assert.deepEqual([searchLanguage(chosen), fallbackTiers(chosen)[0]], ['ru', [popularSeed({ channelId: 'UCmacan' }, 0.8)]]);
+});
+
 test('when every song was played, the one played longest ago returns', async () => {
   const { pickNext } = await import('./tgcloud/lib/wave.js');
   const pool = ['a', 'b', 'c'].map(key => ({ key, artists: [key], track: { videoId: key }, score: key === 'c' ? 9 : 1, familiar: false }));
@@ -467,7 +513,7 @@ test('every REST request of the Mini App has a deployed endpoint', async () => {
   const requests = [
     ['/api/me'], ['/api/playlists'], ['/api/playlists', 'POST'], ['/api/playlists/p1'], ['/api/playlists/p1', 'PATCH'], ['/api/playlists/p1', 'DELETE'],
     ['/api/playlists/p1/sync', 'POST'], ['/api/playlists/p1/tracks', 'POST'], ['/api/playlists/p1/tracks/i1', 'DELETE'], ['/api/history'], ['/api/history', 'POST'],
-    ['/api/favorites'], ['/api/favorites/v1', 'POST'], ['/api/favorites/v1', 'DELETE'], ['/api/recommendations/my-vibe', 'POST'], ['/api/tracks/v1/signal', 'POST'],
+    ['/api/favorites'], ['/api/favorites/v1', 'POST'], ['/api/favorites/v1', 'DELETE'], ['/api/recommendations/my-vibe', 'POST'], ['/api/recommendations/artists'], ['/api/recommendations/artists', 'PUT'], ['/api/tracks/v1/signal', 'POST'],
     ['/api/youtube/search?q=%D1%96'], ['/api/youtube/preview', 'POST'], ['/api/youtube/import', 'POST'],
   ];
   const used = new Set(requests.map(([path, method = 'GET']) => resolveEndpoint(path, { method }).name));

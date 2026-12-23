@@ -17,6 +17,8 @@ const ROUTES = [
   ['POST', /^\/api\/favorites\/([^/]+)$/, 'setFavorite', ['videoId'], { liked: true }],
   ['DELETE', /^\/api\/favorites\/([^/]+)$/, 'setFavorite', ['videoId'], { liked: false }],
   ['POST', /^\/api\/recommendations\/my-vibe$/, 'getMyVibe'],
+  ['GET', /^\/api\/recommendations\/artists$/, 'getVibeArtists'],
+  ['PUT', /^\/api\/recommendations\/artists$/, 'setVibeArtists'],
   ['POST', /^\/api\/tracks\/([^/]+)\/signal$/, 'addSignal', ['videoId']],
   ['GET', /^\/api\/youtube\/search$/, 'searchTracks'],
   ['POST', /^\/api\/youtube\/preview$/, 'previewLink'],

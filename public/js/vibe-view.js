@@ -26,10 +26,17 @@ export function renderVibe({ tr }) {
       <div class="wave-track" id="wave-track"></div>
       <p class="wave-notice" id="wave-notice" role="status"></p>
       <div class="wave-tools">
+        <button type="button" class="button ghost" id="wave-artists-open" data-action="vibe-artists" aria-controls="wave-artists"></button>
         <button type="button" class="button ghost" id="wave-tune" data-action="vibe-tune" aria-controls="wave-settings"></button>
         <button type="button" class="button ghost" id="wave-reset" data-action="vibe-reset">${esc(tr('vibeReset'))}</button>
       </div>
       <div class="wave-settings" id="wave-settings">${groups}</div>
+      <div class="wave-settings wave-artists" id="wave-artists" hidden>
+        <div class="wave-artists-head"><h2>${esc(tr('vibeArtistsTitle'))}</h2><p>${esc(tr('vibeArtistsCopy'))}</p></div>
+        <div id="wave-artist-list"></div>
+        <form class="search-form" id="wave-artist-form"><input id="wave-artist-input" maxlength="60" autocomplete="off" placeholder="${esc(tr('vibeArtistsOther'))}" aria-label="${esc(tr('vibeArtistsOther'))}"><button type="submit" class="button">${esc(tr('vibeArtistsAdd'))}</button></form>
+        <button type="button" class="button primary" id="wave-artists-save" data-action="vibe-artists-save"></button>
+      </div>
     </div>
   </section>`;
 }
@@ -38,6 +45,33 @@ export function renderVibe({ tr }) {
 export function vibeSummary({ settings, start }, tr) {
   if (start) return tr('vibeByTrackName', { title: start.title });
   return Object.entries(settings).filter(([, option]) => option).map(([group, option]) => tr(`vibe_${group}_${option}`)).join(' · ');
+}
+
+/** The choice of artists. `artists`: { groups, chosen (a Set of names), max }, or null until it is loaded. */
+function updateArtists(find, { artists, picking }, tr) {
+  const open = find('#wave-artists-open');
+  open.textContent = tr('vibeArtists');
+  open.setAttribute('aria-expanded', String(picking));
+  find('#wave-artists').hidden = !picking || !artists;
+  if (!artists) return;
+  const offered = new Set(artists.groups.flatMap(group => group.names));
+  const groups = [{ language: 'own', names: [...artists.chosen].filter(name => !offered.has(name)) }, ...artists.groups].filter(group => group.names.length);
+  const list = find('#wave-artist-list');
+  const key = JSON.stringify([tr('vibeArtists'), groups]);
+  if (list.dataset.key !== key) {
+    list.dataset.key = key;
+    list.innerHTML = groups.map(({ language, names }) => `<fieldset class="wave-group"><legend>${esc(tr(`vibe_artists_${language}`))}</legend>${names.map(name =>
+      `<button type="button" class="chip" data-action="vibe-artist" data-artist="${esc(name)}">${esc(name)}</button>`).join('')}</fieldset>`).join('');
+  }
+  const full = artists.chosen.size >= artists.max;
+  for (const chip of list.querySelectorAll('.chip')) {
+    const chosen = artists.chosen.has(chip.dataset.artist);
+    chip.setAttribute('aria-pressed', String(chosen));
+    chip.disabled = full && !chosen;
+  }
+  const save = find('#wave-artists-save');
+  save.textContent = tr('vibeArtistsSave', { count: artists.chosen.size });
+  save.disabled = artists.saving;
 }
 
 export function updateVibe(root, { vibe, track, trackArt, favorite, active, playing, tr }) {
@@ -72,7 +106,8 @@ export function updateVibe(root, { vibe, track, trackArt, favorite, active, play
   tune.setAttribute('aria-expanded', String(vibe.tuning));
   find('#wave-reset').hidden = !summary;
   find('#wave-settings').hidden = !vibe.tuning;
-  for (const chip of wave.querySelectorAll('.chip')) {
+  for (const chip of find('#wave-settings').querySelectorAll('.chip')) {
     chip.setAttribute('aria-pressed', String(vibe.settings[chip.dataset.group] === chip.dataset.option));
   }
+  updateArtists(find, vibe, tr);
 }

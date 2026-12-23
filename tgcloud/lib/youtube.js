@@ -134,19 +134,27 @@ export async function getVideo(id) {
   return video;
 }
 
-/**
- * Tracks YouTube plays after a video: the first page of its automatic mix.
- * Costs 1 quota unit against 100 for a search. Not every video has a mix.
- */
-export async function getSimilarIds(videoId) {
+async function listVideoIds(playlistId) {
   try {
-    const result = await request('playlistItems', { part: 'contentDetails', playlistId: `RD${videoId}`, maxResults: '50' });
-    return [...new Set((result.items ?? []).map(item => item.contentDetails?.videoId).filter(id => id && id !== videoId))];
+    const result = await request('playlistItems', { part: 'contentDetails', playlistId, maxResults: '50' });
+    return [...new Set((result.items ?? []).map(item => item.contentDetails?.videoId).filter(Boolean))];
   } catch (error) {
     if (error instanceof YouTubeError && ['playlistNotFound', 'playlistItemsNotAccessible', 'http_404'].includes(error.reason)) return [];
     throw error;
   }
 }
+
+/**
+ * Tracks YouTube plays after a video: the first page of its automatic mix.
+ * Costs 1 quota unit against 100 for a search. Not every video has a mix.
+ */
+export const getSimilarIds = async videoId => (await listVideoIds(`RD${videoId}`)).filter(id => id !== videoId);
+
+/**
+ * The 50 most viewed videos of a channel, the most viewed first, for 1 quota
+ * unit. Google does not document this list, and "- Topic" channels have none.
+ */
+export const getPopularIds = channelId => listVideoIds(`UULP${channelId.slice(2)}`);
 
 /** Regional music chart. Costs 1 quota unit, so it backs the cold start of My Vibe. */
 export async function getTrendingMusic(regionCode) {
@@ -182,6 +190,9 @@ export function isPlayable(video, { minSeconds, maxSeconds }) {
   const seconds = isoDurationToSeconds(video.duration);
   return seconds >= minSeconds && seconds <= maxSeconds;
 }
+
+/** Music by its category, or by a title like "Artist - Song": some artists file their songs under other categories. */
+export const looksLikeMusic = ({ categoryId, title }) => !categoryId || categoryId === '10' || /\s[-–—]\s/.test(title);
 
 export const NON_MUSIC_TITLE = /\b(?:podcasts?|reviews?|reactions?|interviews?|commentary|tutorials?|analysis|explained|documentar(?:y|ies)|movies?|films?|livestreams?|live\s+streams?|radio|full\s+albums?|compilations?|top\s+\d+)\b|(?:подкаст|обзор|реакци|интервью|стрим|эфир|разбор|документал|фильм|огляд|реакці|інтерв['’]ю|стрім|ефір|розбір|документал|фільм|критик|émission|critique|en\s+direct)/iu;
 
