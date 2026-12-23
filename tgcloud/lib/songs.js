@@ -40,6 +40,8 @@ export function cleanChannelName(channel) {
 }
 
 const cleanTitle = title => title.replace(/#[\p{L}\p{N}_]+/gu, ' ').replace(/^\s*\d{1,2}[.)]\s+/, '').trim();
+/** "Artist - Song" without the artist. */
+const songPart = title => /^.{2,80}?\s+[-–—]\s+(.+)$/u.exec(title)?.[1] ?? title;
 const FEATURED = /(?<![\p{L}\p{N}])(?:feat|ft|featuring)(?![\p{L}\p{N}])\.?\s*([^()[\]|]+)/iu;
 const NAME_SEPARATOR = /\s*[,&+/;]\s*|\s+[xх×]\s+|\s+(?:feat|ft|featuring)\.?\s+/iu;
 /** "HammAli & Navai" is two artists. */
@@ -77,7 +79,7 @@ const VERSION_WORDS = new Set([
  */
 export const songKey = memo(track => {
   const title = cleanTitle(track.title ?? '').replace(/\([^)]*\)|\[[^\]]*\]|【[^】]*】/g, ' ').split(/\s+\|+\s+|\s+\/\/\s+/)[0].trim();
-  const song = (/^.{2,80}?\s+[-–—]\s+(.+)$/u.exec(title)?.[1] ?? title).replace(FEATURED, ' ');
+  const song = songPart(title).replace(FEATURED, ' ');
   const words = normalizeText(song).split(' ').filter(word => word && !VERSION_WORDS.has(word) && !/^(?:19|20)\d\d$/.test(word)).map(nameKey);
   const artist = words.length >= 3 ? '' : artistKeys(track)[0] ?? '';
   return `${artist}|${words.join(' ') || nameKey(track.title ?? '')}`;
@@ -100,6 +102,18 @@ export const isSong = memo(title => !NOT_A_SONG.test(title ?? ''));
 const HOLIDAY = /christmas|\bxmas\b|jingle bells?|\bsanta (?:claus|baby|tell me)|let it snow|sleigh ride|carol of the bells|happy new year|feliz navidad|нов(?:ый|ым) год|новогодн|рождеств|дед мороз|снегурочк|[её]лочк|нов(?:ий|им) р(?:ік|оком)|новорічн|різдв|дід мороз|ялинк|колядк|щедрик|щедрівк/iu;
 /** Songs for the New Year and Christmas, which nobody wants to hear in July. */
 export const isHolidaySong = memo(title => HOLIDAY.test(title ?? ''));
+
+const SEASONS = [
+  /(?<!\p{L})(?:winter|snow|зим|сн[іе]г|мороз|метел|заметіл|хуртовин|вьюг)/iu,
+  /(?<!\p{L})(?:spring(?!\p{L})|весн|весен)/iu,
+  /(?<!\p{L})(?:summer|л[іе]том?(?!\p{L})|л[іе]тн|влітку)/iu,
+  /(?<!\p{L})(?:autumn|ос[іе]н)/iu,
+];
+/** The season a song is about: 0 for winter to 3 for autumn, null when its title names none or several. */
+export const seasonOf = memo(title => {
+  const named = SEASONS.flatMap((words, season) => (words.test(songPart(title ?? '')) ? [season] : []));
+  return named.length === 1 ? named[0] : null;
+});
 
 /** The language of a title, as far as its letters tell. */
 export const scriptOf = memo(track => {

@@ -1,6 +1,6 @@
 import { db, sql } from 'sdk/db';
 import { describeArtists, loadArtists } from './artists.js';
-import { outcomeOf } from './listening.js';
+import { outcomeOf, SEASON, YEAR } from './listening.js';
 import { getUser } from './users.js';
 import { DAY, isoDurationToSeconds, MINUTE } from './util.js';
 
@@ -60,10 +60,8 @@ export async function loadHistory(userId) {
   return rows.map(row => ({ videoId: row.video_id, plays: row.plays, title: row.title, channel: row.channel_title }));
 }
 
-/** The plays to learn from: the last ones, and from the same weeks a year ago. */
+/** The plays to learn from: so many of the last ones, and from the same weeks a year ago. */
 const LAST_PLAYS = 1000;
-const YEAR = 365 * DAY;
-const SEASON = 21 * DAY;
 /** A longer pause ends a run of listening. */
 const RUN_PAUSE = 45 * MINUTE;
 
@@ -75,7 +73,7 @@ const RUN_PAUSE = 45 * MINUTE;
 export async function loadPlays(userId, taste, { playing = null, now }) {
   const rows = await db.all(sql`SELECT h.video_id, h.played_at, h.heard, h.duration AS seconds, h.source, m.title, m.channel_title, m.duration, m.genres, m.views
     FROM (SELECT * FROM (SELECT * FROM playback_history WHERE user_id = ${userId} ORDER BY played_at DESC LIMIT ${LAST_PLAYS})
-      UNION SELECT * FROM playback_history WHERE user_id = ${userId} AND played_at BETWEEN ${now - YEAR - SEASON} AND ${now - YEAR + SEASON}) h
+      UNION SELECT * FROM (SELECT * FROM playback_history WHERE user_id = ${userId} AND played_at BETWEEN ${now - YEAR - SEASON} AND ${now - YEAR + SEASON} ORDER BY played_at DESC LIMIT ${LAST_PLAYS})) h
     LEFT JOIN youtube_metadata m ON m.video_id = h.video_id ORDER BY h.played_at`);
   // The Mini App asks for the next tracks and stores the play at the same time.
   if (playing && rows.at(-1)?.video_id !== playing) {

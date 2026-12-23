@@ -1,6 +1,6 @@
 import { describeTrack } from './listening.js';
 import { isFamiliar, searchLanguage, trackWeight } from './recommendations.js';
-import { artistKeys, isHolidaySong, isSong, scriptOf, songKey, versionOf } from './songs.js';
+import { artistKeys, isHolidaySong, isSong, scriptOf, seasonOf, songKey, versionOf } from './songs.js';
 
 /**
  * My Vibe, the endless stream: which seeds to look at and which tracks play
@@ -253,12 +253,17 @@ function isHolidayTime(time) {
   return month === 11 ? day >= 10 : month === 0 && day <= 14;
 }
 
+/** 1 for a song about the season it is now, -1 for one about the opposite season. */
+function seasonFit(title, time) {
+  const season = seasonOf(title);
+  return season === null ? 0 : [1, 0, -1, 0][(season - Math.floor((new Date(time).getUTCMonth() + 1) % 12 / 3) + 4) % 4];
+}
+
 /** 0 for what the listener often has, down to -1 for what the listener has nothing of. */
 const fit = (share, usual = USUAL_SHARE) => Math.min(1, share / usual) - 1;
 
 /** `genres`: the share of every genre among the loved tracks; a song may have several. */
 const genreFit = (own, genres) => (own?.length && genres ? fit(Math.max(...own.map(genre => genres[genre] ?? 0))) : 0);
-
 
 /**
  * The scored pool, one entry per song.
@@ -347,6 +352,7 @@ export function buildPool({ candidates, seeds, tasteTracks, map = [], genres = n
     entry.score = entry.base + (offTopic ? 0.4 : 1.2) * entry.closeness - (offTopic ? 0.4 : 0)
       + Object.values(effects).reduce((sum, effect) => sum + effect, 0)
       + 0.8 * (main ?? 0) + 0.3 * Math.max(0, ...others)
+      + 0.3 * seasonFit(track.title, now)
       + SURPRISE * random()
       + (entry.familiar
         // Among the loved tracks, those not heard for a while go first.
