@@ -18,7 +18,7 @@
 - Without enough tracks the search language comes from the named artists, then from Telegram's language, instead of English.
 - `popular:<channel id>`: the 50 most viewed videos of a channel (playlist `UULP…`, not documented by Google, checked with 51 channels) for 2 quota units instead of 101 for a search. "- Topic" channels have none. An artist with under 5 songs found that way is still searched for, at most 4 per build. Songs filed outside the Music category count when the title reads "Artist - Song" (all of YAKTAK's are).
 - Skipping a liked or saved song is no longer a signal against it: the owner likes a track and moves on.
-- Songs that turn up in most lists of similar tracks count much less: the owner skipped all of them. With fewer than 8 lists, as for a new listener, the stored lists of everybody show which songs those are. A song just skipped no longer leads to similar ones.
+- Songs that turn up in most lists of similar tracks count much less: the owner skipped all of them. The stored lists of everybody tell too: a song in at least half of them is held back for all (`loadCommon`; three songs were in all 73 lists). A song just skipped no longer leads to similar ones.
 
 ## My Vibe no longer plays in a circle — 2026-12-23
 

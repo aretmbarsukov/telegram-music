@@ -189,5 +189,6 @@ export function fallbackTiers(profile) {
   const artists = profile.artists.slice(0, 12);
   const popular = artists.filter(artist => artist.channelId).map(artist => popularSeed(artist, weight(artist)));
   const searched = artists.filter(artist => !artist.channelId).map(artist => artistSeed(artist.label, weight(artist)));
-  return [...groups(popular, 6), ...groups(searched), ...curated, trending];
+  // Whoever named artists did not ask for the chart.
+  return [...groups(popular, 6), ...groups(searched), ...curated, ...(profile.leading.size ? [] : [trending])];
 }

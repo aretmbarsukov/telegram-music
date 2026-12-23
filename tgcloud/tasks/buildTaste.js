@@ -1,7 +1,7 @@
 import { tasks } from 'sdk';
 import { buildTaste } from '../lib/my-vibe.js';
 
-const MAX_ROUNDS = 20;
+const MAX_ROUNDS = 25;
 
 /** Queued by My Vibe once a day per listener. A run has 3 seconds, so it does a part and queues the next one. */
 export default async function run({ userId, round = 1 }) {

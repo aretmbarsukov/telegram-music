@@ -13,8 +13,9 @@ const LETTERS = {
   а: 'a', б: 'b', в: 'v', г: 'g', ґ: 'g', д: 'd', е: 'e', ё: 'e', є: 'e', ж: 'zh', з: 'z', и: 'i', і: 'i', ї: 'i', й: 'i', к: 'k', л: 'l', м: 'm',
   н: 'n', о: 'o', п: 'p', р: 'r', с: 's', т: 't', у: 'u', ф: 'f', х: 'h', ц: 'c', ч: 'ch', ш: 'sh', щ: 'sch', ъ: '', ы: 'y', ь: '', э: 'e', ю: 'iu', я: 'ia',
 };
-/** One key for both spellings of a name: "Гуф" and "Guf". */
-export const nameKey = name => normalizeText(name).replace(/[а-яёіїєґ]/gu, letter => LETTERS[letter] ?? letter);
+/** One key for every spelling of a name: "Гуф" and "Guf", "Наталья Могилевская" and "Наталія Могилевська". */
+export const nameKey = name => normalizeText(name).replace(/[а-яёіїєґ]/gu, letter => LETTERS[letter] ?? letter)
+  .replace(/i{2,}/g, 'i').replace(/skaia(?= |$)/g, 'ska');
 
 export function cleanChannelName(channel) {
   return channel

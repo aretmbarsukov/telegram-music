@@ -115,8 +115,8 @@ export function tasteAnchors(tasteTracks, count = 40) {
 
 /** From this share of all lists on, a track is less a match than something YouTube shows everyone; at twice the share it hardly counts. */
 const HUB_SHARE = 0.4;
-/** The same among the stored lists of all listeners, where even a hit of one scene is in few. */
-const COMMON_HUB_SHARE = 0.2;
+/** The same among the stored lists of all listeners. Higher, because a few listeners' own scene fills many of them. */
+const COMMON_HUB_SHARE = 0.5;
 const hubFactor = (share, start) => 1 - 0.9 * Math.min(1, Math.max(0, share - start) / start);
 
 /**
@@ -127,8 +127,7 @@ const hubFactor = (share, start) => 1 - 0.9 * Math.min(1, Math.max(0, share - st
  *
  * lists: anchor id -> candidates; found: candidates of searches for the
  * favourite artists; owned: keys of the songs the listener has; common: video
- * id -> share of the lists of all listeners with it, for when the listener has
- * too few lists to tell what YouTube shows everyone. Returns
+ * id -> share of the lists of all listeners with it. Returns
  * candidates with a `score` from 0 to 1 and the anchor's title, the best first.
  */
 export function tasteMap({ anchors, lists, found, owned, profile, common = new Map(), size = 300, perArtist = 8 }) {
@@ -137,7 +136,7 @@ export function tasteMap({ anchors, lists, found, owned, profile, common = new M
   const usable = candidate => isSong(candidate.title) && !owned.has(songKey(fromCandidate(candidate)));
   for (const anchor of anchors) {
     const weight = Math.sqrt(trackWeight(anchor));
-    const seen = new Set();
+    const seen = new Set([songKey(anchor)]);
     for (const candidate of (lists.get(anchor.videoId) ?? []).filter(usable)) {
       const track = fromCandidate(candidate);
       const key = songKey(track);
@@ -154,7 +153,7 @@ export function tasteMap({ anchors, lists, found, owned, profile, common = new M
   }
   const filled = anchors.filter(anchor => lists.get(anchor.videoId)?.length).length;
   for (const song of songs.values()) {
-    const hub = filled >= 8 ? hubFactor(song.lists / filled, HUB_SHARE) : hubFactor(common.get(song.candidate.youtubeVideoId) ?? 0, COMMON_HUB_SHARE);
+    const hub = Math.min(filled >= 8 ? hubFactor(song.lists / filled, HUB_SHARE) : 1, hubFactor(common.get(song.candidate.youtubeVideoId) ?? 0, COMMON_HUB_SHARE));
     song.total *= hub * (0.6 + 0.4 * Math.min(1, (songsOf.get(song.artist).size - 1) / 3));
   }
   const top = Math.max(0, ...[...songs.values()].map(song => song.total)) || 1;
@@ -249,12 +248,13 @@ const genreFit = (own, genres) => (own?.length && genres ? fit(Math.max(...own.m
  * candidates: rows of the seeds (see toCandidate in lib/my-vibe.js)
  * tasteTracks: everything the listener liked, saved, finished, skipped or disliked
  * map, genres: the listener's taste map (see tasteMap) and genres, empty until they are built
+ * common: see tasteMap
  * history: [{ videoId, title, channel, plays }], the last played first
  * session: video ids already played in this run, oldest first
  * strict: only tracks of the seeds fit (a mood, an activity or a start track is
  *   chosen, and nothing says whether a track from the library matches it)
  */
-export function buildPool({ candidates, seeds, tasteTracks, map = [], genres = null, profile, history, session, settings, strict, random = Math.random }) {
+export function buildPool({ candidates, seeds, tasteTracks, map = [], genres = null, common = new Map(), profile, history, session, settings, strict, random = Math.random }) {
   const taste = new Map(tasteTracks.map(track => [track.videoId, track]));
   const factors = sessionSeedWeights(candidates, new Set(session), taste);
   const seedByKey = new Map(seeds.map(seed => [seed.sourceKey, seed]));
@@ -291,7 +291,8 @@ export function buildPool({ candidates, seeds, tasteTracks, map = [], genres = n
   for (const candidate of candidates) {
     const seed = seedByKey.get(candidate.sourceKey);
     if (!seed || !isSong(candidate.title)) continue;
-    const value = seed.weight * (factors.get(candidate.sourceKey) ?? 1) * (1 - Math.min(candidate.position, 49) / 100);
+    const hub = seed.kind === 'similar' ? hubFactor(common.get(candidate.youtubeVideoId) ?? 0, COMMON_HUB_SHARE) : 1;
+    const value = hub * seed.weight * (factors.get(candidate.sourceKey) ?? 1) * (1 - Math.min(candidate.position, 49) / 100);
     const entry = add(fromCandidate(candidate));
     // Seeds that agree on a song add up, each next one a little less.
     entry.base = Math.max(entry.base, value) + 0.3 * Math.min(entry.base, value);

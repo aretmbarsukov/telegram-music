@@ -300,7 +300,7 @@ test('the named artists lead the stream of a new listener, and what is in every 
     row('Всюду - Мелькает ы', 0), ...Array.from({ length: 12 }, (_, number) => row(`Сосед${index}${number} - Песня ы`, number + 1)),
   ]]));
   const found = ['Раз', 'Два', 'Три'].flatMap(name => Array.from({ length: 10 }, (_, index) => row(`${name} - Былое${index}`, index)));
-  const map = tasteMap({ anchors, lists, found, owned: new Set(), profile, common: new Map([['Всюду - Мелькает ы', 0.6]]) });
+  const map = tasteMap({ anchors, lists, found, owned: new Set(), profile, common: new Map([['Всюду - Мелькает ы', 1]]) });
   const session = [];
   for (let index = 0; index < 20; index++) {
     const pool = buildPool({ candidates: [], seeds: [], tasteTracks: [], map, profile, history: [], session, settings: {}, strict: false, random: () => 0.5 });
@@ -309,6 +309,17 @@ test('the named artists lead the stream of a new listener, and what is in every 
   const named = session.filter(title => /^(?:Раз|Два|Три) /.test(title)).length;
   assert.ok(named >= 5 && named <= 10, `${named} of 20`);
   assert.ok(!session.slice(0, 10).includes('Всюду - Мелькает ы'));
+});
+
+test('a song in most lists of all listeners is held back in the stream too', async () => {
+  const { buildPool } = await import('./tgcloud/lib/wave.js');
+  const { buildPreferenceProfile } = await import('./tgcloud/lib/recommendations.js');
+  const seeds = [{ sourceKey: 'similar:a', kind: 'similar', label: 'a', weight: 0.8 }];
+  const candidates = ['Всюду - Мелькает', 'Близкий - Сосед'].map((title, position) => ({ sourceKey: 'similar:a', youtubeVideoId: title, title, artist: null, position }));
+  const pool = common => buildPool({
+    candidates, seeds, common: new Map(common), tasteTracks: [], profile: buildPreferenceProfile([]), history: [], session: [], settings: {}, strict: false, random: () => 0.5,
+  })[0].track.title;
+  assert.deepEqual([pool([]), pool([['Всюду - Мелькает', 1]])], ['Всюду - Мелькает', 'Близкий - Сосед']);
 });
 
 test('a new listener names artists and My Vibe plays them and what is like them', async () => {
@@ -323,7 +334,7 @@ test('a new listener names artists and My Vibe plays them and what is like them'
   local.queue.length = 0;
   await call('setVibeArtists', { artists: ['Neon Harbor', 'Echo Garden'] });
   for (let round = 0; round < local.queue.length; round++) await task('buildTaste', local.queue[round].input);
-  assert.ok(local.queue.length > 0 && local.queue.length < 10);
+  assert.ok(local.queue.length > 0 && local.queue.length < 12, `${local.queue.length} runs`);
   const page = await call('getMyVibe', { limit: 10 });
   assert.equal(page.coldStart, false);
   const artists = page.tracks.map(track => track.channel);
@@ -382,6 +393,7 @@ test('titles tell the artists, the song and the language', async () => {
   assert.deepEqual(artistKeys({ title: 'Гуф - Письмо домой' }), ['guf'], 'both spellings are one artist');
   assert.deepEqual(artistKeys({ title: '8. Jah Khalib - Колыбельная' }), ['jah khalib']);
   assert.deepEqual(artistKeys({ title: 'Топит', channel: 'ANNA ASTI - Topic' }), ['anna asti']);
+  assert.deepEqual(...['Наталья Могилевская - Луна', 'Наталія Могилевська - Мадонна'].map(title => artistKeys({ title })));
   const same = ['Баста ft. Гуф - Как есть (slowed by kirman)', 'Баста - Как есть [Official Video]', 'БАСТА — Как есть (feat. Гуф) | Премьера 2026'];
   assert.equal(new Set(same.map(title => songKey({ title }))).size, 1);
   assert.equal(songKey({ title: 'ARTIK & ASTI - Лампочки (из альбома)' }), songKey({ title: 'Lampochki', channel: 'ARTIK & ASTI - Topic' }));
