@@ -25,11 +25,11 @@
 ## My Vibe for everybody: named artists, cheaper lookups — 2026-12-23
 
 - Owner request: pick better tracks for people, not only for the owner. Counts per user (no titles) showed that five of six users had nothing to learn from.
-- A new listener is asked for favourite artists (up to 12; button "Виконавці" for everybody). `getVibeArtists` / `setVibeArtists`, kept in `kv` as `vibe-artists:<user id>`, no schema change. The offer with channel IDs is in `tgcloud/lib/artists.js`; Скриптонит and Кино have no ID on purpose, because their channels lack the hits. A named artist weighs more than one like, and the two biggest songs of each lead to similar ones.
+- A new listener is asked for favourite artists (up to 12; button "Виконавці" for everybody). `getVibeArtists` / `setVibeArtists`, kept in `kv` as `vibe-artists:<user id>`, no schema change. The offer with channel IDs is in `tgcloud/lib/artists.js`; Скриптонит and Кино have no ID on purpose, because their channels lack the hits. A named artist weighs more than one like, and the third to fifth biggest songs of each lead to similar ones (YouTube puts anything next to the very biggest). Until ten tracks are loved, the named artists return after 8 tracks instead of 25 and other languages count a little less.
 - Without enough tracks the search language comes from the named artists, then from Telegram's language, instead of English.
 - `popular:<channel id>`: the 50 most viewed videos of a channel (playlist `UULP…`, not documented by Google, checked with 51 channels) for 2 quota units instead of 101 for a search. "- Topic" channels have none. An artist with under 5 songs found that way is still searched for, at most 4 per build. Songs filed outside the Music category count when the title reads "Artist - Song" (all of YAKTAK's are).
 - Skipping a liked or saved song is no longer a signal against it: the owner likes a track and moves on.
-- Songs that turn up in most lists of similar tracks count much less: the owner skipped all of them. A song just skipped no longer leads to similar ones.
+- Songs that turn up in most lists of similar tracks count much less: the owner skipped all of them. The stored lists of everybody tell too: a song in at least half of them is held back for all (`loadCommon`; three songs were in all 73 lists). A song just skipped no longer leads to similar ones.
 
 ## My Vibe no longer plays in a circle — 2026-12-23
 

@@ -1,5 +1,5 @@
 import { kv } from 'sdk';
-import { nameKey } from './songs.js';
+import { nameKey, splitNames } from './songs.js';
 
 /**
  * The artists My Vibe offers a new listener, by language. The channel is where
@@ -65,6 +65,10 @@ const OFFERED = {
 
 const known = new Map(Object.entries(OFFERED).flatMap(([language, artists]) =>
   artists.map(([name, channelId = null]) => [nameKey(name), { language, channelId }])));
+
+/** The channel of every offered artist, "HammAli & Navai" under both names. */
+export const channelByArtist = new Map([...Object.values(OFFERED)].flat().flatMap(([name, channelId]) =>
+  (channelId ? splitNames(name).map(part => [nameKey(part), channelId]) : [])));
 
 /** The offer, the listener's own language first. */
 export function offeredArtists(language) {

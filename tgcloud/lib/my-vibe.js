@@ -17,7 +17,7 @@ const TRACK_LENGTH = { minSeconds: 60, maxSeconds: 15 * 60 };
  * The platform stops a run after 3 seconds. YouTube is asked in small waves,
  * each stored before the next, and no wave starts after this much time.
  */
-const LAST_WAVE_MS = 1_200;
+const LAST_WAVE_MS = 900;
 const WAVE = 5;
 /** What one request may ask YouTube for: a search costs 100 quota units, the rest 1 or 2. */
 const SEARCHES_PER_REQUEST = 2;
@@ -159,15 +159,15 @@ async function loadHistory(userId) {
 // ---------- the taste map: built in the background once a day, kept among the seeds ----------
 
 const tasteKey = userId => `taste:${userId}`;
-const BUILD_BUDGET = { lookups: 8, searches: 1 };
+const BUILD_BUDGET = { lookups: 6, searches: 1 };
 const MAP_ARTISTS = 12;
 /** An artist with fewer songs found than this is searched for, but only the first few artists: a search is expensive. */
 const ENOUGH_SONGS = 5;
 const SEARCHED_ARTISTS = 4;
 
-const NO_TASTE = { map: [], genres: null, notMusic: [] };
+const NO_TASTE = { map: [], genres: null, notMusic: [], common: [] };
 
-/** `{ map, genres, notMusic }`; empty until the first build is done. */
+/** `{ map, genres, notMusic, common }`; empty until the first build is done. */
 async function loadTasteMap(userId, now) {
   const row = await db.select().from(recommendationSeeds).where(eq(recommendationSeeds.sourceKey, tasteKey(userId))).get();
   // Ten minutes are plenty for a build, and a lost task is asked for again.
@@ -214,13 +214,21 @@ async function describeLoved(taste, now) {
   };
 }
 
-/** The two biggest songs of every named artist: what a new listener surely knows, to look for similar ones. */
+/** What YouTube shows everyone: `[video id, share]` of the videos in at least half of the stored lists of similar tracks. */
+async function loadCommon() {
+  const rows = await db.all(sql`WITH lists AS (SELECT candidates FROM recommendation_seeds WHERE source_key LIKE 'similar:%' ORDER BY expires_at DESC LIMIT 200)
+    SELECT json_extract(c.value, '$.youtubeVideoId') AS video_id, count(*) * 1.0 / (SELECT count(*) FROM lists) AS share
+    FROM lists, json_each(lists.candidates) c WHERE (SELECT count(*) FROM lists) >= 20 GROUP BY video_id HAVING share >= 0.5`);
+  return rows.map(row => [row.video_id, row.share]);
+}
+
+/** Popular songs of every named artist to look for similar ones, without the two biggest: YouTube puts anything next to a hit. */
 function chosenAnchors(chosen, found) {
   const picked = new Map();
   for (const { name } of chosen) {
     const [key] = artistKeys({ title: '', channel: name });
     found.filter(candidate => isSong(candidate.title) && artistKeys({ title: candidate.title, channel: candidate.artist }).includes(key))
-      .sort((a, b) => (b.views ?? 0) - (a.views ?? 0)).slice(0, 2)
+      .sort((a, b) => (b.views ?? 0) - (a.views ?? 0)).slice(2, 5)
       .forEach(candidate => picked.set(candidate.youtubeVideoId, { videoId: candidate.youtubeVideoId, title: candidate.title, channel: candidate.artist, finishes: 2 }));
   }
   return [...picked.values()];
@@ -278,8 +286,9 @@ export async function buildTaste(userId, { first = true, now = Date.now(), budge
   const lists = new Map([...all.keys()].map(id => [id, []]));
   for (const candidate of loaded) if (!isFound(candidate)) lists.get(candidate.sourceKey.slice('similar:'.length)).push(candidate);
   const owned = new Set(music.filter(track => track.title).map(songKey));
-  const map = tasteMap({ anchors: [...all.values()], lists, found: loaded.filter(isFound), owned, profile });
-  const next = { candidates: { map, genres, notMusic }, expiresAt: now + DAY };
+  const common = await loadCommon();
+  const map = tasteMap({ anchors: [...all.values()], lists, found: loaded.filter(isFound), owned, profile, common: new Map(common) });
+  const next = { candidates: { map, genres, notMusic, common }, expiresAt: now + DAY };
   await db.insert(recommendationSeeds).values({ sourceKey: tasteKey(userId), ...next })
     .onConflictDoUpdate({ target: recommendationSeeds.sourceKey, set: next }).run();
   return spare && !notice && !done;
@@ -316,7 +325,7 @@ function* seedTiers({ settings, strict, start, taste, genres, session, profile, 
     if (strict) return;
   }
   const anchors = dailyAnchors(taste, Math.floor(now / DAY)).map(track => similarSeed(track, 0.8));
-  yield [...(topics.length ? [] : steer(1)), ...anchors, ...(settings.character === 'popular' ? [trendingSeed()] : [])];
+  yield [...(topics.length ? [] : steer(1)), ...anchors, ...(settings.character === 'popular' ? [trendingSeed(profile)] : [])];
   yield* fallbackTiers(profile);
 }
 
@@ -351,7 +360,7 @@ export async function getMyVibe(userId, { limit = 5, settings = {}, session = []
   const coldStart = isColdStart(profile);
   const start = trackId ? await loadStartTrack(trackId, taste) : null;
   if (start && !session.includes(trackId)) session = [trackId, ...session];
-  const { map, genres } = coldStart ? NO_TASTE : await loadTasteMap(userId, now);
+  const { map, genres, common = [] } = coldStart ? NO_TASTE : await loadTasteMap(userId, now);
   let notice = coldStart ? 'Вибери улюблених виконавців або постав ♥ кільком трекам, і вайб стане твоїм.' : undefined;
 
   const budget = { searches: await hasSpareQuota() ? SEARCHES_PER_REQUEST : 0, lookups: LOOKUPS_PER_REQUEST, until };
@@ -365,7 +374,7 @@ export async function getMyVibe(userId, { limit = 5, settings = {}, session = []
   // less strict settings instead of playing the same few songs in a circle.
   for (const [index, wish] of widerWishes(settings, start).entries()) {
     const strict = Boolean(wish.start || wish.settings.mood || wish.settings.activity || wish.settings.language === 'instrumental');
-    const rebuild = () => { pool = buildPool({ candidates, seeds, tasteTracks: taste, map, genres, profile, history, session, settings: wish.settings, strict }); };
+    const rebuild = () => { pool = buildPool({ candidates, seeds, tasteTracks: taste, map, genres, common: new Map(common), profile, history, session, settings: wish.settings, strict }); };
     const isRich = () => freshArtists(pool, history, session) >= ENOUGH_ARTISTS;
     rebuild();
     const ownOnly = wish.settings.character === 'favorite' && !strict;

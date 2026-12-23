@@ -290,6 +290,38 @@ test('narrow settings never play the same few songs in a circle', async () => {
   assert.equal(new Set(tracks.map(track => track.videoId)).size, 20);
 });
 
+test('the named artists lead the stream of a new listener, and what is in every list stays behind', async () => {
+  const { buildPool, pickNext, tasteMap } = await import('./tgcloud/lib/wave.js');
+  const { buildPreferenceProfile } = await import('./tgcloud/lib/recommendations.js');
+  const profile = buildPreferenceProfile([], { chosen: ['Раз', 'Два', 'Три'].map(name => ({ name, language: 'ru', channelId: null })) });
+  const row = (title, position) => ({ youtubeVideoId: title, title, artist: null, position });
+  const anchors = [1, 2, 3, 4].map(index => ({ videoId: `a${index}`, title: `Раз - Якорь ${index}`, finishes: 2 }));
+  const lists = new Map(anchors.map((anchor, index) => [anchor.videoId, [
+    row('Всюду - Мелькает ы', 0), ...Array.from({ length: 12 }, (_, number) => row(`Сосед${index}${number} - Песня ы`, number + 1)),
+  ]]));
+  const found = ['Раз', 'Два', 'Три'].flatMap(name => Array.from({ length: 10 }, (_, index) => row(`${name} - Былое${index}`, index)));
+  const map = tasteMap({ anchors, lists, found, owned: new Set(), profile, common: new Map([['Всюду - Мелькает ы', 1]]) });
+  const session = [];
+  for (let index = 0; index < 20; index++) {
+    const pool = buildPool({ candidates: [], seeds: [], tasteTracks: [], map, profile, history: [], session, settings: {}, strict: false, random: () => 0.5 });
+    session.push(pickNext(pool, { history: [], session, settings: {}, limit: 1 })[0].track.title);
+  }
+  const named = session.filter(title => /^(?:Раз|Два|Три) /.test(title)).length;
+  assert.ok(named >= 5 && named <= 10, `${named} of 20`);
+  assert.ok(!session.slice(0, 10).includes('Всюду - Мелькает ы'));
+});
+
+test('a song in most lists of all listeners is held back in the stream too', async () => {
+  const { buildPool } = await import('./tgcloud/lib/wave.js');
+  const { buildPreferenceProfile } = await import('./tgcloud/lib/recommendations.js');
+  const seeds = [{ sourceKey: 'similar:a', kind: 'similar', label: 'a', weight: 0.8 }];
+  const candidates = ['Всюду - Мелькает', 'Близкий - Сосед'].map((title, position) => ({ sourceKey: 'similar:a', youtubeVideoId: title, title, artist: null, position }));
+  const pool = common => buildPool({
+    candidates, seeds, common: new Map(common), tasteTracks: [], profile: buildPreferenceProfile([]), history: [], session: [], settings: {}, strict: false, random: () => 0.5,
+  })[0].track.title;
+  assert.deepEqual([pool([]), pool([['Всюду - Мелькает', 1]])], ['Всюду - Мелькает', 'Близкий - Сосед']);
+});
+
 test('a new listener names artists and My Vibe plays them and what is like them', async () => {
   assert.deepEqual((await call('getMyVibe')).coldStart, true);
   const { groups, chosen, max } = await call('getVibeArtists');
@@ -302,7 +334,7 @@ test('a new listener names artists and My Vibe plays them and what is like them'
   local.queue.length = 0;
   await call('setVibeArtists', { artists: ['Neon Harbor', 'Echo Garden'] });
   for (let round = 0; round < local.queue.length; round++) await task('buildTaste', local.queue[round].input);
-  assert.ok(local.queue.length > 0 && local.queue.length < 10);
+  assert.ok(local.queue.length > 0 && local.queue.length < 12, `${local.queue.length} runs`);
   const page = await call('getMyVibe', { limit: 10 });
   assert.equal(page.coldStart, false);
   const artists = page.tracks.map(track => track.channel);
@@ -328,12 +360,15 @@ test('skipping a saved song does not count against it, and Telegram tells a new 
   assert.deepEqual([null, 'uk', 'ru-RU', 'de'].map(locale => searchLanguage(buildPreferenceProfile([], { locale }))), ['en', 'uk', 'ru', 'en']);
   // A label's channel counts as the artist's with two loved songs there, an own one at once.
   const channelOf = (tracks, key) => buildPreferenceProfile(tracks).artists.find(artist => artist.key === key).channelId;
-  assert.equal(channelOf([loved], 'basta'), null);
-  assert.equal(channelOf([loved, { ...loved, videoId: 'y' }], 'basta'), 'UCgaz');
-  assert.equal(channelOf([{ ...loved, title: 'NAVAI - Есенин', channel: 'HammAli & Navai', channelId: 'UChn' }], 'navai'), 'UChn');
-  assert.equal(channelOf([{ ...loved, channel: 'Баста - Topic', channelId: 'UCtopic' }], 'basta'), null);
+  const other = { ...loved, title: 'Matrang - Медуза' };
+  assert.equal(channelOf([other], 'matrang'), null);
+  assert.equal(channelOf([other, { ...other, videoId: 'y' }], 'matrang'), 'UCgaz');
+  assert.equal(channelOf([{ ...loved, title: 'B - Есенин', channel: 'Aa & Bb', channelId: 'UCab' }, { ...loved, title: 'Bb - Да', channel: 'Aa & Bb', channelId: 'UCab' }], 'bb'), 'UCab');
+  assert.equal(channelOf([{ ...other, channel: 'Matrang - Topic', channelId: 'UCtopic' }], 'matrang'), null);
   const chosen = buildPreferenceProfile([], { chosen: [{ name: 'MACAN', language: 'ru', channelId: 'UCmacan' }], locale: 'uk' });
   assert.deepEqual([searchLanguage(chosen), fallbackTiers(chosen)[0]], ['ru', [popularSeed({ channelId: 'UCmacan' }, 0.8)]]);
+  // The channel of an offered artist is known without a loved song on it.
+  assert.equal(channelOf([{ ...loved, title: 'MORGENSHTERN - Дуло', channel: 'MORGENSHTERN - Topic' }], 'morgenshtern'), 'UCWnqnojAgMdN0fQpr_xByJw');
 });
 
 test('when every song was played, the one played longest ago returns', async () => {
@@ -358,6 +393,7 @@ test('titles tell the artists, the song and the language', async () => {
   assert.deepEqual(artistKeys({ title: 'Гуф - Письмо домой' }), ['guf'], 'both spellings are one artist');
   assert.deepEqual(artistKeys({ title: '8. Jah Khalib - Колыбельная' }), ['jah khalib']);
   assert.deepEqual(artistKeys({ title: 'Топит', channel: 'ANNA ASTI - Topic' }), ['anna asti']);
+  assert.deepEqual(...['Наталья Могилевская - Луна', 'Наталія Могилевська - Мадонна'].map(title => artistKeys({ title })));
   const same = ['Баста ft. Гуф - Как есть (slowed by kirman)', 'Баста - Как есть [Official Video]', 'БАСТА — Как есть (feat. Гуф) | Премьера 2026'];
   assert.equal(new Set(same.map(title => songKey({ title }))).size, 1);
   assert.equal(songKey({ title: 'ARTIK & ASTI - Лампочки (из альбома)' }), songKey({ title: 'Lampochki', channel: 'ARTIK & ASTI - Topic' }));

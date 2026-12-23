@@ -115,6 +115,9 @@ export function tasteAnchors(tasteTracks, count = 40) {
 
 /** From this share of all lists on, a track is less a match than something YouTube shows everyone; at twice the share it hardly counts. */
 const HUB_SHARE = 0.4;
+/** The same among the stored lists of all listeners. Higher, because a few listeners' own scene fills many of them. */
+const COMMON_HUB_SHARE = 0.5;
+const hubFactor = (share, start) => 1 - 0.9 * Math.min(1, Math.max(0, share - start) / start);
 
 /**
  * What is close to the loved tracks. YouTube's lists of similar tracks are half
@@ -123,16 +126,17 @@ const HUB_SHARE = 0.4;
  * for less when nearly every list has it.
  *
  * lists: anchor id -> candidates; found: candidates of searches for the
- * favourite artists; owned: keys of the songs the listener has. Returns
+ * favourite artists; owned: keys of the songs the listener has; common: video
+ * id -> share of the lists of all listeners with it. Returns
  * candidates with a `score` from 0 to 1 and the anchor's title, the best first.
  */
-export function tasteMap({ anchors, lists, found, owned, profile, size = 300, perArtist = 8 }) {
+export function tasteMap({ anchors, lists, found, owned, profile, common = new Map(), size = 300, perArtist = 8 }) {
   const songs = new Map();
   const songsOf = new Map();
   const usable = candidate => isSong(candidate.title) && !owned.has(songKey(fromCandidate(candidate)));
   for (const anchor of anchors) {
     const weight = Math.sqrt(trackWeight(anchor));
-    const seen = new Set();
+    const seen = new Set([songKey(anchor)]);
     for (const candidate of (lists.get(anchor.videoId) ?? []).filter(usable)) {
       const track = fromCandidate(candidate);
       const key = songKey(track);
@@ -149,8 +153,8 @@ export function tasteMap({ anchors, lists, found, owned, profile, size = 300, pe
   }
   const filled = anchors.filter(anchor => lists.get(anchor.videoId)?.length).length;
   for (const song of songs.values()) {
-    const share = filled >= 8 ? song.lists / filled : 0;
-    song.total *= (1 - 0.9 * Math.min(1, Math.max(0, share - HUB_SHARE) / HUB_SHARE)) * (0.6 + 0.4 * Math.min(1, (songsOf.get(song.artist).size - 1) / 3));
+    const hub = Math.min(filled >= 8 ? hubFactor(song.lists / filled, HUB_SHARE) : 1, hubFactor(common.get(song.candidate.youtubeVideoId) ?? 0, COMMON_HUB_SHARE));
+    song.total *= hub * (0.6 + 0.4 * Math.min(1, (songsOf.get(song.artist).size - 1) / 3));
   }
   const top = Math.max(0, ...[...songs.values()].map(song => song.total)) || 1;
   const scored = new Map([...songs].map(([key, { candidate, artist, total, label }]) => [key, { candidate, artist, label, score: Math.sqrt(total / top) }]));
@@ -195,6 +199,8 @@ export function fitsLanguage(track, language, origin = null) {
 /** Every fourth track is one the listener already loves, the rest are discoveries. */
 const FAMILIAR_EVERY = 4;
 const ARTIST_GAP = 25;
+/** The artists a new listener named come round sooner: with three of them, every third song. */
+const LEADING_GAP = 8;
 /** Plays before a song may return: a loved one is welcome earlier than a discovery. */
 const TRACK_GAP = { familiar: 100, discovery: 300 };
 /** An artist played more often than this is not "unfamiliar" any more. */
@@ -242,12 +248,13 @@ const genreFit = (own, genres) => (own?.length && genres ? fit(Math.max(...own.m
  * candidates: rows of the seeds (see toCandidate in lib/my-vibe.js)
  * tasteTracks: everything the listener liked, saved, finished, skipped or disliked
  * map, genres: the listener's taste map (see tasteMap) and genres, empty until they are built
+ * common: see tasteMap
  * history: [{ videoId, title, channel, plays }], the last played first
  * session: video ids already played in this run, oldest first
  * strict: only tracks of the seeds fit (a mood, an activity or a start track is
  *   chosen, and nothing says whether a track from the library matches it)
  */
-export function buildPool({ candidates, seeds, tasteTracks, map = [], genres = null, profile, history, session, settings, strict, random = Math.random }) {
+export function buildPool({ candidates, seeds, tasteTracks, map = [], genres = null, common = new Map(), profile, history, session, settings, strict, random = Math.random }) {
   const taste = new Map(tasteTracks.map(track => [track.videoId, track]));
   const factors = sessionSeedWeights(candidates, new Set(session), taste);
   const seedByKey = new Map(seeds.map(seed => [seed.sourceKey, seed]));
@@ -284,7 +291,8 @@ export function buildPool({ candidates, seeds, tasteTracks, map = [], genres = n
   for (const candidate of candidates) {
     const seed = seedByKey.get(candidate.sourceKey);
     if (!seed || !isSong(candidate.title)) continue;
-    const value = seed.weight * (factors.get(candidate.sourceKey) ?? 1) * (1 - Math.min(candidate.position, 49) / 100);
+    const hub = seed.kind === 'similar' ? hubFactor(common.get(candidate.youtubeVideoId) ?? 0, COMMON_HUB_SHARE) : 1;
+    const value = hub * seed.weight * (factors.get(candidate.sourceKey) ?? 1) * (1 - Math.min(candidate.position, 49) / 100);
     const entry = add(fromCandidate(candidate));
     // Seeds that agree on a song add up, each next one a little less.
     entry.base = Math.max(entry.base, value) + 0.3 * Math.min(entry.base, value);
@@ -325,6 +333,7 @@ export function buildPool({ candidates, seeds, tasteTracks, map = [], genres = n
       + (entry.familiar || !version ? 0 : 0.7 * fit(profile.versions[version] ?? 0))
       + 0.25 * random();
     entry.skipped = !entry.familiar && skippedSongs.has(key);
+    entry.leading = entry.artists.some(artist => profile.leading?.has(artist));
     entry.direction = entry.seed?.sourceKey ?? entry.label ?? null;
     entry.reason = reasonFor(entry, profile);
     entries.push(entry);
@@ -335,7 +344,7 @@ export function buildPool({ candidates, seeds, tasteTracks, map = [], genres = n
 /** Songs and artists played last, the latest first. */
 function recentPlays(pool, history, session) {
   const known = new Map(history.map(track => [track.videoId, { key: songKey(track), artists: artistKeys(track) }]));
-  for (const { track, key, artists } of pool) known.set(track.videoId, { key, artists });
+  for (const { track, key, artists, direction } of pool) known.set(track.videoId, { key, artists, direction });
   const videos = new Set([...[...session].reverse(), ...history.slice(0, TRACK_GAP.discovery).map(track => track.videoId)]);
   return [...videos].map(id => known.get(id) ?? { key: id, artists: [] });
 }
@@ -365,8 +374,8 @@ export function pickNext(pool, { picked = [], history, session, settings, limit,
   const recent = [...[...picked].reverse(), ...recentPlays(pool, history, session)];
   const chosen = new Set(picked.map(entry => entry.key));
   const isFresh = freshness(recent);
-  // Three tracks in a row from one direction sound like one long song.
-  const value = entry => entry.score - 0.35 * picked.slice(-3).filter(({ direction }) => direction && direction === entry.direction).length;
+  // Tracks in a row from one direction sound like one long song.
+  const value = entry => entry.score - 0.35 * recent.slice(0, 5).filter(({ direction }) => direction && direction === entry.direction).length;
   const best = (entries, rate = value) => entries.reduce((top, entry) => (!top || rate(entry) > rate(top) ? entry : top), undefined);
   const lastPlayed = entry => {
     const index = recent.findIndex(({ key }) => key === entry.key);
@@ -379,7 +388,8 @@ export function pickNext(pool, { picked = [], history, session, settings, limit,
     let choice;
     for (const gap of repeat ? [ARTIST_GAP, 5, 1, 0] : [ARTIST_GAP, 5]) {
       const near = new Set(recent.slice(0, gap).flatMap(({ artists }) => artists));
-      const fitting = pool.filter(entry => isFresh(entry) && !chosen.has(entry.key) && !entry.artists.some(artist => near.has(artist)));
+      const nearest = new Set(recent.slice(0, Math.min(gap, LEADING_GAP)).flatMap(({ artists }) => artists));
+      const fitting = pool.filter(entry => isFresh(entry) && !chosen.has(entry.key) && !entry.artists.some(artist => (entry.leading ? nearest : near).has(artist)));
       choice = (settings.character ? undefined : best(fitting.filter(entry => entry.familiar === wantFamiliar))) ?? best(fitting);
       if (choice) break;
     }
