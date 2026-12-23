@@ -319,7 +319,8 @@ function playIds(ids, startId, context) {
     notify(tr('nothingToPlay'));
     return;
   }
-  const first = queue.load(playable, { startId: playable.includes(startId) ? startId : null, context });
+  // A copy, so that every choice has its own context: startVibe() tells by it that something else was chosen.
+  const first = queue.load(playable, { startId: playable.includes(startId) ? startId : null, context: context && { ...context } });
   startTrack(first);
 }
 
