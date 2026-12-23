@@ -6,6 +6,9 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
+concurrency:
+  group: desktop-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
   build:
     runs-on: windows-latest
@@ -24,6 +27,7 @@ jobs:
       - run: npm run dist
         working-directory: desktop
       - name: Build a newer version for the update test
+        shell: bash # PowerShell cuts -c.name=value in two.
         run: npm run dist -- -c.extraMetadata.version=99.0.0 -c.directories.output=release-next
         working-directory: desktop
       - name: Install Luna
