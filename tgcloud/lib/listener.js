@@ -92,6 +92,10 @@ export async function loadPlays(userId, taste, { playing = null, now }) {
     // Older plays only tell when the next one started.
     if (share === null && !isLast && seconds > 0 && end - row.played_at < seconds * 1000 + 10 * MINUTE) share = Math.min(1, (end - row.played_at) / 1000 / seconds);
     if (isLast && row.video_id === playing) share = share >= 0.5 ? 1 : 0;
+    // What the listener plays from the library says nothing about how welcome it
+    // is in the stream, and a skip there is a search for another song.
+    const fromLibrary = row.heard !== null && row.source !== 'vibe';
+    if (fromLibrary && share < 0.5) share = null;
     const likedNow = likedAt !== null && likedAt >= row.played_at && likedAt < end + 10 * MINUTE;
     return {
       videoId: row.video_id,
@@ -101,8 +105,7 @@ export async function loadPlays(userId, taste, { playing = null, now }) {
       views: row.views,
       at: row.played_at,
       pause: end - row.played_at,
-      // What the listener plays from the library says nothing about how welcome it is in the stream.
-      own: row.heard !== null && row.source !== 'vibe' ? null : (likedAt !== null && likedAt < row.played_at) || (savedAt !== null && savedAt < row.played_at),
+      own: fromLibrary ? null : (likedAt !== null && likedAt < row.played_at) || (savedAt !== null && savedAt < row.played_at),
       outcome: outcomeOf({ liked: likedNow, disliked, share }),
       current: false,
     };

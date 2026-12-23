@@ -607,6 +607,7 @@ test('the plays tell how each track went', async t => {
   assert.deepEqual(await outcomes([[90, first], [90 - 47.5 / 60, second], [80, first], [10, second]]), [-0.5, 1, null, null]);
   assert.deepEqual(await outcomes([[30, first, heard(20)], [20, second, heard(200)]], { likedAt: 29 }), [2, 1], 'liked and gone on is liked');
   assert.deepEqual(await outcomes([[30, first, heard(200)]], { disliked: true }), [-2]);
+  assert.deepEqual(await outcomes([[30, first, { heard: 20, duration: 200 }], [20, second, { heard: 200, duration: 200 }]]), [null, 1], 'a skip in the library is a search for another song');
 
   // What comes next is needed if the track going on gets skipped, until half of it was heard.
   assert.deepEqual(await outcomes([[1, first, { source: 'vibe' }]], { playing: first }), [-1]);
