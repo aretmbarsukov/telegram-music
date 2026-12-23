@@ -19,6 +19,8 @@
 - `popular:<channel id>`: the 50 most viewed videos of a channel (playlist `UULP…`, not documented by Google, checked with 51 channels) for 2 quota units instead of 101 for a search. "- Topic" channels have none. An artist with under 5 songs found that way is still searched for, at most 4 per build. Songs filed outside the Music category count when the title reads "Artist - Song" (all of YAKTAK's are).
 - Skipping a liked or saved song is no longer a signal against it: the owner likes a track and moves on.
 - Songs that turn up in most lists of similar tracks count much less: the owner skipped all of them. The stored lists of everybody tell too: a song in at least half of them is held back for all (`loadCommon`; three songs were in all 73 lists). A song just skipped no longer leads to similar ones.
+- When the day's searches are used up, the taste map is still built from the cheap lookups and rebuilt after 6 hours.
+- Dry runs with real YouTube data for three made-up new listeners: 17 or 18 of 20 songs fitted (judged by reading the titles), against 8 to 13 in the first version. Live since the same day with the PC download of PR #21 (merge commit 7afcd56).
 
 ## My Vibe no longer plays in a circle — 2026-12-23
 
