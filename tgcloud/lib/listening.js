@@ -8,7 +8,7 @@ import { DAY, HOUR } from './util.js';
  * features, each one what the level before left open: what usually goes well,
  * what goes well at this hour of such a day, and what goes well in this run.
  *
- * Pure: lib/my-vibe.js loads the plays, lib/wave.js picks the tracks.
+ * Pure: lib/listener.js loads the plays, lib/wave.js picks the tracks.
  */
 
 /** From -2 (disliked) and -1 (skipped at once) over 1 (heard) to 2 (liked); null when it is not known. */

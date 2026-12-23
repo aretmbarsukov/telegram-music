@@ -1,5 +1,5 @@
 import { tasks } from 'sdk';
-import { buildTaste } from '../lib/my-vibe.js';
+import { buildTaste } from '../lib/taste.js';
 
 const MAX_ROUNDS = 25;
 

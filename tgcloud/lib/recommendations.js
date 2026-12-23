@@ -78,7 +78,7 @@ function homeChannel(key, channels) {
 }
 
 /**
- * tracks: one entry per video, see loadTasteTracks in lib/my-vibe.js
+ * tracks: one entry per video, see loadTasteTracks in lib/listener.js
  * chosen: the artists the listener named, see describeArtists in lib/artists.js
  * locale: the language of the listener's Telegram, for when the tracks do not tell
  */

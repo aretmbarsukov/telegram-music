@@ -1,6 +1,6 @@
 import { endpoint, requireText } from '../lib/endpoint.js';
 import { MAX_ARTISTS } from '../lib/artists.js';
-import { chooseArtists } from '../lib/my-vibe.js';
+import { chooseArtists } from '../lib/taste.js';
 import { nameKey } from '../lib/songs.js';
 
 /** Replaces the artists the listener chose for My Vibe. */

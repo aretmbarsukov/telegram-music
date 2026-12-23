@@ -1,0 +1,147 @@
+import { cache, tasks } from 'sdk';
+import { db, eq, sql } from 'sdk/db';
+import { recommendationSeeds } from '../schema.js';
+import { saveArtists } from './artists.js';
+import { YouTubeError } from './errors.js';
+import { loadHistory, loadPerson, loadTasteTracks } from './listener.js';
+import { saveMetadata } from './metadata.js';
+import { artistSeed, buildPreferenceProfile, popularSeed, trackWeight } from './recommendations.js';
+import { LAST_WAVE_MS, loadSeedCandidates } from './seeds.js';
+import { artistKeys, isSong, songKey } from './songs.js';
+import { chunks, DAY } from './util.js';
+import { similarSeed, tasteAnchors, tasteMap } from './wave.js';
+import { getVideos, hasSpareQuota, looksLikeMusic } from './youtube.js';
+
+/** The taste map of a listener: built in the background once a day, kept among the seeds. */
+
+const tasteKey = userId => `taste:${userId}`;
+const BUILD_BUDGET = { lookups: 6, searches: 1 };
+const MAP_ARTISTS = 12;
+/** An artist with fewer songs found than this is searched for, but only the first few artists: a search is expensive. */
+const ENOUGH_SONGS = 5;
+const SEARCHED_ARTISTS = 4;
+
+export const NO_TASTE = { map: [], genres: null, notMusic: [], common: [] };
+
+/** `{ map, genres, notMusic, common }`; empty until the first build is done. */
+export async function loadTasteMap(userId, now) {
+  const row = await db.select().from(recommendationSeeds).where(eq(recommendationSeeds.sourceKey, tasteKey(userId))).get();
+  // Ten minutes are plenty for a build, and a lost task is asked for again.
+  if (!(row?.expiresAt > now) && await cache.incr(`taste-build:${userId}`, 1, { ttl: 600 }) === 1) await queueBuild(userId);
+  return row?.candidates ?? NO_TASTE;
+}
+
+async function queueBuild(userId) {
+  try {
+    await tasks.enqueue('buildTaste', { userId });
+  } catch (error) {
+    console.warn('Taste map was not queued', String(error?.description ?? error));
+  }
+}
+
+/** Saves the artists the listener named and builds the taste map anew. */
+export async function chooseArtists(userId, names) {
+  await saveArtists(userId, names);
+  await db.delete(recommendationSeeds).where(eq(recommendationSeeds.sourceKey, tasteKey(userId))).run();
+  await cache.set(`taste-build:${userId}`, 1, { ttl: 600 });
+  await queueBuild(userId);
+}
+
+/**
+ * Fresh titles of the most loved tracks, straight from YouTube (1 quota unit
+ * for 50 tracks), their genres and the ids of what is no music at all.
+ */
+async function describeLoved(taste, now) {
+  const loved = taste.filter(track => trackWeight(track) > 0).sort((a, b) => trackWeight(b) - trackWeight(a)).slice(0, 100);
+  const videos = (await Promise.all(chunks(loved.map(track => track.videoId), 50).map(getVideos))).flat();
+  await saveMetadata(videos, now);
+  const described = videos.filter(video => video.genres.length);
+  const genres = {};
+  for (const genre of described.flatMap(video => video.genres)) genres[genre] = (genres[genre] ?? 0) + 1 / described.length;
+  return {
+    genres: described.length >= 10 ? genres : null,
+    notMusic: videos.filter(video => !looksLikeMusic(video)).map(video => video.videoId),
+  };
+}
+
+/** What YouTube shows everyone: `[video id, share]` of the videos in at least half of the stored lists of similar tracks. */
+async function loadCommon() {
+  const rows = await db.all(sql`WITH lists AS (SELECT candidates FROM recommendation_seeds WHERE source_key LIKE 'similar:%' ORDER BY expires_at DESC LIMIT 200)
+    SELECT json_extract(c.value, '$.youtubeVideoId') AS video_id, count(*) * 1.0 / (SELECT count(*) FROM lists) AS share
+    FROM lists, json_each(lists.candidates) c WHERE (SELECT count(*) FROM lists) >= 20 GROUP BY video_id HAVING share >= 0.5`);
+  return rows.map(row => [row.video_id, row.share]);
+}
+
+/** Popular songs of every named artist to look for similar ones, without the two biggest: YouTube puts anything next to a hit. */
+function chosenAnchors(chosen, found) {
+  const picked = new Map();
+  for (const { name } of chosen) {
+    const [key] = artistKeys({ title: '', channel: name });
+    found.filter(candidate => isSong(candidate.title) && artistKeys({ title: candidate.title, channel: candidate.artist }).includes(key))
+      .sort((a, b) => (b.views ?? 0) - (a.views ?? 0)).slice(2, 5)
+      .forEach(candidate => picked.set(candidate.youtubeVideoId, { videoId: candidate.youtubeVideoId, title: candidate.title, channel: candidate.artist, finishes: 2 }));
+  }
+  return [...picked.values()];
+}
+
+/**
+ * Builds the taste map from what is similar to the loved tracks (2 quota units
+ * each) and the popular songs of the favourite artists (2 units, or 100 for a
+ * search), cached for a week and shared. A run has time for a few of them, so
+ * the map grows from run to run. Returns true while something is still to be
+ * looked up.
+ */
+export async function buildTaste(userId, { first = true, now = Date.now(), budget = BUILD_BUDGET } = {}) {
+  const until = Date.now() + LAST_WAVE_MS;
+  const [history, person] = await Promise.all([loadHistory(userId), loadPerson(userId)]);
+  let taste = await loadTasteTracks(userId, history, now);
+  if (!person.chosen.length && !taste.some(track => trackWeight(track) > 0)) return false;
+  const row = await db.select().from(recommendationSeeds).where(eq(recommendationSeeds.sourceKey, tasteKey(userId))).get();
+  let { genres, notMusic } = row?.candidates ?? NO_TASTE;
+  const spare = await hasSpareQuota();
+  if (first) {
+    try {
+      ({ genres, notMusic } = await describeLoved(taste, now));
+      taste = await loadTasteTracks(userId, history, now);
+    } catch (error) {
+      if (!(error instanceof YouTubeError)) throw error;
+    }
+  }
+  const music = taste.filter(track => !notMusic.includes(track.videoId));
+  const profile = buildPreferenceProfile(music, person);
+  const artists = profile.artists.slice(0, MAP_ARTISTS);
+  const anchors = tasteAnchors(music);
+
+  // Each step needs what the one before found; a step that is not done yet goes on in the next run.
+  // Late in the day only the searches stop: a lookup costs next to nothing.
+  const left = { lookups: budget.lookups, searches: spare ? budget.searches : 0, until };
+  const loaded = [];
+  let notice;
+  const load = async seeds => {
+    const known = new Set(loaded.map(candidate => candidate.sourceKey));
+    const result = await loadSeedCandidates(seeds.filter(seed => !known.has(seed.sourceKey)), left, now);
+    loaded.push(...result.candidates);
+    notice ??= result.notice;
+    return result.left === 0;
+  };
+  const popular = new Map(artists.filter(artist => artist.channelId).map(artist => [artist.channelId, popularSeed(artist)]));
+  let done = await load([...popular.values(), ...anchors.map(track => similarSeed(track))]);
+  const isFound = candidate => !candidate.sourceKey.startsWith('similar:');
+  if (done) {
+    const songs = artist => loaded.filter(candidate => isFound(candidate) && artistKeys({ title: candidate.title, channel: candidate.artist }).includes(artist.key)).length;
+    done = await load(artists.slice(0, SEARCHED_ARTISTS).filter(artist => songs(artist) < ENOUGH_SONGS).map(artist => artistSeed(artist.label))) || !spare;
+  }
+  const all = new Map([...anchors, ...chosenAnchors(person.chosen, loaded.filter(isFound))].map(track => [track.videoId, track]));
+  if (done) done = await load([...all.values()].map(track => similarSeed(track)));
+
+  const lists = new Map([...all.keys()].map(id => [id, []]));
+  for (const candidate of loaded) if (!isFound(candidate)) lists.get(candidate.sourceKey.slice('similar:'.length)).push(candidate);
+  const owned = new Set(music.filter(track => track.title).map(songKey));
+  const common = await loadCommon();
+  const map = tasteMap({ anchors: [...all.values()], lists, found: loaded.filter(isFound), owned, profile, common: new Map(common) });
+  // Without searches the map may miss an artist, so it is built again sooner.
+  const next = { candidates: { map, genres, notMusic, common }, expiresAt: now + (spare && !notice ? DAY : DAY / 4) };
+  await db.insert(recommendationSeeds).values({ sourceKey: tasteKey(userId), ...next })
+    .onConflictDoUpdate({ target: recommendationSeeds.sourceKey, set: next }).run();
+  return !notice && !done;
+}

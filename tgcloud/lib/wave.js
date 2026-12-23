@@ -4,7 +4,7 @@ import { artistKeys, isSong, scriptOf, songKey, versionOf } from './songs.js';
 /**
  * My Vibe, the endless stream: which seeds to look at and which tracks play
  * next. The stream is rebuilt after every track, so a like, a skip or a dislike
- * changes what comes right after it. Pure: lib/my-vibe.js loads the data.
+ * changes what comes right after it. Pure: lib/my-vibe.js brings the data.
  */
 
 /** The listener's settings. A missing or unknown value means "anything". */
@@ -245,7 +245,7 @@ const genreFit = (own, genres) => (own?.length && genres ? fit(Math.max(...own.m
 /**
  * The scored pool, one entry per song.
  *
- * candidates: rows of the seeds (see toCandidate in lib/my-vibe.js)
+ * candidates: rows of the seeds (see toCandidate in lib/seeds.js)
  * tasteTracks: everything the listener liked, saved, finished, skipped or disliked
  * map, genres: the listener's taste map (see tasteMap) and genres, empty until they are built
  * common: see tasteMap
