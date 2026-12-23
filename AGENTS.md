@@ -5,3 +5,7 @@ Read `docs/HANDOFF.md` and `docs/NEXT_AGENT_PROMPT.md` before continuing work. K
 ## Telegram Serverless
 
 Since 2026-12-22 the backend is being moved to Telegram Serverless: `tgcloud/` replaces `src/`. Read `docs/TELEGRAM_SERVERLESS.md` first, and `node_modules/@tgcloud/cli/src/templates/docs/tgcloud-sdk.md` for the SDK. Code in `tgcloud/` is plain JavaScript that may import only `sdk`, `sdk/db` and other `tgcloud/` files (relative path with `.js`): no npm packages, Node or browser globals, timers, foreign keys or transactions. Run `npm run lint` and `npm run tg:test` after a change. Never read or commit `.tgcloud/`.
+
+## Luna for Windows
+
+`desktop/` is the Windows app; read `desktop/README.md`. It shows the live `public/` page, so changes to `window.lunaDesktop` must keep working with installed versions.

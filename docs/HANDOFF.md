@@ -11,6 +11,14 @@
 - Verified: `npm test`, lint, and the Mini App in headless Chromium against `npm run tg:dev`. The local SDK stand-in is drizzle-orm over node:sqlite. Live on @lunaa_musicbot since 2026-12-22 (Render suspended, library copied from Neon); the bot chat and playback in Telegram are still for the owner to confirm.
 - YouTube mixes (`RD…`) are endless and made a sync run out of time, so they take the first 50 tracks and sync once a day.
 
+## Luna for Windows — 2026-12-23
+
+- Owner request: a convenient PC app with a mini-player on the taskbar that grows on hover and controls playback. It lives in `desktop/` (Electron, own package.json); see `desktop/README.md`.
+- The window loads the live Mini App page. `public/js/desktop-bridge.js` connects it to `window.lunaDesktop`: state for the mini-player, its commands, and the `Authorization: TMA` header (the format telegram-web-app.js uses).
+- Signing in needs both the changed `public/` and `tgcloud/lib/bot.js` (`/start pc_…`) on the live bot. Until they are deployed the app cannot connect.
+- `desktop/test/smoke.mjs` drives the real app against `scripts/dev-tgcloud.mjs`; in GitHub Actions it runs on a Windows desktop with real mouse moves and a stubbed YouTube.
+- Not verified: signing in through the real Telegram, how long the platform accepts the same init data, and real YouTube playback in the app.
+
 ## Better track choice in My Vibe — 2026-12-23
 
 - Owner request: choose tracks for My Vibe even better. Read-only data of the live bot showed why it was weak: an automatic YouTube mix (`RD…`) among the playlists counted as the listener's own taste, "MACAN, ALBLAK 52" was a third artist, "Гуф" and "Guf" were two, several favourites had no title, and YouTube's lists of similar tracks repeat the same evergreens after any song.

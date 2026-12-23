@@ -14,7 +14,7 @@
     dark = false;
   } else if (choice === 'system') {
     try {
-      var tg = window.Telegram && window.Telegram.WebApp;
+      var tg = !window.lunaDesktop && window.Telegram && window.Telegram.WebApp;
       if (tg && tg.colorScheme) dark = tg.colorScheme !== 'light';
       else if (window.matchMedia) dark = !window.matchMedia('(prefers-color-scheme: light)').matches;
     } catch {

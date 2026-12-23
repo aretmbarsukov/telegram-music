@@ -15,6 +15,8 @@ export default [
         URLSearchParams: 'readonly',
         YT: 'readonly',
         alert: 'readonly',
+        btoa: 'readonly',
+        globalThis: 'readonly',
         clearTimeout: 'readonly',
         confirm: 'readonly',
         console: 'readonly',

@@ -1,0 +1,87 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { request } from 'node:http';
+import { mkdtemp, readFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { readPcLink } from '../../public/js/desktop-bridge.js';
+import { readCode, startLinkServer } from '../src/link-server.js';
+import { coversScreen, miniBounds, panelBounds } from '../src/placement.js';
+import { cleanInitData, createSession } from '../src/session.js';
+
+const initData = new URLSearchParams({ user: JSON.stringify({ id: 7, first_name: 'Міра' }), auth_date: '1798000000', hash: 'ab12' }).toString();
+
+test('signing in: the Mini App answers the link the Windows app opened', async t => {
+  const received = [];
+  const link = await startLinkServer(value => received.push(value));
+  t.after(link.close);
+  assert.ok(`pc_${link.port}_${link.key}`.length <= 64, 'fits a Telegram start parameter');
+  const { url } = readPcLink(`?pc=${link.port}.${link.key}`, initData);
+  const { origin, hash } = new URL(url);
+  const post = body => fetch(`${origin}/connect`, { method: 'POST', body }).then(response => response.status);
+
+  const page = await fetch(origin);
+  assert.match(page.headers.get('content-security-policy'), /default-src 'none'/);
+  assert.equal(await post(`${'0'.repeat(32)}.${hash.split('.')[1]}`), 400, 'a wrong key');
+  assert.equal(await post(`${link.key}.bm90aGluZw`), 400, 'not init data');
+  assert.equal(await post('x'.repeat(20_000)), 413);
+  const foreignHost = await new Promise(resolve => {
+    request({ port: link.port, host: '127.0.0.1', headers: { host: 'evil.example' } }, response => { response.resume(); resolve(response.statusCode); }).end();
+  });
+  assert.equal(foreignHost, 403, 'DNS rebinding');
+  assert.deepEqual(received, []);
+  assert.equal(await post(hash.slice(1)), 204);
+  assert.deepEqual(received, [initData]);
+});
+
+test('the Mini App offers to connect only for a well-formed link', () => {
+  const key = 'a'.repeat(32);
+  assert.equal(readPcLink('', initData), null);
+  assert.equal(readPcLink(`?pc=5000.${key}`, ''), null);
+  assert.equal(readPcLink(`?pc=99999.${key}`, initData), null);
+  assert.equal(readPcLink(`?pc=evil.example.${key}`, initData), null);
+  assert.equal(readCode(readPcLink(`?pc=5000.${key}`, initData).code, key), initData);
+});
+
+test('the session is stored encrypted and checked when read', async () => {
+  const flip = buffer => Buffer.from(buffer.map(byte => byte ^ 0x55));
+  const safeStorage = {
+    isAsyncEncryptionAvailable: async () => true,
+    encryptStringAsync: async text => flip(Buffer.from(text)),
+    decryptStringAsync: async buffer => ({ result: flip(buffer).toString(), shouldReEncrypt: false }),
+  };
+  const file = join(await mkdtemp(join(tmpdir(), 'luna-')), 'data', 'session.bin');
+  const session = createSession({ file, safeStorage });
+  assert.equal(await session.load(), null);
+  await session.save(initData);
+  assert.ok(!(await readFile(file)).includes('hash'));
+  assert.equal(await createSession({ file, safeStorage }).load(), initData);
+  await session.clear();
+  assert.equal(await createSession({ file, safeStorage }).load(), null);
+  assert.equal(cleanInitData('user=%7B%7D&hash=1&auth_date=1'), null);
+});
+
+const screen = { x: 0, y: 0, width: 1920, height: 1080 };
+const workArea = { ...screen, height: 1032 };
+const taskbar = { x: 0, y: 1032, width: 1920, height: 48 };
+const tray = { x: 1650, y: 1032, width: 270, height: 48 };
+
+test('the strip sits on the taskbar next to the clock, the panel above it', () => {
+  const mini = miniBounds({ taskbar, tray, screen, workArea });
+  assert.deepEqual(mini, { x: 1374, y: 1034, width: 268, height: 44 });
+  assert.equal(miniBounds({ taskbar, tray, screen, workArea, side: 'left' }).x, 8);
+  const panel = panelBounds(mini, screen);
+  assert.ok(panel.y + panel.height <= mini.y && panel.y >= 0);
+  assert.ok(panel.x + panel.width <= 1920);
+  const top = miniBounds({ taskbar: { ...taskbar, y: 0 }, tray: { ...tray, y: 0 }, screen, workArea });
+  assert.ok(panelBounds(top, screen).y > 0, 'below a taskbar at the top');
+  assert.ok(panelBounds(miniBounds({ taskbar, tray, screen, workArea, side: 'left' }), screen).x >= 0);
+});
+
+test('the strip hides with the taskbar and under full-screen windows', () => {
+  assert.equal(miniBounds({ taskbar: { ...taskbar, y: 1078 }, tray, screen, workArea }), null, 'auto-hide');
+  assert.equal(coversScreen(screen, screen), true);
+  assert.equal(coversScreen({ x: -8, y: -8, width: 1936, height: 1048 }, screen), false, 'a maximised window');
+  const vertical = miniBounds({ taskbar: { x: 0, y: 0, width: 62, height: 1080 }, tray: null, screen, workArea: { ...screen, x: 62, width: 1858 } });
+  assert.ok(vertical.y + vertical.height <= 1080);
+});

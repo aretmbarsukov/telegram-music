@@ -384,6 +384,14 @@ test('bot commands answer with a Mini App button', async () => {
   assert.equal(sent('sendMessage').length, 9, 'other messages are ignored');
 });
 
+test('/start from Luna for Windows offers to connect the PC', async () => {
+  const key = 'ab'.repeat(16);
+  await say(`/start pc_50123_${key}`);
+  assert.equal(buttons(sent('sendMessage')[0])[0].web_app.url, `https://app1.tgcloud.ai/?pc=50123.${key}`);
+  await say('/start pc_50123_evil');
+  assert.equal(buttons(sent('sendMessage')[1])[0].web_app.url, 'https://app1.tgcloud.ai/', 'a broken link is an ordinary start');
+});
+
 test('bot playlist card: listen, background link, M3U, sync; foreign playlists are hidden', async () => {
   const { id } = await call('importPlaylist', { url: PLAYLIST_URL });
   await press(`playlist:${id}`);

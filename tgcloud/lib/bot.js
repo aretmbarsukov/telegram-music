@@ -127,8 +127,16 @@ async function settingsScreen(user) {
 
 // ---------- commands ----------
 const commands = {
-  async start(chatId, from) {
+  async start(chatId, from, payload) {
     await ensureUser(from);
+    // Luna for Windows opened the bot to sign in: pc_<port>_<one-time key>.
+    const pc = /^pc_(\d{4,5})_([\da-f]{32})$/.exec(payload);
+    if (pc) {
+      await reply(chatId, 'Підключити Luna на твоєму комп’ютері до цього акаунта? Натисни кнопку, лише якщо ти щойно відкрив Luna на ПК.', [
+        await appRow('💻 Підключити ПК', `?pc=${pc[1]}.${pc[2]}`),
+      ]);
+      return;
+    }
     await reply(chatId, `Привіт, ${from.first_name}! Твоя музика чекає на тебе.`);
   },
   help: chatId => reply(chatId, 'Команди: /app — відкрити застосунок; /playlists — список плейлистів і посилання .m3u; /vibe — персональна добірка на основі улюблених треків; /sync — синхронізувати YouTube-плейлисти; /add — додати музику; /settings — інтервал і сповіщення.'),
@@ -143,9 +151,10 @@ const commands = {
 };
 
 export async function onMessage(message) {
-  const name = /^\/([a-z]+)(?:@\w+)?(?:\s|$)/i.exec(message.text ?? '')?.[1]?.toLowerCase();
+  const [, command, payload = ''] = /^\/([a-z]+)(?:@\w+)?(?:\s+(\S+)|\s|$)/i.exec(message.text ?? '') ?? [];
+  const name = command?.toLowerCase();
   if (!message.from || !name || !Object.hasOwn(commands, name)) return;
-  await commands[name](message.chat.id, message.from);
+  await commands[name](message.chat.id, message.from, payload);
 }
 
 // ---------- inline buttons ----------

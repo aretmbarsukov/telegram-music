@@ -1,0 +1,136 @@
+// Drives the real app against the local dev server (npm run tg:dev):
+//   npm i --no-save playwright-core && node desktop/test/smoke.mjs [folder for screenshots]
+// Signing in, playback state, the mini-player and its commands. On Windows it
+// also checks the strip on the real taskbar. YouTube is a stub unless REAL_YOUTUBE=1.
+import assert from 'node:assert/strict';
+import { spawn, execFileSync } from 'node:child_process';
+import { mkdir, mkdtemp } from 'node:fs/promises';
+import { createRequire } from 'node:module';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const require = createRequire(import.meta.url);
+const { _electron } = require(process.env.PLAYWRIGHT ?? 'playwright-core');
+const root = fileURLToPath(new URL('../../', import.meta.url));
+const shots = resolve(process.argv[2] ?? join(tmpdir(), 'luna-smoke'));
+await mkdir(shots, { recursive: true });
+const wait = ms => new Promise(done => { setTimeout(done, ms); });
+async function until(check, what, timeout = 15_000) {
+  const end = Date.now() + timeout;
+  for (;;) {
+    const value = await check();
+    if (value) return value;
+    if (Date.now() > end) throw new Error(`Timed out: ${what}`);
+    await wait(100);
+  }
+}
+
+const origin = 'http://127.0.0.1:8791';
+const server = spawn(process.execPath, [join(root, 'scripts/dev-tgcloud.mjs')], { cwd: root, env: { ...process.env, PORT: '8791' }, stdio: 'inherit' });
+let app;
+try {
+  await until(() => fetch(`${origin}/api/health`).then(r => r.ok, () => false), 'dev server');
+  const { ELECTRON_RUN_AS_NODE: _ignored, ...env } = process.env;
+  app = await _electron.launch({
+    executablePath: require('electron'),
+    args: [join(root, 'desktop'), `--user-data-dir=${await mkdtemp(join(tmpdir(), 'luna-data-'))}`, ...(process.platform === 'linux' ? ['--no-sandbox'] : [])],
+    env: { ...env, LUNA_ORIGIN: origin },
+  });
+  if (!process.env.REAL_YOUTUBE) {
+    await app.context().addInitScript(() => {
+      window.YT = {
+        Player: class {
+          constructor(_host, { events }) { this.events = events; this.at = 0; this.state = -1; setInterval(() => { if (this.state === 1) this.at += 0.25; }, 250); setTimeout(() => events.onReady(), 0); }
+          change(state) { this.state = state; this.events.onStateChange({ data: state }); }
+          loadVideoById() { this.at = 0; setTimeout(() => this.change(1), 50); }
+          cueVideoById() {} playVideo() { this.change(1); } pauseVideo() { this.change(2); } stopVideo() {} destroy() {}
+          seekTo(value) { this.at = value; } getCurrentTime() { return this.at; } getDuration() { return 212; }
+          setVolume(value) { window.stubVolume = value; } mute() {} unMute() {}
+        },
+      };
+    });
+  }
+  const windowOf = name => until(() => app.windows().find(page => page.url().includes(name)), `window ${name}`);
+
+  // Signing in.
+  const connect = await windowOf('connect.html');
+  await connect.waitForLoadState();
+  await app.evaluate(({ shell }) => { shell.openExternal = async url => { globalThis.opened = url; }; });
+  await connect.screenshot({ path: join(shots, 'connect.png') });
+  await connect.click('#start');
+  const opened = await until(() => app.evaluate(() => globalThis.opened), 'Telegram link');
+  const [, port, key] = /start=pc_(\d+)_([\da-f]+)$/.exec(opened);
+  const initData = new URLSearchParams({ user: JSON.stringify({ id: 1 }), auth_date: '1', hash: 'x' }).toString();
+  const answer = await fetch(`http://127.0.0.1:${port}/connect`, { method: 'POST', body: `${key}.${Buffer.from(initData).toString('base64url')}` });
+  assert.equal(answer.status, 204);
+
+  // The library opens, signed in with the same header as in Telegram.
+  const page = await windowOf(origin);
+  const authorized = page.waitForRequest(request => request.url().includes('/api/') && request.method() === 'POST');
+  assert.equal((await authorized).headers().authorization, `TMA ${Buffer.from(initData).toString('base64')}`);
+  await page.waitForSelector('#connection-banner[hidden]', { state: 'attached' });
+
+  // Play is pressed in the mini-player while nothing is queued: My Vibe starts.
+  const strip = await windowOf('mini.html');
+  const panel = await windowOf('panel.html');
+  await strip.evaluate(() => document.getElementById('toggle').click());
+  await until(() => strip.evaluate(() => document.getElementById('root').classList.contains('is-playing')), 'playback', 40_000);
+  const title = () => strip.evaluate(() => document.getElementById('title').textContent);
+  const first = await title();
+  console.log('Playing:', first);
+  await until(() => panel.evaluate(() => Number(document.getElementById('seek').value) > 0), 'progress in the panel');
+  await panel.evaluate(() => document.querySelector('[data-command="next"]').click());
+  await until(async () => await title() !== first, 'the next track');
+  await panel.evaluate(() => document.querySelector('[data-command="favorite"]').click());
+  await until(() => panel.evaluate(() => document.getElementById('root').classList.contains('is-favorite')), 'favourite');
+  await panel.evaluate(() => { const volume = document.getElementById('volume'); volume.value = '35'; volume.dispatchEvent(new Event('input')); });
+  await until(() => page.evaluate(() => document.getElementById('volume').value === '35'), 'volume');
+  await page.screenshot({ path: join(shots, 'main.png') });
+
+  // Closing the window keeps the music and the mini-player.
+  const shown = name => app.evaluate(({ BrowserWindow }, part) => BrowserWindow.getAllWindows().find(win => win.webContents.getURL().includes(part))?.isVisible(), name);
+  const bounds = name => app.evaluate(({ BrowserWindow }, part) => BrowserWindow.getAllWindows().find(win => win.webContents.getURL().includes(part)).getBounds(), name);
+  const mainClose = () => app.evaluate(({ BrowserWindow }, part) => BrowserWindow.getAllWindows().find(win => win.webContents.getURL().includes(part)).close(), origin);
+  await mainClose();
+  await wait(1_500);
+  assert.equal(await shown(origin), false);
+  assert.ok(await strip.evaluate(() => document.getElementById('root').classList.contains('is-playing')), 'plays while hidden');
+
+  if (process.platform === 'win32') {
+    const screenshot = name => execFileSync('powershell', ['-NoProfile', '-Command', `Add-Type -AssemblyName System.Windows.Forms,System.Drawing; $b=[Windows.Forms.Screen]::PrimaryScreen.Bounds; $i=New-Object Drawing.Bitmap $b.Width,$b.Height; [Drawing.Graphics]::FromImage($i).CopyFromScreen($b.Location,[Drawing.Point]::Empty,$b.Size); $i.Save('${join(shots, name)}')`]);
+    const mouse = (x, y, click = false) => execFileSync('powershell', ['-NoProfile', '-Command', `Add-Type -AssemblyName System.Windows.Forms; [Windows.Forms.Cursor]::Position=New-Object Drawing.Point ${Math.round(x)},${Math.round(y)}; ${click ? `Add-Type -Name M -Namespace W -MemberDefinition '[DllImport("user32.dll")] public static extern void mouse_event(uint f,uint x,uint y,uint d,int e);'; Start-Sleep -Milliseconds 150; [W.M]::mouse_event(2,0,0,0,0); [W.M]::mouse_event(4,0,0,0,0)` : ''}`]);
+    await until(() => shown('mini.html'), 'the strip on the taskbar');
+    const area = await app.evaluate(({ screen }) => { const { bounds: all, workArea, scaleFactor } = screen.getPrimaryDisplay(); return { all, workArea, scaleFactor }; });
+    const mini = await bounds('mini.html');
+    console.log('Screen', JSON.stringify(area), 'strip', JSON.stringify(mini));
+    assert.ok(mini.y >= area.workArea.y + area.workArea.height, 'inside the taskbar');
+    mouse(400, 300);
+    await wait(500);
+    screenshot('taskbar.png');
+    assert.equal(await shown('panel.html'), false);
+    mouse(mini.x + 60, mini.y + 20);
+    await until(() => shown('panel.html'), 'the panel on hover');
+    await wait(400);
+    screenshot('hover.png');
+    // Across the gap into the panel, then a real click on Next.
+    const large = await bounds('panel.html');
+    const target = await panel.evaluate(() => { const r = document.querySelector('[data-command="next"]').getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; });
+    const before = await title();
+    mouse(large.x + target.x, large.y + target.y);
+    await wait(600);
+    assert.ok(await shown('panel.html'), 'stays open under the pointer');
+    mouse(large.x + target.x, large.y + target.y, true);
+    await until(async () => await title() !== before, 'a real click on Next');
+    // Clicking the taskbar must not bury the strip.
+    mouse(mini.x - 60, mini.y + 20, true);
+    await until(async () => !(await shown('panel.html')), 'the panel closes');
+    await wait(600);
+    screenshot('after-taskbar-click.png');
+    assert.ok(await shown('mini.html'));
+  }
+  console.log(`OK, screenshots in ${shots}`);
+} finally {
+  await app?.evaluate(({ app: electron }) => electron.exit(0)).catch(() => {});
+  server.kill();
+}

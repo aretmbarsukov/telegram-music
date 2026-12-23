@@ -1,0 +1,29 @@
+body { padding: 6px; }
+.panel { display: flex; flex-direction: column; justify-content: space-between; height: 100%; padding: 14px; border: 1px solid var(--line); border-radius: 14px; background: var(--bg); opacity: 0; transform: translateY(14px) scale(.9); transform-origin: bottom center; transition: opacity .15s, transform .15s; }
+.panel.is-visible { opacity: 1; transform: none; }
+.head { display: flex; align-items: center; gap: 12px; }
+.art { width: 84px; height: 84px; border-radius: 10px; }
+.head .text { flex: 1; }
+.head .text b { display: -webkit-box; font-size: 15px; white-space: normal; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.head .text small { margin-top: 3px; font-size: 12px; }
+button { flex: none; width: 34px; height: 34px; }
+#favorite svg { fill: none; stroke: currentColor; stroke-width: 2; }
+.is-favorite #favorite { color: var(--accent); }
+.is-favorite #favorite svg { fill: currentColor; }
+.seek { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; }
+.seek input { flex: 1; }
+.controls { display: grid; grid-template-columns: 1fr auto auto auto 1fr; align-items: center; gap: 8px; }
+.controls .step { width: 38px; height: 38px; }
+#toggle { width: 46px; height: 46px; background: var(--accent); color: var(--ink); }
+#toggle:hover { filter: brightness(1.12); }
+#toggle svg { width: 46%; height: 46%; }
+#open { justify-self: end; }
+.volume { display: flex; align-items: center; min-width: 0; }
+.volume input { width: 62px; }
+.is-muted .i-wave { display: none; }
+input[type=range] { height: 16px; margin: 0; background: none; appearance: none; min-width: 0; }
+input[type=range]::-webkit-slider-runnable-track { height: 4px; border-radius: 4px; background: linear-gradient(to right, var(--accent) var(--fill, 0%), var(--line) var(--fill, 0%)); }
+input[type=range]::-webkit-slider-thumb { width: 12px; height: 12px; margin-top: -4px; border-radius: 50%; background: var(--text); appearance: none; }
+.i-pause, .is-playing .i-play { display: none; }
+.is-playing .i-pause { display: inline; }
+.is-loading #toggle, .is-empty #favorite, .is-empty .seek { opacity: .5; }

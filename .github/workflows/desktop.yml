@@ -1,0 +1,31 @@
+# Luna for Windows: tests it on a real Windows desktop and builds the installer.
+name: Luna for Windows
+on:
+  push:
+    paths: ['desktop/**', 'public/**', '.github/workflows/desktop.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 24 }
+      - run: npm ci --ignore-scripts
+      - run: npm ci
+        working-directory: desktop
+      - run: npm test
+        working-directory: desktop
+      - run: npm install --no-save --ignore-scripts playwright-core@1
+      - name: Smoke test on the Windows taskbar
+        run: node desktop/test/smoke.mjs shots
+      - run: npm run dist
+        working-directory: desktop
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: screenshots, path: shots, if-no-files-found: ignore }
+      - uses: actions/upload-artifact@v4
+        with: { name: Luna-Setup, path: desktop/release/Luna-Setup-*.exe }

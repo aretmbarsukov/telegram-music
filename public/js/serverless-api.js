@@ -1,6 +1,8 @@
 // Telegram Serverless transport. The UI talks to a REST-style API; on
 // Telegram's hosting each of those requests is a function in tgcloud/endpoints/.
 
+import { desktop } from './desktop-bridge.js';
+
 const ROUTES = [
   ['GET', /^\/api\/me$/, 'getMe'],
   ['GET', /^\/api\/playlists$/, 'listPlaylists'],
@@ -40,20 +42,21 @@ export function resolveEndpoint(path, { method = 'GET', body } = {}) {
   throw new Error(`No serverless endpoint for ${method} ${path}`);
 }
 
-/** Calls an endpoint through Telegram, or directly on the local dev server. */
-function call(telegram, name, input) {
+/** Calls an endpoint through Telegram, or directly in the Windows app and on the local dev server. */
+async function call(telegram, name, input) {
   if (telegram?.initData) {
-    if (!telegram.Serverless?.call) return Promise.reject(new Error('Онови Telegram, щоб відкрити застосунок'));
+    if (!telegram.Serverless?.call) throw new Error('Онови Telegram, щоб відкрити застосунок');
     return new Promise((resolve, reject) => {
       telegram.Serverless.call(name, input, (error, result) => (error ? reject(error) : resolve(result)));
     });
   }
-  return fetch(`/api/${name}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(input) })
-    .then(response => response.json())
-    .then(data => {
-      if (!data.ok) throw Object.assign(new Error(data.description), { type: data.error_type });
-      return data.result;
-    });
+  const headers = { 'Content-Type': 'application/json' };
+  // The same header telegram-web-app.js sends from inside Telegram.
+  if (desktop) headers.Authorization = `TMA ${btoa(await desktop.getInitData())}`;
+  const response = await fetch(`/api/${name}`, { method: 'POST', headers, body: JSON.stringify(input) });
+  const data = await response.json();
+  if (!data.ok) throw Object.assign(new Error(data.description), { type: data.error_type, status: response.status });
+  return data.result;
 }
 
 export async function serverlessRequest(telegram, path, options, setConnection) {
@@ -61,6 +64,12 @@ export async function serverlessRequest(telegram, path, options, setConnection) 
   try {
     return await call(telegram, name, input);
   } catch (error) {
+    if (desktop && error?.status === 401) {
+      desktop.requestLogin();
+      const expired = window.LunaI18n?.t?.('pcExpired') || 'Підключи Telegram ще раз';
+      setConnection?.(expired, 'error');
+      throw new Error(expired, { cause: error });
+    }
     const message = error?.message || 'Сервер недоступний';
     // An ENDPOINT_ERROR is an answer (a duplicate, a bad link); the rest are outages.
     if (error?.type !== 'ENDPOINT_ERROR') setConnection?.(message, 'error');
