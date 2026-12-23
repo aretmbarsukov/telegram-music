@@ -5,7 +5,7 @@ import { test } from 'node:test';
 const read = path => readFile(path, 'utf8');
 const miniAppScripts = [
   'public/js/main.js', 'public/js/player-queue.js', 'public/js/media-keys.js',
-  'public/js/keyboard.js', 'public/js/telegram-bridge.js', 'public/js/theme-boot.js', 'public/js/format.js', 'public/js/api.js', 'public/js/vibe-view.js', 'public/js/vibe-light.js',
+  'public/js/keyboard.js', 'public/js/telegram-bridge.js', 'public/js/theme-boot.js', 'public/js/format.js', 'public/js/api.js', 'public/js/vibe-view.js', 'public/js/vibe-light.js', 'public/js/track-colours.js',
 ];
 
 test('Mini App has the desktop layout: sidebar, main view, queue pane and sticky player bar', async () => {
@@ -20,7 +20,7 @@ test('Mini App has the desktop layout: sidebar, main view, queue pane and sticky
   assert.match(html, /<input id="seek"[^>]*type="range"/);
   assert.match(html, /<input id="volume"[^>]*type="range"/);
   assert.doesNotMatch(html, /<iframe|<audio/i, 'audio elements and the fallback player are created by script');
-  assert.match(html, /src="\/js\/main\.js\?v=31"/);
+  assert.match(html, /src="\/js\/main\.js\?v=32"/);
 });
 
 test('every element main.js looks up by id exists in the served HTML', async () => {
@@ -30,6 +30,14 @@ test('every element main.js looks up by id exists in the served HTML', async () 
     if (dynamic.has(id) && !html.includes(`id="${id}"`)) assert.match(source, new RegExp(`id="${id}"`), `#${id} is rendered by main.js`);
     else assert.ok(html.includes(`id="${id}"`), `missing #${id}`);
   }
+});
+
+test('every sign that the page shows is drawn in the sprite', async () => {
+  const [html, ...sources] = await Promise.all(['public/index.html', ...miniAppScripts].map(read));
+  const drawn = new Set([...html.matchAll(/<symbol id="icon-([\w-]+)"/g)].map(([, name]) => name));
+  const shown = [html, ...sources].flatMap(text => [...text.matchAll(/#icon-([\w-]+)"|icon\('([\w-]+)'\)/g)]).map(([, used, called]) => used ?? called);
+  assert.ok(shown.length >= 12);
+  for (const name of [...shown, 'repeat-one', 'volume-low', 'muted']) assert.ok(drawn.has(name), `no sign ${name}`);
 });
 
 test('mobile background playback hacks are gone from the Mini App', async () => {

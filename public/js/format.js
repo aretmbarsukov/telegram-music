@@ -6,6 +6,9 @@ export function escapeHtml(value = '') {
   })[char]);
 }
 
+/** A sign from the sprite in index.html. */
+export const icon = name => `<svg class="icon" aria-hidden="true"><use href="#icon-${name}"/></svg>`;
+
 export function formatDuration(value = '') {
   const text = String(value ?? '');
   const match = text.match(/^PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?$/);

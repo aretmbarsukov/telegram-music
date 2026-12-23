@@ -44,10 +44,13 @@ void main() {
   // The plane is bent twice by slow noise, so the light flows like silk.
   vec2 q = p + .36 * vec2(noise(vec3(p * .8, t * .11)), noise(vec3(p * .8 + 7.3, t * .11)));
   vec2 r = q + .22 * vec2(noise(vec3(q * 1.5 + 3.1, t * .16)), noise(vec3(q * 1.5 - 5.2, t * .16)));
-  // Three lights wander around each other.
-  vec3 light = a * glow(r - vec2(-.44 + .18 * sin(t * .31), .22 - .20 * cos(t * .27)))
-    + b * glow(r - vec2(.46 + .16 * cos(t * .23), .14 - .24 * sin(t * .29)))
-    + c * glow(r - vec2(-.04 + .34 * sin(t * .19 + 2.), -.44 - .14 * cos(t * .33))) * 1.25;
+  // Three lights wander around each other. Where two meet the nearer one gives the colour: an even mix of far hues is grey.
+  vec3 near = vec3(
+    glow(r - vec2(-.44 + .18 * sin(t * .31), .22 - .20 * cos(t * .27))),
+    glow(r - vec2(.46 + .16 * cos(t * .23), .14 - .24 * sin(t * .29))),
+    glow(r - vec2(-.04 + .34 * sin(t * .19 + 2.), -.44 - .14 * cos(t * .33))) * 1.25);
+  vec3 own = near * near * near;
+  vec3 light = (a * own.x + b * own.y + c * own.z) * (near.x + near.y + near.z) / (own.x + own.y + own.z + 1e-9);
   float fold = noise(vec3(r * vec2(1.1, 1.9), t * .13));
   float fine = noise(vec3(r * vec2(2.4, 3.2) + fold, t * .10 + 9.));
   light *= .30 + 1.15 * pow(1. - abs(fold), 4.5) + .15 * pow(1. - abs(fine), 6.);
@@ -107,7 +110,7 @@ export function lightUp(wave) {
   canvas.addEventListener('webglcontextlost', () => { canvas.remove(); art.classList.remove('is-live'); }, { once: true });
 
   const still = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-  let last = 0, time = 4, power = 0, swell = 0, track = trackOf(box), mood, wanted, colours, places, drawn;
+  let last = 0, time = 4, power = 0, swell = 0, track = trackOf(box), clothes, wanted, colours, places, drawn;
   const frame = now => {
     if (!canvas.isConnected) return gl.getExtension('WEBGL_lose_context')?.loseContext();
     window.requestAnimationFrame(frame);
@@ -117,10 +120,12 @@ export function lightUp(wave) {
     const share = still ? 1 : 1 - Math.exp(-seconds / .7);
     const ease = (from, to) => from?.map((value, at) => value + (to[at] - value) * share) ?? to;
 
-    if (wave.dataset.mood !== mood) {
-      mood = wave.dataset.mood;
+    // The colours change with the chosen mood and with every track.
+    if (clothes !== wave.dataset.mood + wave.style.cssText) {
+      clothes = wave.dataset.mood + wave.style.cssText;
       const style = window.getComputedStyle(wave);
       wanted = ['--wave-a', '--wave-b', '--wave-c'].flatMap(name => toLight(style.getPropertyValue(name).trim()));
+      wanted.push(Number(style.getPropertyValue('--wave-pace')) || 1);
     }
     colours = ease(colours, wanted);
     power += (wave.classList.contains('is-playing') - power) * share;
@@ -130,7 +135,7 @@ export function lightUp(wave) {
       swell = still ? 0 : 1;
     }
     swell -= swell * share;
-    if (!still) time += seconds * (.45 + .75 * power + 1.6 * swell);
+    if (!still) time += seconds * (.45 + .75 * power + 1.6 * swell) * colours[9];
 
     // The light sits behind the play button and glides after it when the page changes.
     const [{ width, height, left, top }, play, title, below] = [canvas, button, box, tools].map(element => element.getBoundingClientRect());
