@@ -22,6 +22,11 @@ jobs:
       - run: npm install --no-save --ignore-scripts playwright-core@1
       - name: Smoke test on the Windows taskbar
         run: node desktop/test/smoke.mjs shots
+      # Informative: YouTube may refuse a data-centre address, which says nothing about the app.
+      - name: The same with the real YouTube player
+        continue-on-error: true
+        env: { REAL_YOUTUBE: 1 }
+        run: node desktop/test/smoke.mjs shots/real-youtube
       - run: npm run dist
         working-directory: desktop
       - uses: actions/upload-artifact@v4
@@ -29,3 +34,26 @@ jobs:
         with: { name: screenshots, path: shots, if-no-files-found: ignore }
       - uses: actions/upload-artifact@v4
         with: { name: Luna-Setup, path: desktop/release/Luna-Setup-*.exe }
+  # The installer waits in a draft release, which only the repository owner sees until it is published.
+  draft-release:
+    needs: build
+    if: github.actor != 'dependabot[bot]'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { path: files, merge-multiple: true }
+      - run: |
+          installer=$(ls files/Luna-Setup-*.exe)
+          version=$(basename "$installer" .exe); tag="desktop-v${version#Luna-Setup-}"
+          (cd files && zip -qr screenshots.zip . -i '*.png')
+          draft=$(gh release view "$tag" --json isDraft --jq .isDraft || echo missing)
+          case "$draft" in
+            missing) gh release create "$tag" --draft --target "$GITHUB_SHA" --title "Luna for Windows ${tag#desktop-v}" --notes "" "$installer" files/screenshots.zip ;;
+            true) gh release edit "$tag" --draft --target "$GITHUB_SHA"; gh release upload "$tag" --clobber "$installer" files/screenshots.zip ;;
+            *) echo "$tag is already published: raise the version in desktop/package.json" ;;
+          esac
