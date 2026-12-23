@@ -1,5 +1,12 @@
 # Handoff — 2026-12-22
 
+## Living light behind My Vibe — 2026-12-23
+
+- Owner request: make the background of My Vibe "in this style, but better". Read as: keep the glowing violet, pink and blue light on dark (no example was attached).
+- `public/js/vibe-light.js` draws it with WebGL: three lights in the mood's colours (`--wave-a`, `-b`, `-c` in `app.css`), bent by simplex noise so that they flow like silk. It flows faster while music plays, swells at every new track and sits behind the play button. The section now fills the whole pane under the top bar.
+- Kept light on purpose: at most 260 thousand pixels scaled up by the browser, 30 to 40 pictures a second, 10 in the PC app while its window has no focus (that page keeps running when hidden). It stops when the page is left. Without WebGL, or with software WebGL only, the old blurred circles stay; with reduced motion a still picture is drawn.
+- The light is kept dim behind the words. Measured in 14 moments of every mood: small text at least 4.7 to 1, the big title about 3 to 1. The colours for "energetic" and "happy" changed, because amber with mint turned muddy.
+
 ## My Vibe learns from every play — 2026-12-23
 
 - Owner request: the best possible choice for the moment of listening: where people stay longer, which type they like, time of day and season.

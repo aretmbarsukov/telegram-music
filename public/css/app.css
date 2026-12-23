@@ -138,14 +138,23 @@ button:disabled { cursor: default; opacity: .45; }
 .vibe-orb { width: 56px; height: 56px; border-radius: 50%; background: radial-gradient(circle at 30% 30%, #ffd1f0, #a597ff 50%, #2a1f6b); flex: none; }
 
 /* ---------- my vibe ---------- */
+/* The light fills the whole pane; the top bar only darkens it, with the same look in both themes. */
+.main:has(.wave) .topbar {
+  --color-text: #f4f3f8; --color-muted: rgba(255, 255, 255, .8); --color-hover: rgba(255, 255, 255, .12); --color-active: rgba(255, 255, 255, .24);
+  background: none; backdrop-filter: none; color: var(--color-text);
+}
+.main:has(.wave) .topbar::before {
+  content: ""; position: absolute; inset: 0 0 -20px; z-index: -1; background: rgba(11, 8, 28, .5); backdrop-filter: blur(14px);
+  -webkit-mask-image: linear-gradient(#000 45%, transparent); mask-image: linear-gradient(#000 45%, transparent);
+}
 .wave {
   --wave-a: #8b7bff; --wave-b: #e05fb0; --wave-c: #3f6df0;
-  position: relative; display: grid; grid-template-columns: minmax(0, 1fr); place-items: center; margin-bottom: -32px;
-  min-height: calc(var(--app-height, 100vh) - var(--player-height) - 2 * var(--gap) - 56px); padding: 32px 24px; overflow: hidden; text-align: center; color: #fff;
+  position: relative; display: grid; grid-template-columns: minmax(0, 1fr); place-items: center; margin: -56px 0 -32px;
+  min-height: calc(var(--app-height, 100vh) - var(--player-height) - 2 * var(--gap)); padding: 88px 24px 32px; overflow: hidden; text-align: center; color: #fff;
   background: radial-gradient(circle at 50% 45%, #241a4d, #100c22 70%); isolation: isolate;
 }
-.wave[data-mood="energetic"] { --wave-a: #ff7a3d; --wave-b: #ff3d77; --wave-c: #ffc13d; }
-.wave[data-mood="happy"] { --wave-a: #ffb93d; --wave-b: #ff6fae; --wave-c: #4fd1a5; }
+.wave[data-mood="energetic"] { --wave-a: #ff4d1f; --wave-b: #ff1f5a; --wave-c: #ff8a1f; }
+.wave[data-mood="happy"] { --wave-a: #ff7fb8; --wave-b: #ff9345; --wave-c: #b36bff; }
 .wave[data-mood="calm"] { --wave-a: #3fb8c9; --wave-b: #4f7cf0; --wave-c: #7fd6a8; }
 .wave[data-mood="sad"] { --wave-a: #4a5fc4; --wave-b: #6b4a9e; --wave-c: #2f86a8; }
 .wave-art { position: absolute; inset: 0; z-index: -1; display: grid; place-items: center; }
@@ -157,16 +166,18 @@ button:disabled { cursor: default; opacity: .45; }
 .wave-art i:nth-child(2) { background: radial-gradient(circle at 70% 60%, var(--wave-b), transparent 66%); animation-duration: 23s; animation-direction: reverse; }
 .wave-art i:nth-child(3) { background: radial-gradient(circle at 45% 78%, var(--wave-c), transparent 64%); animation-duration: 31s; }
 .wave.is-playing .wave-art i { animation-play-state: running; opacity: 1; }
+.wave-art canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+.wave-art.is-live i { display: none; }
 @keyframes wave-turn { 0% { transform: rotate(0) scale(1); } 25% { transform: rotate(90deg) scale(1.12); } 50% { transform: rotate(180deg) scale(.96); } 75% { transform: rotate(270deg) scale(1.1); } 100% { transform: rotate(360deg) scale(1); } }
 .wave-body { display: grid; grid-template-columns: minmax(0, 1fr); justify-items: center; gap: 20px; width: min(720px, 100%); min-width: 0; }
-.wave h1 { margin: 0; font-size: clamp(32px, 5vw, 56px); line-height: 1; letter-spacing: -.04em; }
+.wave h1 { margin: 0; font-size: clamp(32px, 5vw, 56px); line-height: 1; letter-spacing: -.04em; text-shadow: 0 2px 28px rgba(12, 8, 36, .5); }
 .wave-play { display: grid; place-items: center; width: 104px; height: 104px; border: 0; border-radius: 50%; background: #fff; color: #17132b; font-size: 34px; box-shadow: 0 16px 48px rgba(0, 0, 0, .35); transition: transform .15s; }
 .wave-play:hover { transform: scale(1.05); }
 .wave.is-loading .wave-play { animation: pulse 1s ease-in-out infinite; }
 .wave-track { display: flex; align-items: center; justify-content: center; gap: 14px; min-height: 64px; max-width: 100%; text-align: left; }
 .wave-track p { margin: 0; max-width: 460px; text-align: center; opacity: .85; }
 .wave-track .title-text b { color: #fff; font-size: 16px; }
-.wave-track .title-text small { color: rgba(255, 255, 255, .78); }
+.wave-track .title-text small { color: rgba(255, 255, 255, .86); }
 .wave-buttons { display: flex; flex: none; }
 .wave .icon-button { color: #fff; }
 .wave .heart.is-active { color: #ffb3e6; }
@@ -175,7 +186,7 @@ button:disabled { cursor: default; opacity: .45; }
 .wave-notice:empty { display: none; }
 .wave-tools { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; max-width: 100%; }
 .wave .button.ghost { display: block; border-color: rgba(255, 255, 255, .35); max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.wave-settings { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(280px, 100%), 1fr)); gap: 18px; width: 100%; padding: 18px; border-radius: var(--radius-lg); background: rgba(10, 8, 24, .55); }
+.wave-settings { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(280px, 100%), 1fr)); gap: 18px; width: 100%; padding: 18px; border-radius: var(--radius-lg); background: rgba(10, 8, 24, .55); backdrop-filter: blur(18px); }
 .wave-artists { grid-template-columns: minmax(0, 1fr); justify-items: center; }
 .wave-artists-head { text-align: center; }
 .wave-artists-head h2 { margin: 0 0 6px; font-size: 20px; }

@@ -2,6 +2,7 @@
 // what is new, so the wave animation never restarts while tracks change.
 
 import { escapeHtml as esc } from './format.js';
+import { lightUp } from './vibe-light.js';
 
 /** Same names as SETTINGS in tgcloud/lib/wave.js. */
 export const VIBE_OPTIONS = {
@@ -81,6 +82,7 @@ export function updateVibe(root, { vibe, track, trackArt, favorite, active, play
   wave.classList.toggle('is-playing', active && playing);
   wave.classList.toggle('is-loading', vibe.loading);
   wave.dataset.mood = vibe.settings.mood ?? '';
+  wave.dataset.light ??= lightUp(wave) ? 'live' : 'plain';
   const play = find('#wave-play');
   play.textContent = active && playing ? '❚❚' : '▶';
   play.setAttribute('aria-label', tr(active && playing ? 'pause' : 'vibePlay'));
