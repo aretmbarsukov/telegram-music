@@ -74,6 +74,8 @@ try {
   // Play is pressed in the mini-player while nothing is queued: My Vibe starts.
   const strip = await windowOf('mini.html');
   const panel = await windowOf('panel.html');
+  await page.evaluate(() => window.Luna.engine.on('error', ({ trackId, code }) => console.log(`YouTube error ${code} for ${trackId}`)));
+  page.on('console', message => { if (/YouTube|youtube|CSP|Refused/.test(message.text())) console.log('Page:', message.text().slice(0, 300)); });
   await strip.evaluate(() => document.getElementById('toggle').click());
   await until(() => strip.evaluate(() => document.getElementById('root').classList.contains('is-playing')), 'playback', 40_000);
   const title = () => strip.evaluate(() => document.getElementById('title').textContent);
@@ -130,6 +132,13 @@ try {
     assert.ok(await shown('mini.html'));
   }
   console.log(`OK, screenshots in ${shots}`);
+} catch (error) {
+  for (const [index, window] of (app?.windows() ?? []).entries()) {
+    console.log(`Window ${index}: ${window.url()}`);
+    for (const frame of window.frames().slice(1)) console.log('Frame says:', (await frame.evaluate(() => document.body.innerText).catch(() => '')).slice(0, 300));
+    await window.screenshot({ path: join(shots, `failure-${index}.png`), timeout: 5_000 }).catch(() => {});
+  }
+  throw error;
 } finally {
   await app?.evaluate(({ app: electron }) => electron.exit(0)).catch(() => {});
   server.kill();

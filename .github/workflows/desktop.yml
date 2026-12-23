@@ -26,7 +26,9 @@ jobs:
       - name: The same with the real YouTube player
         continue-on-error: true
         env: { REAL_YOUTUBE: 1 }
-        run: node desktop/test/smoke.mjs shots/real-youtube
+        run: |
+          node desktop/test/youtube-in-edge.mjs
+          node desktop/test/smoke.mjs shots/real-youtube
       - run: npm run dist
         working-directory: desktop
       - uses: actions/upload-artifact@v4
