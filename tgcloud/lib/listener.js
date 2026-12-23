@@ -51,6 +51,14 @@ export async function loadTasteTracks(userId, history, now) {
   }));
 }
 
+/** One of these tracks, or what else is known about a video; without a title when that is nothing. */
+export async function loadTrack(videoId, taste) {
+  const known = taste.find(track => track.videoId === videoId && track.title);
+  if (known) return known;
+  const row = await db.get(sql`SELECT title, channel_title, channel_id, genres, views FROM youtube_metadata WHERE video_id = ${videoId}`);
+  return { videoId, title: row?.title ?? '', channel: row?.channel_title ?? null, channelId: row?.channel_id ?? null, genres: row ? genresOf(row) : null, views: row?.views ?? null };
+}
+
 /** Played videos with their play counts, the last played first. */
 export async function loadHistory(userId) {
   const rows = await db.all(sql`SELECT h.video_id, h.plays, m.title, m.channel_title

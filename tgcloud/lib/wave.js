@@ -253,6 +253,9 @@ function isHolidayTime(time) {
   return month === 11 ? day >= 10 : month === 0 && day <= 14;
 }
 
+/** A search for a mood also brings workouts, sermons and games with music in them: their topics are not only music. */
+const isOnlyMusic = genres => (genres ?? []).every(genre => /music|jazz|blues|reggae/i.test(genre));
+
 /** 1 for a song about the season it is now, -1 for one about the opposite season. */
 function seasonFit(title, time) {
   const season = seasonOf(title);
@@ -276,7 +279,7 @@ const genreFit = (own, genres) => (own?.length && genres ? fit(Math.max(...own.m
  * session: video ids already played in this run, oldest first
  * model: what the plays say about what fits now (see learn in lib/listening.js); near: see describeTrack there
  * strict: only tracks of the seeds fit (a mood, an activity or a start track is
- *   chosen, and nothing says whether a track from the library matches it)
+ *   chosen, see isStrict in lib/my-vibe.js)
  * now: the listener's local time
  */
 export function buildPool({ candidates, seeds, tasteTracks, map = [], genres = null, common = new Map(), profile, history, session, settings, strict, model = null, near = new Map(), now = Date.now(), random = Math.random }) {
@@ -315,7 +318,7 @@ export function buildPool({ candidates, seeds, tasteTracks, map = [], genres = n
   }
   for (const candidate of candidates) {
     const seed = seedByKey.get(candidate.sourceKey);
-    if (!seed || !isSong(candidate.title)) continue;
+    if (!seed || !isSong(candidate.title) || (seed.kind === 'topic' && !isOnlyMusic(candidate.genres))) continue;
     const hub = seed.kind === 'similar' ? hubFactor(common.get(candidate.youtubeVideoId) ?? 0, COMMON_HUB_SHARE) : 1;
     const value = hub * seed.weight * (factors.get(candidate.sourceKey) ?? 1) * (1 - Math.min(candidate.position, 49) / 100);
     const entry = add(fromCandidate(candidate));
@@ -352,7 +355,7 @@ export function buildPool({ candidates, seeds, tasteTracks, map = [], genres = n
     entry.score = entry.base + (offTopic ? 0.4 : 1.2) * entry.closeness - (offTopic ? 0.4 : 0)
       + Object.values(effects).reduce((sum, effect) => sum + effect, 0)
       + 0.8 * (main ?? 0) + 0.3 * Math.max(0, ...others)
-      + 0.3 * seasonFit(track.title, now)
+      + 0.2 * seasonFit(track.title, now)
       + SURPRISE * random()
       + (entry.familiar
         // Among the loved tracks, those not heard for a while go first.
