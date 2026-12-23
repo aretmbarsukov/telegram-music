@@ -47,7 +47,8 @@ function toLch(red, green, blue) {
 }
 
 /** On a dark page yellow turns into olive, so it becomes gold, or green when it is nearer to that. */
-const withoutOlive = hue => (hue > 84 && hue < 132 ? (hue < 110 ? 84 : 132) : hue);
+const isOlive = hue => turn(hue) > 84 && turn(hue) < 132;
+const withoutOlive = hue => (isOlive(hue) ? (hue < 108 ? 84 : 132) : hue);
 
 /** The nearest colour a screen can show. */
 function toHex(light, chroma, hue) {
@@ -62,31 +63,35 @@ function toHex(light, chroma, hue) {
 
 const BIN = 10;
 
-/** Up to three hues of a cover, the strongest first, how colourful they are and how light the cover is. */
+/** Up to three hues of a cover with their strength (`chroma`), the most visible first, and how light the cover is. */
 function readCover(pixels) {
   const weights = new Array(360 / BIN).fill(0), chromas = new Array(360 / BIN).fill(0);
   const count = pixels.length / 4;
-  let light = 0;
+  let light = 0, total = 0;
   for (let at = 0; at < pixels.length; at += 4) {
     const [l, c, h] = toLch(pixels[at], pixels[at + 1], pixels[at + 2]);
     light += l / count;
-    // Black, white and grey have no hue, and by skin alone every portrait would be orange.
-    const weight = Math.max(0, c - .03) * clamp((l - .12) / .25) * (h > 25 && h < 80 && c < .13 ? .25 : 1) / count;
+    // Black, white and grey have no hue. By skin alone every portrait would be orange.
+    const weight = clamp(c - .012, 0, .12) * clamp((l - .08) / .15) * (h > 25 && h < 80 && c < .13 ? .25 : 1) / count;
     const bin = Math.floor(h / BIN) % weights.length;
     weights[bin] += weight;
     chromas[bin] += weight * c;
+    total += weight;
   }
   const near = (list, bin, share = [.3, .75, 1, .75, .3]) => share.reduce((sum, part, at) => sum + part * list.at((bin + at - 2) % list.length), 0);
   const peaks = weights.map((_, bin) => {
     const weight = near(weights, bin);
     return { weight, hue: turn((bin + .5 + (weight && near(weights, bin, [-.6, -.75, 0, .75, .6]) / weight)) * BIN), chroma: weight && near(chromas, bin) / weight };
   }).sort((one, other) => other.weight - one.weight);
+  const [{ weight: strongest }] = peaks;
+  // A few coloured lights in the dark count when they agree.
+  if (strongest < (strongest > total / 2 ? .0005 : .0025)) return { hues: [], light };
   const found = [];
   for (const peak of peaks) {
-    if (peak.weight < Math.max(.005, .2 * (found[0]?.weight ?? 0)) || found.length === 3) break;
-    if (found.every(({ hue }) => Math.abs(between(hue, peak.hue)) > 45)) found.push(peak);
+    if (peak.weight < .15 * strongest || found.length === 3) break;
+    if (found.every(({ hue }) => Math.abs(between(hue, peak.hue)) > 28)) found.push(peak);
   }
-  return { hues: found.map(({ hue }) => hue), chroma: found[0]?.chroma ?? 0, light };
+  return { hues: found, light };
 }
 
 /** A number from -1 to 1 that stays the same for a track. */
@@ -105,21 +110,19 @@ export function lookOf({ id, title = '', mood = null, pixels = null }) {
   const vibe = known ?? USUAL;
   const cover = pixels && readCover(pixels);
   const own = numberOf(id);
-  let hues = vibe.hues.map(hue => hue + own * (known ? 14 : 75));
-  let chroma = .19;
+  let hues = vibe.hues.map(hue => ({ hue: hue + own * (known ? 14 : 75), chroma: .1 }));
   if (cover?.hues.length) {
-    // Hues that the cover lacks are neighbours of its first one: the second to the side of the vibe.
-    const [first, second, third] = cover.hues;
-    const side = Math.sign(second !== undefined ? between(first, second) : known ? between(first, vibe.hues[0]) : own) || 1;
-    hues = [first, second ?? first + 42 * side, third ?? first - 34 * side];
-    chroma = clamp(.1 + .55 * cover.chroma, .13, .21);
+    // Hues that the cover lacks lie beside its first one, or between two that are far apart.
+    const [first, second, third] = cover.hues.map(({ hue, chroma }) => ({ hue: withoutOlive(hue), chroma }));
+    const way = second ? between(first.hue, second.hue) : 0;
+    const side = Math.sign(way || (known ? between(first.hue, vibe.hues[0]) : own)) || 1;
+    const beside = step => ({ ...first, hue: first.hue + (isOlive(first.hue + step) ? -2 * step : step) });
+    hues = [first, second ?? beside(34 * side), third ?? beside((Math.abs(way) > 75 ? 32 : -28) * side)];
   }
   const light = .68 + vibe.light + (cover ? clamp((cover.light - .5) * .12, -.04, .04) : 0);
-  return {
-    // Yellow and green are bright by nature, blue and violet deep.
-    colours: hues.map(hue => withoutOlive(turn(hue))).map(hue => toHex(light + .08 * Math.cos((hue - 115) * Math.PI / 180), chroma * vibe.strength, hue)),
-    pace: vibe.pace,
-  };
+  // Yellow and green are bright by nature, blue and violet deep.
+  const colourOf = ({ hue, chroma }) => toHex(light + .08 * Math.cos((hue - 115) * Math.PI / 180), Math.max(.1, clamp(.1 + .6 * chroma, .12, .21) * vibe.strength), turn(hue));
+  return { colours: hues.map(colourOf), pace: vibe.pace };
 }
 
 /** The pixels of a small cover, without the black bars above and below. */

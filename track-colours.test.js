@@ -34,6 +34,25 @@ test('black bars, grey and skin do not decide', () => {
   assert.ok(apart(hue(colours[0]), 137) < 30, colours[0]);
 });
 
+test('pale and dark covers still give their own hue', () => {
+  const near = (pixels, wanted) => {
+    const { colours } = lookOf({ id, title: 'Artist - Song', pixels });
+    assert.ok(apart(hue(colours[0]), wanted) < 32, `${colours[0]} is not near ${wanted}`);
+  };
+  near(cover([60, [84, 96, 112]], [40, [40, 44, 50]]), 215); // Clouds over the sea.
+  near(cover([55, [150, 108, 78]], [45, [96, 84, 76]]), 25); // Brick and ochre, although skin looks like that.
+  near(cover([94, GREY], [6, [240, 140, 125]]), 8); // Salmon letters on a grey picture.
+  near(cover([98, BLACK], [2, [30, 210, 220]]), 190); // A few lights in the dark.
+  near(cover([70, [22, 34, 70]], [30, BLACK]), 225); // Night blue.
+});
+
+test('hues that a cover lacks lie between its own or right beside them', () => {
+  const sky = lookOf({ id, title: 'Artist - Song', pixels: cover([50, [40, 220, 150]], [50, [120, 90, 240]]) }).colours.map(hue);
+  assert.ok(sky.every(value => value > 130 && value < 275), `green and violet gave ${sky}`);
+  const fire = lookOf({ id, title: 'Artist - Fire', pixels: cover([50, RED], [50, ORANGE]) }).colours.map(hue);
+  assert.ok(fire.every(value => apart(value, 15) < 48), `red and orange gave ${fire}`);
+});
+
 test('a cover without colours takes them from the vibe, and tracks differ from each other', () => {
   const grey = cover([50, BLACK], [50, GREY]);
   assert.ok(lookOf({ id, title: 'Artist - Fire', pixels: grey }).colours.every(warm));
