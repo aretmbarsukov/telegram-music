@@ -18,6 +18,7 @@
 - Mood and activity are searched separately: the four real searches with both ("... для работы") had found 0 or 1 usable songs. An activity falls back to the mood it asks for.
 - A Cyrillic title without telling letters counts as Russian or Ukrainian according to what the listener mostly has.
 - The player's "repeat queue" is ignored in My Vibe.
+- Live since the same day with the PC sign-in of PR #21 (merge commit c64690a). Four replays of 30 tracks on the live library, "Favourite, Russian, happy, work" among them, gave 30 different tracks each. In "Favourite" about a third of them are the listener's own.
 
 ## Better track choice in My Vibe — 2026-12-23
 
