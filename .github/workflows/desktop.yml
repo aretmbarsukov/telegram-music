@@ -12,6 +12,7 @@ jobs:
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
       - uses: actions/setup-node@v4
         with: { node-version: 24 }
       - run: npm ci --ignore-scripts
@@ -31,6 +32,15 @@ jobs:
         run: |
           $env:LUNA_EXE = "$env:LOCALAPPDATA\Programs\luna-desktop\Luna.exe"
           node desktop/test/smoke.mjs shots
+      - name: The same with a larger Windows text size (114 %)
+        run: |
+          New-Item -Path HKCU:\Software\Microsoft\Accessibility -Force | Out-Null
+          Set-ItemProperty HKCU:\Software\Microsoft\Accessibility TextScaleFactor 114 -Type DWord
+          git show 03a6742:desktop/src/mini-player.js | Out-File -Encoding utf8 desktop/src/mini-player.js
+          node desktop/test/smoke.mjs shots/text-114-before; echo "Before the fix: exit $LASTEXITCODE"
+          git checkout desktop/src/mini-player.js
+          $env:LUNA_EXE = "$env:LOCALAPPDATA\Programs\luna-desktop\Luna.exe"
+          node desktop/test/smoke.mjs shots/text-114
       - name: The installed app updates itself
         run: node desktop/test/update.mjs (Get-Item desktop/release/Luna-Setup-*.exe).FullName desktop/release-next 99.0.0
       - uses: actions/upload-artifact@v4

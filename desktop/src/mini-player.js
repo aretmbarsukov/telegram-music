@@ -43,7 +43,18 @@ export function createMiniPlayer({ taskbar, settings, uiDir, preload }) {
     return bounds && { bounds, screen: display.bounds };
   }
 
-  const differs = (win, bounds) => Object.entries(win.getBounds()).some(([key, value]) => value !== bounds[key]);
+  // With a fractional scale (Windows' "Text size" counts too) getBounds() is a
+  // pixel or two off what was asked for. Comparing with it exactly would move
+  // the window on every tick, and a window that keeps moving gets no clicks.
+  const asked = new WeakMap();
+  function setBounds(win, bounds) {
+    const actual = win.getBounds();
+    const same = rect => Object.entries(bounds).every(([key, value]) => rect?.[key] === value);
+    const near = Object.entries(bounds).every(([key, value]) => Math.abs(actual[key] - value) <= 2);
+    if (near && same(asked.get(win))) return;
+    asked.set(win, bounds);
+    win.setBounds(bounds);
+  }
 
   function update() {
     if (strip.isDestroyed()) return;
@@ -53,7 +64,7 @@ export function createMiniPlayer({ taskbar, settings, uiDir, preload }) {
       closePanel(true);
       return;
     }
-    if (differs(strip, placed.bounds)) strip.setBounds(placed.bounds);
+    setBounds(strip, placed.bounds);
     if (!strip.isVisible()) strip.showInactive();
     if (taskbar.isAbove && !taskbar.isAbove(strip.getNativeWindowHandle())) strip.moveTop();
   }
@@ -62,8 +73,7 @@ export function createMiniPlayer({ taskbar, settings, uiDir, preload }) {
     clearTimeout(hideTimer);
     const placed = place();
     if (!placed) return;
-    const bounds = panelBounds(placed.bounds, placed.screen);
-    if (differs(panel, bounds)) panel.setBounds(bounds);
+    setBounds(panel, panelBounds(placed.bounds, placed.screen));
     panel.showInactive();
     panel.webContents.send('panel:visible', true);
   }

@@ -110,9 +110,22 @@ try {
       return pixel[2] > 150 && pixel[2] - pixel[1] > 60;
     };
     const area = await app.evaluate(({ screen }) => { const { bounds: all, workArea, scaleFactor } = screen.getPrimaryDisplay(); return { all, workArea, scaleFactor }; });
-    const mini = await bounds('mini.html');
+    // Real pixels: the scale is not 1 with a larger "Text size" either.
+    const pixels = async name => app.evaluate(({ screen }, rect) => screen.dipToScreenRect(null, rect), await bounds(name));
+    const scale = area.scaleFactor;
+    const mini = await pixels('mini.html');
     console.log('Screen', JSON.stringify(area), 'strip', JSON.stringify(mini));
-    assert.ok(mini.y >= area.workArea.y + area.workArea.height, 'inside the taskbar');
+    assert.ok(mini.y >= (area.workArea.y + area.workArea.height) * scale - 3, 'inside the taskbar');
+    const moves = await app.evaluate(async ({ BrowserWindow }) => {
+      const win = BrowserWindow.getAllWindows().find(item => item.webContents.getURL().includes('mini.html'));
+      let count = 0;
+      const { setBounds } = win;
+      win.setBounds = (...args) => { count += 1; return setBounds.apply(win, args); };
+      await new Promise(done => { setTimeout(done, 1_500); });
+      win.setBounds = setBounds;
+      return count;
+    });
+    console.log('Moves of the strip at rest:', moves);
     mouse(400, 300);
     await wait(500);
     screenshot('taskbar.png');
@@ -123,14 +136,28 @@ try {
     await wait(400);
     screenshot('hover.png');
     // Across the gap into the panel, then a real click on Next.
-    const large = await bounds('panel.html');
-    const target = await panel.evaluate(() => { const r = document.querySelector('[data-command="next"]').getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; });
+    const large = await pixels('panel.html');
+    const target = await panel.evaluate(() => { const r = document.querySelector('[data-command="next"]').getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; }).then(({ x, y }) => ({ x: x * scale, y: y * scale }));
     const before = await title();
     mouse(large.x + target.x, large.y + target.y);
     await wait(600);
     assert.ok(await shown('panel.html'), 'stays open under the pointer');
     mouse(large.x + target.x, large.y + target.y, true);
     await until(async () => await title() !== before, 'a real click on Next');
+    // Real clicks on the strip itself: next, then pause and play.
+    const onStrip = async selector => {
+      const { x, y } = await strip.evaluate(part => { const r = document.querySelector(part).getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; }, selector);
+      return [mini.x + x * scale, mini.y + y * scale];
+    };
+    const third = await title();
+    mouse(...await onStrip('[data-command="next"]'), true);
+    await until(async () => await title() !== third, 'a real click on Next on the strip');
+    const isPlaying = () => strip.evaluate(() => document.getElementById('root').classList.contains('is-playing'));
+    await until(isPlaying, 'playing after Next');
+    mouse(...await onStrip('#toggle'), true);
+    await until(async () => !await isPlaying(), 'a real click on Pause on the strip');
+    mouse(...await onStrip('#toggle'), true);
+    await until(isPlaying, 'a real click on Play on the strip');
     // Windows draws the taskbar over every window while Start or Search is open; the strip must return afterwards.
     mouse(mini.x + mini.width + 120, mini.y - 200);
     execFileSync('powershell', ['-NoProfile', '-Command', "(New-Object -ComObject WScript.Shell).SendKeys('^{ESC}')"]);
@@ -140,11 +167,12 @@ try {
     await until(async () => !(await shown('panel.html')), 'the panel closes');
     await until(coverOnScreen, 'the strip after Start closes');
     // A click on the taskbar itself (the clock) raises it over other windows.
-    mouse(area.all.width - 60, mini.y + 20, true);
+    mouse(area.all.width * scale - 60, mini.y + 20, true);
     await wait(1_000);
     screenshot('after-taskbar-click.png');
-    mouse(area.all.width - 60, mini.y + 20, true);
+    mouse(area.all.width * scale - 60, mini.y + 20, true);
     await until(coverOnScreen, 'the strip after a click on the taskbar');
+    assert.ok(moves <= 1, 'the strip stays where it is');
   }
   console.log(`OK, screenshots in ${shots}`);
 } catch (error) {
