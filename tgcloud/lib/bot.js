@@ -5,6 +5,7 @@ import { getAppOrigin } from './config.js';
 import { AppError } from './errors.js';
 import { backgroundPlaybackUrl, buildM3u, m3uFileName } from './export.js';
 import { getMyVibe } from './my-vibe.js';
+import { getPcAppUrl } from './pc-app.js';
 import { getPlaylist, listPlaylists } from './playlists.js';
 import { syncPlaylist, syncSource } from './sync.js';
 import { ensureUser, getUser, updateUser } from './users.js';
@@ -13,6 +14,7 @@ import { MINUTE, utf8 } from './util.js';
 const INTERVALS = [15, 30, 60, 120];
 const VIBE_PAGE = 8;
 const OPEN_APP = 'Відкрити музичний застосунок';
+const PC_APP = '💻 Luna для комп’ютера';
 
 export const COMMANDS = [
   { command: 'start', description: 'Почати роботу' },
@@ -20,6 +22,7 @@ export const COMMANDS = [
   { command: 'app', description: 'Відкрити музичний застосунок' },
   { command: 'playlists', description: 'Мої плейлисти' },
   { command: 'vibe', description: 'Мій вайб — персональна добірка' },
+  { command: 'pc', description: 'Завантажити Luna для комп’ютера' },
   { command: 'sync', description: 'Синхронізувати плейлисти' },
   { command: 'add', description: 'Як додати музику' },
   { command: 'settings', description: 'Налаштування синхронізації' },
@@ -97,6 +100,17 @@ async function sendVibe(chatId, from) {
   ]);
 }
 
+// The installer is over 50 MB, the most a bot may send, so the button opens a link.
+async function sendPcApp(chatId) {
+  await reply(chatId, [
+    'Luna для Windows 10 і 11: твоя музика в окремій програмі та міні-плеєр на панелі завдань.',
+    '1. Відкрий цей чат на комп’ютері, натисни «Завантажити» і запусти файл.',
+    '2. Якщо Windows покаже синє вікно з попередженням, натисни «Докладніше» (More info) і все одно запусти програму (Run anyway). Воно з’являється, бо в Luna ще немає платного цифрового підпису.',
+    '3. У Luna натисни «Підключити Telegram», і відкриється твоя бібліотека.',
+    'Далі Luna оновлюється сама.',
+  ].join('\n\n'), [[{ text: '⬇️ Завантажити для Windows', url: await getPcAppUrl() }]]);
+}
+
 async function syncAll(chatId, from) {
   const sources = await db.select().from(youtubeSources).where(eq(youtubeSources.ownerId, from.id)).all();
   if (!sources.length) return reply(chatId, 'У тебе ще немає імпортованих YouTube-плейлистів.');
@@ -137,12 +151,15 @@ const commands = {
       ]);
       return;
     }
-    await reply(chatId, `Привіт, ${from.first_name}! Твоя музика чекає на тебе.`);
+    // t.me/<bot>?start=pc: a link to share the PC app.
+    if (payload === 'pc') return sendPcApp(chatId);
+    await reply(chatId, `Привіт, ${from.first_name}! Твоя музика чекає на тебе.`, [await appRow(), [button(PC_APP, 'pc')]]);
   },
-  help: chatId => reply(chatId, 'Команди: /app — відкрити застосунок; /playlists — список плейлистів і посилання .m3u; /vibe — персональна добірка на основі улюблених треків; /sync — синхронізувати YouTube-плейлисти; /add — додати музику; /settings — інтервал і сповіщення.'),
+  help: chatId => reply(chatId, 'Команди: /app — відкрити застосунок; /playlists — список плейлистів і посилання .m3u; /vibe — персональна добірка на основі улюблених треків; /pc — завантажити Luna для комп’ютера; /sync — синхронізувати YouTube-плейлисти; /add — додати музику; /settings — інтервал і сповіщення.'),
   app: chatId => reply(chatId, 'Відкрий музичну бібліотеку:'),
   playlists: sendPlaylists,
   vibe: (chatId, from) => sendVibe(chatId, from),
+  pc: sendPcApp,
   sync: syncAll,
   add: chatId => reply(chatId, 'Щоб додати музику: відкрий застосунок → вибери плейлист → «Додати трек» → встав посилання на окреме YouTube-відео. Для імпорту добірки скористайся «Імпортувати плейлист».'),
   async settings(chatId, from) {
@@ -161,6 +178,7 @@ export async function onMessage(message) {
 /** `[pattern, handler(chatId, from, match, message)]`. */
 const callbacks = [
   [/^vibe:/, (chatId, from) => sendVibe(chatId, from)],
+  [/^pc$/, chatId => sendPcApp(chatId)],
   [/^playlist:list$/, async (chatId, from) => { await sendPlaylists(chatId, from); }],
   [/^playlist:m3u:([\w-]+)$/, async (chatId, from, [, id]) => { await sendM3u(chatId, await getPlaylist(from.id, id)); }],
   [/^playlist:sync:([\w-]+)$/, async (chatId, from, [, id]) => {

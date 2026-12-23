@@ -5,6 +5,7 @@ import { desktop } from './desktop-bridge.js';
 
 const ROUTES = [
   ['GET', /^\/api\/me$/, 'getMe'],
+  ['GET', /^\/api\/pc-app$/, 'getPcApp'],
   ['GET', /^\/api\/playlists$/, 'listPlaylists'],
   ['POST', /^\/api\/playlists$/, 'createPlaylist'],
   ['GET', /^\/api\/playlists\/([^/]+)$/, 'getPlaylist', ['playlistId']],

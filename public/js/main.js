@@ -180,6 +180,7 @@ async function bootstrap() {
   else if (state.route.name === 'vibe' && state.me) void preloadVibe();
   const playId = deepLink.get('play');
   if (playId) void playPlaylist(playId);
+  $('#pc-app').hidden = Boolean(desktop) || !navigator.userAgent.includes('Windows');
   const pcLink = readPcLink(location.search, telegram?.initData);
   if (pcLink) connectPcModal(pcLink);
 }
@@ -596,6 +597,23 @@ function addToPlaylistModal(videoId) {
     body: `<p class="modal-copy">${esc(state.tracks[videoId]?.title || '')}</p><label class="field-label" for="target-playlist">${esc(tr('playlist'))}</label><select class="field" id="target-playlist">${playlistOptions()}</select>`,
     submit: tr('add'),
     onSubmit: async () => { await addToPlaylist($('#target-playlist').value, videoId); },
+  });
+}
+
+/** Offers the Windows app; the button is there only on Windows and outside the app itself. */
+function pcAppModal() {
+  // Asked for at once: Telegram opens links only right after a click.
+  const link = api('/api/pc-app');
+  link.catch(() => {}); // Reported when the button is pressed.
+  openModal({
+    title: tr('pcApp'),
+    body: `<p class="modal-copy">${esc(tr('pcAppCopy'))}</p><p class="notice">${esc(tr('pcAppWarning'))}</p>`,
+    submit: tr('pcAppDownload'),
+    onSubmit: async () => {
+      const { url } = await link;
+      if (telegram?.openLink) telegram.openLink(url);
+      else window.open(url, '_blank', 'noopener');
+    },
   });
 }
 
@@ -1097,6 +1115,7 @@ function handleAction(button, event) {
     case 'delete-playlist': deletePlaylistModal(playlistId); break;
     case 'create-playlist': createPlaylistModal(); break;
     case 'import': importModal(); break;
+    case 'pc-app': pcAppModal(); break;
     case 'toggle': engine.toggle(); break;
     case 'next': step(1); break;
     case 'previous': step(-1); break;

@@ -434,6 +434,23 @@ test('/start from Luna for Windows offers to connect the PC', async () => {
   assert.equal(buttons(sent('sendMessage')[1])[0].web_app.url, 'https://app1.tgcloud.ai/', 'a broken link is an ordinary start');
 });
 
+test('the bot and the Mini App offer Luna for Windows', async () => {
+  const releases = 'https://github.com/aretmbarsukov/telegram-music/releases/latest';
+  const asked = [];
+  let answer = { ok: true, status: 200, text: async () => 'version: 1.0.1\nfiles:\n  - url: Luna-Setup-1.0.1.exe\n    size: 1\npath: Luna-Setup-1.0.1.exe\nsha512: x==\n' };
+  local.fetch = async url => { asked.push(url); return answer; };
+  answer = { ...answer, ok: false, status: 404 };
+  await say('/pc');
+  assert.equal(buttons(sent('sendMessage')[0])[0].url, releases, 'the releases page while there is no answer');
+  answer = { ...answer, ok: true, status: 200 };
+  await say('/start');
+  await press(buttons(sent('sendMessage')[1])[1].callback_data);
+  await say('/start pc');
+  for (const index of [2, 3]) assert.equal(buttons(sent('sendMessage')[index])[0].url, `${releases}/download/Luna-Setup-1.0.1.exe`);
+  assert.deepEqual(await call('getPcApp'), { url: `${releases}/download/Luna-Setup-1.0.1.exe` });
+  assert.deepEqual(asked, Array(2).fill(`${releases}/download/latest.yml`), 'the link is remembered');
+});
+
 test('bot playlist card: listen, background link, M3U, sync; foreign playlists are hidden', async () => {
   const { id } = await call('importPlaylist', { url: PLAYLIST_URL });
   await press(`playlist:${id}`);
@@ -473,7 +490,7 @@ test('setup stores the configuration and the menu button', async () => {
 test('every REST request of the Mini App has a deployed endpoint', async () => {
   const endpoints = new Set((await readdir('tgcloud/endpoints')).map(file => file.replace('.js', '')));
   const requests = [
-    ['/api/me'], ['/api/playlists'], ['/api/playlists', 'POST'], ['/api/playlists/p1'], ['/api/playlists/p1', 'PATCH'], ['/api/playlists/p1', 'DELETE'],
+    ['/api/me'], ['/api/pc-app'], ['/api/playlists'], ['/api/playlists', 'POST'], ['/api/playlists/p1'], ['/api/playlists/p1', 'PATCH'], ['/api/playlists/p1', 'DELETE'],
     ['/api/playlists/p1/sync', 'POST'], ['/api/playlists/p1/tracks', 'POST'], ['/api/playlists/p1/tracks/i1', 'DELETE'], ['/api/history'], ['/api/history', 'POST'],
     ['/api/favorites'], ['/api/favorites/v1', 'POST'], ['/api/favorites/v1', 'DELETE'], ['/api/recommendations/my-vibe', 'POST'], ['/api/tracks/v1/signal', 'POST'],
     ['/api/youtube/search?q=%D1%96'], ['/api/youtube/preview', 'POST'], ['/api/youtube/import', 'POST'],
