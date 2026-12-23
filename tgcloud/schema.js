@@ -78,6 +78,9 @@ export const playbackHistory = table('playback_history', {
   userId: integer('user_id').notNull(),
   videoId: text('video_id').notNull(),
   playedAt: integer('played_at').notNull(),
+  heard: integer('heard'), // seconds really played; null: not known
+  duration: integer('duration'), // of the track, in seconds
+  source: text('source'), // 'vibe' when My Vibe chose the track
 }, t => ({
   playedIdx: index('idx_history_played').on(t.userId, t.playedAt),
 }));
@@ -103,6 +106,8 @@ export const youtubeMetadata = table('youtube_metadata', {
   channelId: text('channel_id'),
   thumbnailUrl: text('thumbnail_url'),
   duration: text('duration'),
+  genres: json('genres'), // YouTube's topics, e.g. ["Hip_hop_music"]
+  views: integer('views'),
   status: text('status').notNull().default('FRESH'), // 'FRESH' | 'STALE' | 'EXPIRED' | 'UNAVAILABLE'
   refreshedAt: integer('refreshed_at'),
   retryAt: integer('retry_at'),

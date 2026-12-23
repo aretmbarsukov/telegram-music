@@ -156,6 +156,9 @@ export const getSimilarIds = async videoId => (await listVideoIds(`RD${videoId}`
  */
 export const getPopularIds = channelId => listVideoIds(`UULP${channelId.slice(2)}`);
 
+/** The 50 latest videos of a channel without Shorts and streams, also undocumented. */
+export const getLatestIds = channelId => listVideoIds(`UULF${channelId.slice(2)}`);
+
 /** Regional music chart. Costs 1 quota unit, so it backs the cold start of My Vibe. */
 export async function getTrendingMusic(regionCode) {
   const result = await request('videos', { part: 'snippet,contentDetails,status,statistics,topicDetails', chart: 'mostPopular', videoCategoryId: '10', regionCode, maxResults: '50' });
@@ -191,8 +194,11 @@ export function isPlayable(video, { minSeconds, maxSeconds }) {
   return seconds >= minSeconds && seconds <= maxSeconds;
 }
 
-/** Music by its category, or by a title like "Artist - Song": some artists file their songs under other categories. */
-export const looksLikeMusic = ({ categoryId, title }) => !categoryId || categoryId === '10' || /\s[-–—]\s/.test(title);
+/** "Artist - Song" */
+export const hasSongTitle = ({ title }) => /\s[-–—]\s/.test(title);
+
+/** Music by its category or by its title: some artists file their songs under other categories. */
+export const looksLikeMusic = video => !video.categoryId || video.categoryId === '10' || hasSongTitle(video);
 
 export const NON_MUSIC_TITLE = /\b(?:podcasts?|reviews?|reactions?|interviews?|commentary|tutorials?|analysis|explained|documentar(?:y|ies)|movies?|films?|livestreams?|live\s+streams?|radio|full\s+albums?|compilations?|top\s+\d+)\b|(?:подкаст|обзор|реакци|интервью|стрим|эфир|разбор|документал|фильм|огляд|реакці|інтерв['’]ю|стрім|ефір|розбір|документал|фільм|критик|émission|critique|en\s+direct)/iu;
 

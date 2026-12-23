@@ -16,16 +16,19 @@ const SONGS = { uk: ['Світанок і ми', 'Дорога додому', '�
 const songs = NAMES.flatMap((name, artist) => SONGS[artist < 4 ? 'uk' : artist < 8 ? 'ru' : 'en'].map((song, index) =>
   [`song${String(artist).padStart(3, '0')}000${index}`, `${name} - ${song}`, name, `PT3M${10 + index}S`]));
 const everything = [...catalog, ...songs];
+const GENRES = ['Pop_music', 'Rock_music', 'Hip_hop_music'];
 const channelIdOf = title => `UC${title.replace(/\s/g, '')}`;
-const video = ([id, title, channelTitle, duration]) => ({
+const video = ([id, title, channelTitle, duration, views = 10_000 * (1 + (Number(id.slice(4, 7)) || 0) ** 3)]) => ({
   id,
   snippet: { title, channelTitle, channelId: channelIdOf(channelTitle), liveBroadcastContent: 'none' },
   contentDetails: { duration },
   status: { embeddable: true, privacyStatus: 'public' },
-  statistics: { viewCount: String(10_000 * (1 + (Number(id.slice(4, 7)) || 0) ** 3)) },
+  statistics: { viewCount: String(views) },
+  ...(id.startsWith('song') ? { topicDetails: { topicCategories: ['Music', GENRES[Number(id.slice(4, 7)) % 3]].map(name => `https://en.wikipedia.org/wiki/${name}`) } } : {}),
 });
 
 export function createFakeYouTube() {
+  const extra = [];
   const fake = {
     calls: [],
     fail: null, // { status, reason } makes every request fail
@@ -35,6 +38,11 @@ export function createFakeYouTube() {
       return Array.from({ length: 48 }, (_, index) => songs[(start + 1 + index) % songs.length][0]);
     },
     playlist: ['60ItHLz5WEA', '9bZkp7q19f0', 'kJQP7kiw5Fk'],
+    /** One more video for a test; returns its id. */
+    addSong(id, title, channel, views) {
+      extra.push([id, title, channel, 'PT3M20S', views]);
+      return id;
+    },
     async fetch(raw) {
       const url = new URL(raw);
       const path = url.pathname.split('/').at(-1);
@@ -46,8 +54,9 @@ export function createFakeYouTube() {
           return respond(200, { items: [{ id: params.get('id'), snippet: { title: 'Luna demo playlist' }, contentDetails: { itemCount: fake.playlist.length }, status: { privacyStatus: 'public' } }] });
         case 'playlistItems': {
           const listId = params.get('playlistId');
-          if (listId.startsWith('UULP')) { // the popular videos of a channel
-            const found = songs.filter(([, , channel]) => channelIdOf(channel) === `UC${listId.slice(4)}`);
+          if (/^UUL[PF]/.test(listId)) { // the popular and the latest videos of a channel
+            const found = [...songs, ...extra].filter(([, , channel]) => channelIdOf(channel) === `UC${listId.slice(4)}`);
+            if (listId.startsWith('UULF')) found.reverse();
             if (!found.length) return respond(404, { error: { errors: [{ reason: 'playlistNotFound' }] } });
             return respond(200, { items: found.map(([videoId]) => ({ contentDetails: { videoId } })) });
           }
@@ -64,7 +73,7 @@ export function createFakeYouTube() {
         }
         case 'videos': {
           const ids = params.get('id')?.split(',');
-          return respond(200, { items: (ids ? everything : catalog).filter(entry => !ids || ids.includes(entry[0])).map(video) });
+          return respond(200, { items: (ids ? [...everything, ...extra] : catalog).filter(entry => !ids || ids.includes(entry[0])).map(video) });
         }
         case 'search':
           return respond(200, { items: (/[а-яіїєґ]/i.test(params.get('q')) ? songs.slice(0, 24) : [...catalog, ...songs.slice(24, 68)]).map(([videoId]) => ({ id: { videoId } })) });

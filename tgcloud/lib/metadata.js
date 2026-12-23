@@ -15,14 +15,16 @@ export async function saveMetadata(tracks, now = Date.now()) {
       channelId: available ? track.channelId ?? null : null,
       thumbnailUrl: available ? track.thumbnail ?? null : null,
       duration: available ? track.duration ?? null : null,
+      genres: available ? track.genres ?? null : null,
+      views: available ? track.views ?? null : null,
       status: available ? 'FRESH' : 'UNAVAILABLE',
       refreshedAt: now,
       retryAt: null,
       lastErrorCode: null,
     };
   });
-  // Playlist pages carry neither duration nor, sometimes, the channel id: keep
-  // the values an earlier videos.list call stored.
+  // Playlist pages carry no duration, genres or views nor, sometimes, the channel
+  // id: keep the values an earlier videos.list call stored.
   const keep = column => sql.raw(`CASE WHEN excluded.status = 'UNAVAILABLE' THEN NULL ELSE coalesce(excluded.${column}, youtube_metadata.${column}) END`);
   for (const batch of chunks(rows, 50)) {
     await db.insert(youtubeMetadata).values(batch).onConflictDoUpdate({
@@ -33,6 +35,8 @@ export async function saveMetadata(tracks, now = Date.now()) {
         thumbnailUrl: sql.raw('excluded.thumbnail_url'),
         channelId: keep('channel_id'),
         duration: keep('duration'),
+        genres: keep('genres'),
+        views: keep('views'),
         status: sql.raw('excluded.status'),
         refreshedAt: now,
         retryAt: null,
@@ -55,7 +59,7 @@ export async function markMetadataFailed(videoIds, errorCode, now = Date.now()) 
     const stale = rows.filter(row => !expired.includes(row.videoId)).map(row => row.videoId);
     if (expired.length) {
       await db.update(youtubeMetadata)
-        .set({ title: null, channelTitle: null, thumbnailUrl: null, duration: null, status: 'EXPIRED', retryAt: null, lastErrorCode: errorCode })
+        .set({ title: null, channelTitle: null, thumbnailUrl: null, duration: null, genres: null, views: null, status: 'EXPIRED', retryAt: null, lastErrorCode: errorCode })
         .where(inArray(youtubeMetadata.videoId, expired)).run();
     }
     if (stale.length) {

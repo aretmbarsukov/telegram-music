@@ -70,15 +70,23 @@ function languageShares(tracks) {
   return { uk: uk + (clear ? cyrillic * uk / clear : cyrillic), ru: ru + (clear ? cyrillic * ru / clear : cyrillic), cyrillic: uk + ru + cyrillic, latin, other };
 }
 
+/** "- Topic" channels have no lists of popular and latest videos. */
+const hasLists = channel => Boolean(channel) && !/- topic$/i.test(channel);
+const isNamedAfter = (channel, key) => splitNames(cleanChannelName(channel)).some(part => nameKey(part) === key);
+
 /** The channel with most of an artist's loved songs: the artist's own one, or a label's with two of them. */
 function homeChannel(key, channels) {
-  const own = ({ name }) => splitNames(cleanChannelName(name)).some(part => nameKey(part) === key);
+  const own = ({ name }) => isNamedAfter(name, key);
   return [...channels.values()].filter(channel => own(channel) || channel.count >= 2)
     .sort((a, b) => own(b) - own(a) || b.count - a.count)[0]?.id ?? null;
 }
 
+/** The own channel of an artist among the channels of some candidates, or null. */
+export const findChannel = (artist, candidates) =>
+  candidates.find(({ artist: channel, channelId }) => channelId && hasLists(channel) && isNamedAfter(channel, artist.key))?.channelId ?? null;
+
 /**
- * tracks: one entry per video, see loadTasteTracks in lib/my-vibe.js
+ * tracks: one entry per video, see loadTasteTracks in lib/listener.js
  * chosen: the artists the listener named, see describeArtists in lib/artists.js
  * locale: the language of the listener's Telegram, for when the tracks do not tell
  */
@@ -96,8 +104,7 @@ export function buildPreferenceProfile(tracks, { chosen = [], locale = null } = 
       const artist = artists.get(key) ?? { key, label: name, weight: 0 };
       artist.weight += weight * (index ? FEATURED_SHARE : 1);
       artists.set(key, artist);
-      // "- Topic" channels have no list of popular videos.
-      if (weight > 0 && track.channelId && track.channel && !/- topic$/i.test(track.channel)) {
+      if (weight > 0 && track.channelId && hasLists(track.channel)) {
         const ofArtist = channels.get(key) ?? channels.set(key, new Map()).get(key);
         const channel = ofArtist.get(track.channelId) ?? ofArtist.set(track.channelId, { id: track.channelId, name: track.channel, count: 0 }).get(track.channelId);
         channel.count++;
@@ -171,6 +178,8 @@ export function artistSeed(name, weight = 1) {
 
 /** The most viewed songs of an artist's channel: 2 quota units against 101 for a search. */
 export const popularSeed = ({ channelId }, weight = 1) => ({ sourceKey: `popular:${channelId}`, kind: 'popular', channelId, weight });
+/** The latest ones, so the new songs of the favourite artists come by themselves. */
+export const latestSeed = ({ channelId }) => ({ sourceKey: `latest:${channelId}`, kind: 'latest', channelId, weight: 1 });
 
 /** Broad searches for when nothing personal is left, so My Vibe never runs dry. */
 const CURATED_QUERIES = {

@@ -147,6 +147,19 @@ test('search filters non-music and marks playlists that have the track', async (
   assert.deepEqual(tracks.find(track => track.videoId === '60ItHLz5WEA').playlistIds, [playlistId]);
 });
 
+test('the history keeps how long each track was heard', async () => {
+  const { id } = await call('addHistory', { videoId: '60ItHLz5WEA', source: 'vibe' });
+  await call('addHistory', { videoId: '9bZkp7q19f0', source: 'elsewhere' });
+  const rows = async () => (await db.select().from(schema.playbackHistory).all()).map(({ videoId, heard, duration, source }) => [videoId, heard, duration, source]);
+  assert.deepEqual(await rows(), [['60ItHLz5WEA', null, null, 'vibe'], ['9bZkp7q19f0', null, null, null]]);
+  await call('setPlayTime', { id, heard: 106.4, duration: 212.3 });
+  await call('setPlayTime', { id, heard: 3, duration: 212 }, other);
+  assert.deepEqual((await rows())[0], ['60ItHLz5WEA', 106, 212, 'vibe'], 'only the listener changes it');
+  for (const input of [{ heard: -1, duration: 212 }, { heard: 'x', duration: 212 }, { heard: 5, duration: 0 }]) {
+    await assert.rejects(call('setPlayTime', { id, ...input }), /Invalid play time/);
+  }
+});
+
 test('rate limits and the daily quota stop requests to YouTube', async () => {
   for (let index = 0; index < 10; index++) await call('searchTracks', { query: 'music' });
   await assert.rejects(call('searchTracks', { query: 'music' }), error => error.parameters.code === 'RATE_LIMITED');
@@ -159,11 +172,17 @@ test('rate limits and the daily quota stop requests to YouTube', async () => {
 });
 
 const love = async videoId => {
+  cache.clear(); // The rate limit is per minute.
   await call('previewLink', { url: `https://youtu.be/${videoId}` });
   await call('setFavorite', { videoId, liked: true });
 };
 const ids = page => page.tracks.map(track => track.videoId);
-/** Plays My Vibe like the Mini App does: one track, a signal, the next page. */
+/** Plays a track like the Mini App does: a row in the history, then how much of it was heard. */
+async function play(videoId, share, source = 'vibe') {
+  const { id } = await call('addHistory', { videoId, source });
+  await call('setPlayTime', { id, heard: 200 * share, duration: 200 });
+}
+/** Listens to My Vibe: one track, how it went, the next page. */
 async function listen(count, { react = () => 'finish', ...input } = {}) {
   const session = [];
   const tracks = [];
@@ -172,13 +191,18 @@ async function listen(count, { react = () => 'finish', ...input } = {}) {
     cache.clear();
     const [track] = (await call('getMyVibe', { ...input, session: session.slice(-50) })).tracks;
     assert.ok(track, `the stream stopped after ${index} tracks`);
-    await call('addHistory', { videoId: track.videoId });
-    await call('addSignal', { videoId: track.videoId, signal: react(track) });
+    await play(track.videoId, { finish: 1, skip: 0.02 }[react(track)]);
     session.push(track.videoId);
     tracks.push(track);
   }
   return tracks;
 }
+const isLatin = track => !/[а-яіїєґ]/i.test(track.title);
+/** Chance without surprises. */
+const steady = t => {
+  let value = 1;
+  t.mock.method(Math, 'random', () => (value = value * 16_807 % 2_147_483_647) / 2_147_483_647);
+};
 
 test('My Vibe streams without repeats, spaces artists and mixes in loved tracks', async () => {
   for (const id of ['60ItHLz5WEA', '9bZkp7q19f0', 'kJQP7kiw5Fk', 'song0100000', 'song0200000']) await love(id);
@@ -252,6 +276,9 @@ test('My Vibe follows the settings: language, character, mood and a start track'
   const favorite = await page({ settings: { character: 'favorite' } });
   assert.deepEqual(ids(favorite).slice(0, 3).sort(), ['song0000000', 'song0100000', 'song0200000']);
   assert.ok(new Set(ids(favorite)).size === 10 && /вже прозвучало/.test(favorite.notice), 'new songs follow when the favourites are over');
+  await love('song0310000');
+  const popular = await page({ settings: { character: 'popular' } });
+  assert.ok(popular.tracks.slice(0, 5).filter(track => track.familiar).length <= 1, 'the hits of the world, not only of the library');
   const unfamiliar = await page({ settings: { character: 'unfamiliar' } });
   assert.ok(unfamiliar.tracks.length === 10 && !unfamiliar.tracks.some(track => track.familiar));
 
@@ -352,6 +379,20 @@ test('the popular songs of an artist come from the channel, a search is only the
   assert.ok(youtube.calls.filter(path => path === 'search').length <= 4);
 });
 
+test('the own channel of an artist is found among similar tracks, and it brings the latest songs too', async () => {
+  const elsewhere = youtube.addSong('song0200009', 'Night Ferry - Lights', 'Some Label');
+  const fresh = youtube.addSong('song0200008', 'Night Ferry - Fresh', 'Night Ferry', 20_000);
+  youtube.addSong('song0200007', 'Tickets: https://example.com', 'Night Ferry', 20_000);
+  youtube.similar = () => ['song0200000', 'song0210000'];
+  await love(elsewhere);
+  await call('getMyVibe');
+  for (let round = 0; round < local.queue.length; round++) await task('buildTaste', local.queue[round].input);
+  const rows = await db.select().from(schema.recommendationSeeds).all();
+  const songsOf = key => rows.find(row => row.sourceKey === key)?.candidates.map(song => song.youtubeVideoId);
+  assert.deepEqual(songsOf('popular:UCNightFerry'), ['song0200000', 'song0200001', 'song0200002']);
+  assert.deepEqual(songsOf('latest:UCNightFerry'), [fresh, 'song0200002', 'song0200001', 'song0200000'], 'a new song has few views yet');
+});
+
 test('the taste map is built from cheap lookups when the searches of the day are used up', async () => {
   await kv.set(`youtube-quota:${new Date().toISOString().slice(0, 10)}`, 6_000);
   await call('setVibeArtists', { artists: ['Neon Harbor', 'Nobody Knows'] });
@@ -406,6 +447,7 @@ test('titles tell the artists, the song and the language', async () => {
   assert.deepEqual(artistKeys({ title: 'MACAN, ALBLAK 52 - FLAGMAN', channel: 'GOLDEN SOUND' }), ['macan', 'alblak 52']);
   assert.deepEqual(artistKeys({ title: 'Guf feat. Баста - Только Сегодня (slowed + reverb)' }), ['guf', 'basta']);
   assert.deepEqual(artistKeys({ title: 'Гуф - Письмо домой' }), ['guf'], 'both spellings are one artist');
+  assert.deepEqual(artistKeys({ title: 'Max Korzh - Горы' }), artistKeys({ title: 'Макс Корж - Малиновый закат' }));
   assert.deepEqual(artistKeys({ title: '8. Jah Khalib - Колыбельная' }), ['jah khalib']);
   assert.deepEqual(artistKeys({ title: 'Топит', channel: 'ANNA ASTI - Topic' }), ['anna asti']);
   assert.deepEqual(...['Наталья Могилевская - Луна', 'Наталія Могилевська - Мадонна'].map(title => artistKeys({ title })));
@@ -492,6 +534,211 @@ test('My Vibe learns a taste map in the background, and a YouTube mix is not the
   assert.ok(!rows.some(row => ['similar:song0300000', 'similar:song0310000'].includes(row.sourceKey)), 'nothing is looked up for the mix');
   const page = await call('getMyVibe', { limit: 10 });
   assert.ok(!page.tracks.some(track => track.familiar && track.videoId.startsWith('song03')));
+});
+
+test('the genre and the views of what was played are known, also of what was played before they were kept', async () => {
+  const known = async () => {
+    const rows = await db.select().from(schema.youtubeMetadata).all();
+    return rows.filter(row => row.videoId.startsWith('song')).every(row => row.genres?.length === 1 && row.views > 0);
+  };
+  await love('song0200000');
+  for (const { videoId } of (await call('getMyVibe', { limit: 10 })).tracks) await play(videoId, 1);
+  assert.equal(await known(), true);
+  await play('gone0000000', 1);
+  await db.insert(schema.youtubeMetadata).values({ videoId: 'gone0000000', title: 'Gone' }).run();
+  await db.update(schema.youtubeMetadata).set({ genres: null, views: null }).run();
+  for (let round = 0; round < local.queue.length; round++) await task('buildTaste', local.queue[round].input);
+  assert.equal(await known(), true);
+  const gone = await db.select().from(schema.youtubeMetadata).where(eq(schema.youtubeMetadata.videoId, 'gone0000000')).get();
+  assert.equal(gone.status, 'UNAVAILABLE', 'a deleted video is not asked for again');
+});
+
+test('My Vibe turns to what gets heard and away from what gets skipped, within one run', async t => {
+  steady(t);
+  for (const id of ['song0000000', 'song0010000', 'song0200000', 'song0210000']) await love(id);
+  const latinShare = async welcome => {
+    await db.delete(schema.playbackHistory).run();
+    const tracks = await listen(20, { react: track => (isLatin(track) === welcome ? 'finish' : 'skip') });
+    return tracks.slice(5).filter(isLatin).length;
+  };
+  const [welcome, unwelcome] = [await latinShare(true), await latinShare(false)];
+  assert.ok(welcome >= unwelcome + 5, `${welcome} against ${unwelcome} of 15`);
+});
+
+test('My Vibe knows what the listener wants to hear at which hour', async t => {
+  steady(t);
+  const at = (day, hour) => t.mock.timers.setTime(Date.UTC(2026, 11, day, hour));
+  t.mock.timers.enable({ apis: ['Date'], now: Date.UTC(2026, 11, 1) });
+  const latin = ['song0200000', 'song0220000', 'song0240000'];
+  const cyrillic = ['song0000000', 'song0020000', 'song0040000'];
+  for (const id of [latin[0], cyrillic[0]]) await love(id);
+  for (const day of [7, 8, 9, 10]) {
+    for (const [hour, welcome, other] of [[8, latin, cyrillic], [20, cyrillic, latin]]) {
+      at(day, hour);
+      for (const id of welcome) await play(id, 1);
+      for (const id of other) await play(id, 0.02);
+    }
+  }
+  const tracksAt = async hour => {
+    at(11, hour);
+    return (await call('getMyVibe', { limit: 10 })).tracks;
+  };
+  const [morning, evening] = [await tracksAt(8), await tracksAt(20)];
+  const [latinThen, latinLater] = [morning, evening].map(tracks => tracks.filter(isLatin).length);
+  assert.ok(latinThen >= latinLater + 3, `${latinThen} in the morning, ${latinLater} in the evening`);
+  // 8 and 20 o'clock UTC are 10 and 22 in Kyiv.
+  const reasons = tracks => new Set(tracks.map(track => track.reason));
+  assert.ok(reasons(morning).has('Ти любиш таке вранці') && reasons(evening).has('Ти любиш таке ввечері'), [...reasons(morning), ...reasons(evening)].join());
+});
+
+test('the plays tell how each track went', async t => {
+  const { loadPlays } = await import('./tgcloud/lib/listener.js');
+  const [MINUTE, DAY] = [60_000, 86_400_000];
+  const now = Date.UTC(2026, 11, 23, 20);
+  t.mock.timers.enable({ apis: ['Date'], now: now - 400 * DAY });
+  await call('previewLink', { url: 'https://youtu.be/song0200000' });
+  await call('previewLink', { url: 'https://youtu.be/song0210000' });
+  const [first, second] = ['song0200000', 'song0210000'];
+  const plays = async (rows, { likedAt = null, savedAt = null, disliked = false, playing } = {}) => {
+    await db.delete(schema.playbackHistory).run();
+    const values = rows.map(([minutesAgo, videoId, extra], index) => ({ id: `h${index}`, userId: mira.id, videoId, playedAt: Math.round(now - minutesAgo * MINUTE), ...extra }));
+    for (let index = 0; index < values.length; index += 100) await db.insert(schema.playbackHistory).values(values.slice(index, index + 100)).run();
+    return loadPlays(mira.id, [{ videoId: first, likedAt: likedAt && now - likedAt * MINUTE, savedAt: savedAt && now - savedAt * MINUTE, disliked }], { playing, now });
+  };
+  const outcomes = async (...args) => (await plays(...args)).map(play => play.outcome);
+  const heard = seconds => ({ heard: seconds, duration: 200, source: 'vibe' });
+
+  assert.deepEqual(await outcomes([[30, first, heard(200)], [20, second, heard(50)], [10, first, heard(0)]]), [1, -0.5, -1]);
+  // The songs last 190 seconds. Older plays only tell when the next one started.
+  assert.deepEqual(await outcomes([[90, first], [90 - 47.5 / 60, second], [80, first], [10, second]]), [-0.5, 1, null, null]);
+  assert.deepEqual(await outcomes([[30, first, heard(20)], [20, second, heard(200)]], { likedAt: 29 }), [2, 1], 'liked and gone on is liked');
+  assert.deepEqual(await outcomes([[30, first, heard(200)]], { disliked: true }), [-2]);
+  assert.deepEqual(await outcomes([[30, first, { heard: 20, duration: 200 }], [20, second, { heard: 200, duration: 200 }]]), [null, 1], 'a skip in the library is a search for another song');
+
+  // What comes next is needed if the track going on gets skipped, until half of it was heard.
+  assert.deepEqual(await outcomes([[1, first, { source: 'vibe' }]], { playing: first }), [-1]);
+  assert.deepEqual(await outcomes([[1, first, heard(100)]], { playing: first }), [1]);
+  assert.deepEqual(await outcomes([[5, first, heard(200)]], { playing: second }), [1, -1], 'its row may come a moment later');
+
+  const own = async (...args) => (await plays(...args)).map(play => play.own);
+  assert.deepEqual(await own([[30, first, heard(9)], [10, first, heard(9)], [5, second, heard(9)]], { likedAt: 20 }), [false, true, false]);
+  assert.deepEqual(await own([[30, first, { heard: 9, duration: 200 }]], { savedAt: 90 }), [null], 'played from the library');
+  const current = (await plays([[200, first, heard(9)], [70, first, heard(9)], [30, second, heard(9)]])).map(play => play.current);
+  assert.deepEqual(current, [false, true, true], 'a long pause ends a run');
+  const year = 365 * 24 * 60;
+  assert.equal((await plays([[year + 9 * 24 * 60, first], ...Array.from({ length: 1000 }, () => [5, second])])).length, 1001, 'the same weeks of last year');
+  assert.equal((await plays([[year / 2, first], ...Array.from({ length: 1000 }, () => [5, second])])).length, 1000);
+});
+
+test('loved tracks whose similar songs get skipped lead the stream less, those with heard ones more', async t => {
+  steady(t);
+  t.mock.timers.enable({ apis: ['Date'], now: Date.UTC(2026, 11, 7, 9) });
+  // Two directions in one language: YouTube plays the artists 8 to 19 after each other, and 20 to 31.
+  const groupOf = videoId => (Number(videoId.slice(4, 7)) < 20 ? 8 : 20);
+  youtube.similar = videoId => Array.from({ length: 36 }, (_, index) => `song${String(groupOf(videoId) + index % 12).padStart(3, '0')}000${Math.floor(index / 12)}`);
+  for (const id of ['song0080000', 'song0200000']) await love(id);
+  await call('getMyVibe');
+  const build = async () => { for (let round = 0; round < local.queue.length; round++) await task('buildTaste', local.queue[round].input); };
+  await build();
+  await listen(8, { react: track => (groupOf(track.videoId) === 20 ? 'finish' : 'skip') });
+  t.mock.timers.tick(30 * 3_600_000);
+  cache.clear();
+  local.queue.length = 0;
+  await call('getMyVibe');
+  await build();
+  const next = ids(await call('getMyVibe', { limit: 5, settings: { character: 'unfamiliar' } }));
+  assert.ok(next.filter(videoId => groupOf(videoId) === 20).length >= 4, next.join());
+});
+
+test('saved songs come as often as the listener wants them', async t => {
+  steady(t);
+  for (let artist = 8; artist < 32; artist++) await love(`song${String(artist).padStart(3, '0')}0000`);
+  const ownSongs = async react => {
+    await db.delete(schema.playbackHistory).run();
+    return (await listen(30, { react })).slice(10).filter(track => track.familiar).length;
+  };
+  const skipped = await ownSongs(track => (track.familiar ? 'skip' : 'finish'));
+  const heard = await ownSongs(track => (track.familiar ? 'finish' : 'skip'));
+  assert.ok(heard >= 7 && skipped <= 3 && skipped >= 1, `${heard} against ${skipped} of 20`);
+});
+
+test('among the saved songs, those of the genre that goes well now come first', async t => {
+  steady(t);
+  // Of the made-up artists in English, 10, 13, 16... play rock and 9, 12, 15... pop.
+  for (const artist of ['09', 10, 12, 13, 15, 16, 18, 19]) await love(`song0${artist}0000`);
+  for (const [rock, pop] of [[22, 21], [25, 24], [28, 27]]) {
+    for (const [artist, share] of [[rock, 1], [pop, 0]]) {
+      await call('previewLink', { url: `https://youtu.be/song0${artist}0000` });
+      await play(`song0${artist}0000`, share);
+    }
+  }
+  const page = await call('getMyVibe', { limit: 4, settings: { character: 'favorite' } });
+  assert.deepEqual(page.tracks.map(track => Number(track.videoId.slice(4, 7)) % 3), [1, 1, 1, 1], ids(page).join());
+});
+
+test('New Year songs play around the New Year only', async t => {
+  const { isHolidaySong } = await import('./tgcloud/lib/songs.js');
+  const holiday = ['Дискотека Авария - Новогодняя', 'Mariah Carey - All I Want for Christmas Is You', 'Щедрик', 'Wham! - Last Christmas', 'Винник - З Новим роком', 'Ёлочка гори', 'Jingle Bells'];
+  assert.deepEqual(holiday.filter(title => !isHolidaySong(title)), []);
+  const usual = ['Santa Lucia', 'Скриптонит - Положение', 'Баста - Урбан', 'Новый день', 'Белый снег', 'Океан Ельзи - Холодно', 'Santana - Maria Maria'];
+  assert.deepEqual(usual.filter(isHolidaySong), []);
+
+  steady(t);
+  t.mock.timers.enable({ apis: ['Date'], now: Date.UTC(2026, 6, 15, 18) });
+  for (const id of ['song0200000', 'song0210000']) await love(id);
+  const carol = youtube.addSong('song0220009', 'Carolers - Last Christmas', 'Carolers');
+  youtube.similar = () => [carol, 'song0230000', 'song0240000', 'song0250000', 'song0260000', 'song0270000'];
+  const hasCarol = async input => ids(await call('getMyVibe', { limit: 10, ...input })).includes(carol);
+  assert.equal(await hasCarol(), false);
+  assert.equal(await hasCarol({ settings: { mood: 'happy' } }), false);
+  assert.equal(await hasCarol({ trackId: 'song0200000' }), true, 'whoever starts from a track wants what is like it');
+  t.mock.timers.setTime(Date.UTC(2026, 11, 28, 18));
+  cache.clear();
+  assert.equal(await hasCarol(), true);
+});
+
+test('a play tells how well a track went: by the heart and by how long it was heard', async () => {
+  const { outcomeOf } = await import('./tgcloud/lib/listening.js');
+  const plays = [{ liked: true, share: 0.1 }, { share: 1 }, { share: 0.8 }, { share: 0.5 }, { share: 0 }, { disliked: true, share: 1 }, { share: null }];
+  assert.deepEqual(plays.map(outcomeOf), [2, 1, 1, 0, -1, -2, null]);
+});
+
+test('what went well lately, at this hour, on such days and in this run decides what fits now', async () => {
+  const { describeTrack, learn } = await import('./tgcloud/lib/listening.js');
+  const HOUR = 3_600_000;
+  const wednesday = Date.UTC(2026, 11, 23, 21);
+  const song = (artist, genre) => describeTrack({ title: `${artist} - Song`, genres: [genre] });
+  const rap = song('Rapper', 'Hip_hop_music');
+  const rock = song('Rocker', 'Rock_music');
+  /** Which of two songs nobody heard yet fits better, by the plays: [hours before `now`, features, outcome, in this run]. */
+  const best = (plays, now = wednesday) => {
+    const model = learn(plays.map(([ago, features, outcome, current = false]) => ({ at: wednesday - ago * HOUR, features, outcome, current })), now);
+    const value = features => Object.values(model.effect(features)).reduce((sum, effect) => sum + effect, 0);
+    return value(song('New', 'Hip_hop_music')) > value(song('New', 'Rock_music')) ? 'rap' : 'rock';
+  };
+  const days = [1, 2, 3, 6];
+  assert.equal(best(days.flatMap(day => [[24 * day, rap, 1], [24 * day, rock, -1]])), 'rap');
+  assert.equal(best([...days.flatMap(day => [[24 * day, rap, -1], [24 * day, rock, 1]]), ...days.flatMap(day => [[24 * day + 5_000, rap, 1], [24 * day + 5_000, rock, -1]])]), 'rock', 'the last weeks count more than last spring');
+
+  const byHour = days.flatMap(day => [[24 * day, rap, 1], [24 * day, rock, -1], [24 * day + 12, rap, -1], [24 * day + 12, rock, 1]]);
+  assert.deepEqual([best(byHour), best(byHour, wednesday + 12 * HOUR)], ['rap', 'rock'], 'rap in the evening, rock in the morning');
+  const weekend = [3, 4, 10, 11].flatMap(day => [[24 * day, rap, -1], [24 * day, rock, 1]]);
+  const workdays = [1, 2, 5, 6].flatMap(day => [[24 * day, rap, 1], [24 * day, rock, -1]]);
+  assert.deepEqual([best([...weekend, ...workdays]), best([...weekend, ...workdays], wednesday + 3 * 24 * HOUR)], ['rap', 'rock'], 'rap on workdays, rock at the weekend');
+  assert.equal(best([...days.flatMap(day => [[24 * day, rap, 1], [24 * day, rock, -1]]), [0.2, rap, -1, true], [0.15, rap, -1, true], [0.1, rock, 1, true], [0.05, rap, -1, true]]), 'rock', 'not today');
+
+  // The type of a song also is its language, how known it is and whether it is a remix, a slowed or a live version.
+  const liked = (track, plays) => {
+    const model = learn(plays.map(([played, outcome], index) => ({ at: wednesday - (index + 1) * 24 * HOUR, features: describeTrack(played), outcome, current: false })), wednesday);
+    return Object.values(model.effect(describeTrack(track))).reduce((sum, effect) => sum + effect, 0) > 0;
+  };
+  const titled = (title, views) => ({ title, views });
+  const byLanguage = ['Їжак - Перша', 'Рысь - Ночь', 'Fox - First', 'Єнот - Друга', 'Рыба - День', 'Wolf - Second'].map(title => [titled(title), /[a-z]/i.test(title) ? 1 : -1]);
+  assert.deepEqual([liked(titled('Кот - Дорога'), byLanguage), liked(titled('Bear - Third'), byLanguage)], [false, true], 'a title in plain Cyrillic letters');
+  const byVersion = ['Fox - First', 'Wolf - Second (slowed)', 'Bear - Third', 'Lynx - Fourth (slowed + reverb)'].map(title => [titled(title), title.includes('slowed') ? 1 : -1]);
+  assert.deepEqual([liked(titled('Owl - Fifth (Slowed)'), byVersion), liked(titled('Owl - Fifth'), byVersion)], [true, false]);
+  const byFame = [['Fox - First', 2e8], ['Wolf - Second', 4e5], ['Bear - Third', 9e8], ['Lynx - Fourth', 1e5]].map(([title, views]) => [titled(title, views), views < 1e6 ? 1 : -1]);
+  assert.deepEqual([liked(titled('Owl - Fifth', 7e5), byFame), liked(titled('Owl - Fifth', 5e8), byFame)], [true, false]);
 });
 
 test('metadata is refreshed from day 25 and dropped at day 30', async () => {
@@ -588,7 +835,7 @@ test('every REST request of the Mini App has a deployed endpoint', async () => {
   const endpoints = new Set((await readdir('tgcloud/endpoints')).map(file => file.replace('.js', '')));
   const requests = [
     ['/api/me'], ['/api/pc-app'], ['/api/playlists'], ['/api/playlists', 'POST'], ['/api/playlists/p1'], ['/api/playlists/p1', 'PATCH'], ['/api/playlists/p1', 'DELETE'],
-    ['/api/playlists/p1/sync', 'POST'], ['/api/playlists/p1/tracks', 'POST'], ['/api/playlists/p1/tracks/i1', 'DELETE'], ['/api/history'], ['/api/history', 'POST'],
+    ['/api/playlists/p1/sync', 'POST'], ['/api/playlists/p1/tracks', 'POST'], ['/api/playlists/p1/tracks/i1', 'DELETE'], ['/api/history'], ['/api/history', 'POST'], ['/api/history/h1', 'PATCH'],
     ['/api/favorites'], ['/api/favorites/v1', 'POST'], ['/api/favorites/v1', 'DELETE'], ['/api/recommendations/my-vibe', 'POST'], ['/api/recommendations/artists'], ['/api/recommendations/artists', 'PUT'], ['/api/tracks/v1/signal', 'POST'],
     ['/api/youtube/search?q=%D1%96'], ['/api/youtube/preview', 'POST'], ['/api/youtube/import', 'POST'],
   ];

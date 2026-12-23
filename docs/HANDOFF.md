@@ -1,5 +1,16 @@
 # Handoff — 2026-12-22
 
+## My Vibe learns from every play — 2026-12-23
+
+- Owner request: the best possible choice for the moment of listening: where people stay longer, which type they like, time of day and season.
+- His plays (400, of them 119 new tracks from My Vibe) showed what matters: of new songs by artists he loves he liked 51 %, of strangers' 12 %; without rap 16 %, with it 34 %. Saved songs in the stream were mostly skipped at once. After a like the next track is liked twice as often as after a quick skip.
+- The Mini App measures how long a track is really heard (`play-meter.js`; jumps do not count) and reports it at half of the track and when it ends: `PATCH /api/history/:id` = `setPlayTime`. `playback_history` has `heard`, `duration` and `source` ('vibe'), `youtube_metadata` has `genres` and `views`: nullable columns, so `migrate` comes before the full `push`. The signals `finish` and `skip` are not sent any more; old counters still count.
+- `lib/listening.js` gives every play an outcome from -2 (disliked) over -1 (skipped at once) and 1 (heard) to 2 (liked) and explains it by artist, genre, language, version, fame, "own or new" and the loved tracks it is similar to: what usually goes well (half-life 60 days), what goes well around this hour on such days (also the same weeks a year ago), and what goes well in this run. The sum moves the score of every candidate, how often own songs come (every 2nd to every 12th) and is rebuilt after every track, at half of a track and after a like.
+- Until half of a track was heard, the next tracks are chosen as if it gets skipped.
+- Artists the listener loves return after 8 tracks instead of 25. The taste map takes 24 artists (12 before), finds their own channels among similar tracks and adds their latest videos (`latest:<channel id>`, playlist `UULF…`, not documented by Google). A real check found songs, talk shows and adverts in that list, so it keeps only titles like "Artist - Song" from 10 thousand views on; `popular:` still needs 300 thousand. Songs for the New Year and Christmas play from 10 December to 14 January only.
+- Compared in a made-up world (invented artists, songs and 96 listeners whose reactions were set to match the owner's numbers), two days each: 44 % of the new tracks liked instead of 29 %, 32 % skipped at once instead of 48 %. This is a model, not proof for real people.
+- On the platform `Date.now()` stands still while code computes and moves on with requests, so a run cannot measure its own computing time. A build may take up to 40 short runs.
+
 ## Port to Telegram Serverless — 2026-12-22
 
 - Owner request: move the project to "tg serverless" (Telegram's own hosting, https://core.telegram.org/bots/serverless) and continue development there. Guide: `docs/TELEGRAM_SERVERLESS.md`.
@@ -30,6 +41,8 @@
 - `popular:<channel id>`: the 50 most viewed videos of a channel (playlist `UULP…`, not documented by Google, checked with 51 channels) for 2 quota units instead of 101 for a search. "- Topic" channels have none. An artist with under 5 songs found that way is still searched for, at most 4 per build. Songs filed outside the Music category count when the title reads "Artist - Song" (all of YAKTAK's are).
 - Skipping a liked or saved song is no longer a signal against it: the owner likes a track and moves on.
 - Songs that turn up in most lists of similar tracks count much less: the owner skipped all of them. The stored lists of everybody tell too: a song in at least half of them is held back for all (`loadCommon`; three songs were in all 73 lists). A song just skipped no longer leads to similar ones.
+- When the day's searches are used up, the taste map is still built from the cheap lookups and rebuilt after 6 hours.
+- Dry runs with real YouTube data for three made-up new listeners: 17 or 18 of 20 songs fitted (judged by reading the titles), against 8 to 13 in the first version. Live since the same day with the PC download of PR #21 (merge commit 7afcd56).
 
 ## My Vibe no longer plays in a circle — 2026-12-23
 
