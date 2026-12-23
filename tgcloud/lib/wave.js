@@ -54,25 +54,33 @@ const singular = word => word?.replace(/е$/u, 'й').replace(/і$/u, 'ий');
 /** The genre at least 40 % of the loved tracks share, or 'any'. */
 const mainGenre = genres => Object.keys(genres ?? {}).find(genre => genres[genre] >= 0.4 && NOUNS.en[genre]) ?? 'any';
 
+/** The mood an activity asks for, because few titles or tags name an activity. */
+const MOOD_OF = { wake: 'happy', road: 'energetic', work: 'calm', workout: 'energetic', sleep: 'calm' };
+
 /**
  * The searches behind the chosen activity, mood and language, in the
- * listener's own language: songs in general and songs of the listener's genre,
- * then, for when YouTube finds too little, one wish at a time and longer songs.
+ * listener's own language, always among all songs and in the listener's genre.
+ * Mood and activity are searched one after the other: a query with both finds
+ * next to nothing. Then, for when YouTube finds too little, longer songs.
  */
 export function topicTiers({ activity, mood, language }, profile, genres) {
   if (!activity && !mood && !language) return [];
   const spoken = language === 'uk' || language === 'ru' ? language : language ? 'en' : searchLanguage(profile);
   const words = WORDS[spoken];
-  const noun = genre => (language === 'instrumental' ? 'instrumental music' : NOUNS[spoken][genre]);
+  const genre = language === 'instrumental' ? 'any' : mainGenre(genres);
+  const noun = name => (language === 'instrumental' ? 'instrumental music' : NOUNS[spoken][name]);
   const seed = (parts, weight, short = true) => {
     const query = parts.filter(Boolean).join(' ');
     return { sourceKey: `mood:${short ? 'short:' : ''}${query}`, kind: 'topic', query, short, language: spoken, weight };
   };
-  const wishes = [words[mood], noun('any'), words[activity]];
-  const genre = mainGenre(genres);
-  const tiers = [[seed(wishes, 1), ...(genre === 'any' || language === 'instrumental' ? [] : [seed([singular(words[mood]), noun(genre), singular(words[activity])], 0.9)])]];
-  if (activity && mood) tiers.push([seed([words[mood], noun('any')], 0.8), seed([noun('any'), words[activity]], 0.8)]);
-  tiers.push([seed(wishes, 0.6, false)]);
+  const pair = (before, after, weight) => [
+    seed([words[before], noun('any'), words[after]], weight),
+    ...(genre === 'any' ? [] : [seed([singular(words[before]), noun(genre), singular(words[after])], 0.9 * weight)]),
+  ];
+  const tiers = mood && activity ? [pair(mood, null, 1), pair(null, activity, 0.8)]
+    : activity ? [pair(null, activity, 1), pair(MOOD_OF[activity], null, 0.7)]
+      : [pair(mood, null, 1)];
+  tiers.push([seed([words[mood ?? MOOD_OF[activity]], noun('any')], 0.6, false)]);
   return tiers;
 }
 
@@ -187,7 +195,8 @@ export function fitsLanguage(track, language, origin = null) {
 /** Every fourth track is one the listener already loves, the rest are discoveries. */
 const FAMILIAR_EVERY = 4;
 const ARTIST_GAP = 25;
-const TRACK_GAP = 100;
+/** Plays before a song may return: a loved one is welcome earlier than a discovery. */
+const TRACK_GAP = { familiar: 100, discovery: 300 };
 /** An artist played more often than this is not "unfamiliar" any more. */
 const KNOWN_ARTIST_PLAYS = 5;
 
@@ -242,6 +251,7 @@ export function buildPool({ candidates, seeds, tasteTracks, map = [], genres = n
   const taste = new Map(tasteTracks.map(track => [track.videoId, track]));
   const factors = sessionSeedWeights(candidates, new Set(session), taste);
   const seedByKey = new Map(seeds.map(seed => [seed.sourceKey, seed]));
+  const ownLanguage = searchLanguage(profile);
   const hasTopic = seeds.some(seed => seed.kind === 'topic');
   const owned = new Map();
   const dislikedSongs = new Set();
@@ -294,7 +304,8 @@ export function buildPool({ candidates, seeds, tasteTracks, map = [], genres = n
     entry.artists = artistKeys(track);
     entry.familiar = owned.has(key);
     if (dislikedSongs.has(key) || entry.taste?.disliked || entry.artists.some(artist => profile.blockedArtists.has(artist))) continue;
-    if (!fitsLanguage(track, settings.language, entry.origin)) continue;
+    // "Баста - Урбан" has no letter only Russian has: for a listener of mostly Russian songs it is one.
+    if (!fitsLanguage(track, settings.language, entry.origin ?? (ownLanguage === settings.language ? 'similar' : null))) continue;
     if (settings.character === 'favorite' && !entry.familiar) continue;
     if (settings.character === 'unfamiliar' && (entry.familiar || lastPlayed.has(key) || (plays.get(entry.artists[0]) ?? 0) > KNOWN_ARTIST_PLAYS)) continue;
 
@@ -325,63 +336,71 @@ export function buildPool({ candidates, seeds, tasteTracks, map = [], genres = n
 function recentPlays(pool, history, session) {
   const known = new Map(history.map(track => [track.videoId, { key: songKey(track), artists: artistKeys(track) }]));
   for (const { track, key, artists } of pool) known.set(track.videoId, { key, artists });
-  const videos = new Set([...[...session].reverse(), ...history.slice(0, TRACK_GAP).map(track => track.videoId)]);
+  const videos = new Set([...[...session].reverse(), ...history.slice(0, TRACK_GAP.discovery).map(track => track.videoId)]);
   return [...videos].map(id => known.get(id) ?? { key: id, artists: [] });
+}
+
+/** Whether a song was not played lately. `recent`: see recentPlays. */
+function freshness(recent) {
+  const heard = new Map();
+  recent.forEach(({ key }, index) => { if (!heard.has(key)) heard.set(key, index); });
+  return entry => !entry.skipped && (heard.get(entry.key) ?? Infinity) >= TRACK_GAP[entry.familiar ? 'familiar' : 'discovery'];
 }
 
 /** Artists that could play right now without repeating anything: is the pool rich enough? */
 export function freshArtists(pool, history, session) {
   const recent = recentPlays(pool, history, session);
-  const songs = new Set(recent.map(({ key }) => key));
+  const isFresh = freshness(recent);
   const artists = new Set(recent.slice(0, ARTIST_GAP).flatMap(play => play.artists));
-  return new Set(pool.filter(entry => !songs.has(entry.key) && !entry.skipped && !artists.has(entry.artists[0])).map(entry => entry.artists[0])).size;
+  return new Set(pool.filter(entry => isFresh(entry) && !artists.has(entry.artists[0])).map(entry => entry.artists[0])).size;
 }
 
 /**
- * The next `limit` tracks. The rules (no repeats, 25 tracks between two of the
- * same artist) are loosened step by step, so the stream never stops while the
- * pool has anything the listener did not dislike.
+ * Adds tracks to `picked` until there are `limit`. Only songs not played
+ * lately, at least five tracks after another one of the artist: when a pool has
+ * no more of them, the caller should look further rather than play in a circle.
+ * With `repeat` the pool is all there is, so the songs played longest ago return.
  */
-export function pickNext(pool, { history, session, settings, limit }) {
-  const recent = recentPlays(pool, history, session);
-  const inSession = new Set(recent.slice(0, new Set(session).size).map(({ key }) => key));
-  const heard = new Set(recent.map(({ key }) => key));
-  const picked = [];
-  const repeatGap = Math.min(10, pool.length - 1);
-  const levels = [
-    { gap: ARTIST_GAP, allows: entry => !heard.has(entry.key) && !entry.skipped },
-    { gap: 5, allows: entry => !heard.has(entry.key) && !entry.skipped },
-    { gap: 1, allows: entry => !inSession.has(entry.key) && !entry.skipped },
-    { gap: 0, allows: entry => !recent.slice(0, repeatGap).some(({ key }) => key === entry.key) },
-  ];
+export function pickNext(pool, { picked = [], history, session, settings, limit, repeat = false }) {
+  const recent = [...[...picked].reverse(), ...recentPlays(pool, history, session)];
+  const chosen = new Set(picked.map(entry => entry.key));
+  const isFresh = freshness(recent);
   // Three tracks in a row from one direction sound like one long song.
   const value = entry => entry.score - 0.35 * picked.slice(-3).filter(({ direction }) => direction && direction === entry.direction).length;
-  const best = entries => entries.reduce((top, entry) => (!top || value(entry) > value(top) ? entry : top), undefined);
+  const best = (entries, rate = value) => entries.reduce((top, entry) => (!top || rate(entry) > rate(top) ? entry : top), undefined);
+  const lastPlayed = entry => {
+    const index = recent.findIndex(({ key }) => key === entry.key);
+    return index < 0 ? recent.length : index;
+  };
 
+  picked = [...picked];
   while (picked.length < limit) {
     const wantFamiliar = !settings.character && (session.length + picked.length) % FAMILIAR_EVERY === FAMILIAR_EVERY - 1;
     let choice;
-    for (const { gap, allows } of levels) {
+    for (const gap of repeat ? [ARTIST_GAP, 5, 1, 0] : [ARTIST_GAP, 5]) {
       const near = new Set(recent.slice(0, gap).flatMap(({ artists }) => artists));
-      const fitting = pool.filter(entry => allows(entry) && !picked.includes(entry) && !entry.artists.some(artist => near.has(artist)));
+      const fitting = pool.filter(entry => isFresh(entry) && !chosen.has(entry.key) && !entry.artists.some(artist => near.has(artist)));
       choice = (settings.character ? undefined : best(fitting.filter(entry => entry.familiar === wantFamiliar))) ?? best(fitting);
       if (choice) break;
     }
+    if (!choice && repeat) choice = best(pool.filter(entry => !chosen.has(entry.key) && entry.key !== recent[0]?.key), lastPlayed);
     if (!choice) break;
     picked.push(choice);
-    heard.add(choice.key);
-    inSession.add(choice.key);
+    chosen.add(choice.key);
     recent.unshift(choice);
   }
-  return picked.map(({ track, reason, familiar }) => ({
-    videoId: track.videoId,
-    title: track.title,
-    channel: track.channel ?? null,
-    channelId: track.channelId ?? null,
-    thumbnail: track.thumbnail ?? null,
-    duration: track.duration ?? null,
-    availability: 'AVAILABLE',
-    familiar,
-    reason,
-  }));
+  return picked;
 }
+
+/** What the Mini App gets for a picked entry of the pool. */
+export const toTrack = ({ track, reason, familiar }) => ({
+  videoId: track.videoId,
+  title: track.title,
+  channel: track.channel ?? null,
+  channelId: track.channelId ?? null,
+  thumbnail: track.thumbnail ?? null,
+  duration: track.duration ?? null,
+  availability: 'AVAILABLE',
+  familiar,
+  reason,
+});

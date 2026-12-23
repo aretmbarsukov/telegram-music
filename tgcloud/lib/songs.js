@@ -78,7 +78,7 @@ const VERSIONS = {
 export const versionOf = title => Object.keys(VERSIONS).find(kind => VERSIONS[kind].test(title ?? '')) ?? null;
 
 /** What nobody expects in a stream of songs. */
-const NOT_A_SONG = /(?<!\p{L})(?:karaoke|караоке|минусовка|мінусовка|8d|(?:type|trap|free)\s*beats?|(?:минус|мінус|бит|біт)\s+для|(?:рэп|реп)\s+(?:минус|мінус|бит|біт)|loop(?:ed)?|\d+\s*(?:hours?|часа?|часов|годин[аи]?)|non-?stop|megamix|mixtape|playlist|сборник|збірка|teaser|trailer|тизер|трейлер|snippet|сниппет|сніпет|сериал|серіал|tutorial|behind the scenes|how to play|(?:best|top|greatest) (?:songs|hits)|greatest hits|лучшие песни|кращі пісні|(?:топ|top)[\s-]*\d+|мотивация|мотивація|в стиле|у стилі)(?!\p{L})/iu;
+const NOT_A_SONG = /(?<!\p{L})(?:karaoke|караоке|минусовка|мінусовка|8d|(?:type|trap|free)\s*beats?|(?:минус|мінус|бит|біт)\s+для|(?:рэп|реп)\s+(?:минус|мінус|бит|біт)|loop(?:ed)?|\d+\s*(?:hours?|часа?|часов|годин[аи]?)|non-?stop|megamix|mixtape|playlist|сборник|збірка|teaser|trailer|тизер|трейлер|snippet|сниппет|сніпет|сериал|серіал|tutorial|behind the scenes|how to play|(?:best|top|greatest) (?:songs|hits)|greatest hits|(?:лучши[ех]|популярны[ех]|найкращі|кращі|популярні)\s+(?:\p{L}+\s+){0,2}(?:пес[её]?н|пісн|хит|хіт)\p{L}*|(?:топ|top)[\s-]*\d+|мотивация|мотивація|в стиле|у стилі)(?!\p{L})/iu;
 export const isSong = title => !NOT_A_SONG.test(title ?? '');
 
 /** The language of a title, as far as its letters tell. */

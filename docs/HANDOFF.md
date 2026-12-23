@@ -15,9 +15,17 @@
 
 - Owner request: a convenient PC app with a mini-player on the taskbar that grows on hover and controls playback. It lives in `desktop/` (Electron, own package.json); see `desktop/README.md`.
 - The window loads the live Mini App page. `public/js/desktop-bridge.js` connects it to `window.lunaDesktop`: state for the mini-player, its commands, and the `Authorization: TMA` header (the format telegram-web-app.js uses).
-- Signing in needs both the changed `public/` and `tgcloud/lib/bot.js` (`/start pc_…`) on the live bot. Until they are deployed the app cannot connect.
+- Signing in needs both the changed `public/` and `tgcloud/lib/bot.js` (`/start pc_…`) on the live bot. Live since the same day (commit 2c063f8, `push` only).
 - `desktop/test/smoke.mjs` drives the real app against `scripts/dev-tgcloud.mjs`; in GitHub Actions it runs on a Windows desktop with real mouse moves and a stubbed YouTube.
 - Not verified: signing in through the real Telegram, how long the platform accepts the same init data, and real YouTube playback in the app.
+
+## My Vibe no longer plays in a circle — 2026-12-23
+
+- Owner report: about ten tracks went round and round. The live data showed 12 of the owner's own songs, some back after exactly nine others: most likely "Favourite" with "Russian", which left 9 songs, because only titles with ы, э, ъ or ё counted as Russian. "Happy" with "Work" left one video, a compilation.
+- `getMyVibe` now goes on with wider settings when nothing new fits (`widerWishes`: favourites, then new songs like them; then without mood and activity; the language always stays) and says so in the notice. A song returns after 300 plays, a loved one after 100, and only when everything was played does the one played longest ago return.
+- Mood and activity are searched separately: the four real searches with both ("... для работы") had found 0 or 1 usable songs. An activity falls back to the mood it asks for.
+- A Cyrillic title without telling letters counts as Russian or Ukrainian according to what the listener mostly has.
+- The player's "repeat queue" is ignored in My Vibe.
 
 ## Better track choice in My Vibe — 2026-12-23
 

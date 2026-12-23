@@ -157,3 +157,12 @@ test('PlayerQueue replaceUpcoming swaps the rest of the queue but keeps what the
   assert.equal(queue.current, 'mine');
   assert.deepEqual(queue.snapshot().upcoming, []);
 });
+
+test('My Vibe never starts its queue over, even with repeat on', () => {
+  const queue = new PlayerQueue();
+  queue.setRepeat('queue');
+  queue.load(['a', 'b'], { startId: 'b', context: { type: 'playlist' } });
+  assert.equal(queue.next(), 'a');
+  queue.load(['a'], { context: { type: 'vibe' } });
+  assert.equal(queue.next('ended'), null);
+});
