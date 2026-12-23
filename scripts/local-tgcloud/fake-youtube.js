@@ -18,12 +18,12 @@ const songs = NAMES.flatMap((name, artist) => SONGS[artist < 4 ? 'uk' : artist <
 const everything = [...catalog, ...songs];
 const GENRES = ['Pop_music', 'Rock_music', 'Hip_hop_music'];
 const channelIdOf = title => `UC${title.replace(/\s/g, '')}`;
-const video = ([id, title, channelTitle, duration]) => ({
+const video = ([id, title, channelTitle, duration, views = 10_000 * (1 + (Number(id.slice(4, 7)) || 0) ** 3)]) => ({
   id,
   snippet: { title, channelTitle, channelId: channelIdOf(channelTitle), liveBroadcastContent: 'none' },
   contentDetails: { duration },
   status: { embeddable: true, privacyStatus: 'public' },
-  statistics: { viewCount: String(10_000 * (1 + (Number(id.slice(4, 7)) || 0) ** 3)) },
+  statistics: { viewCount: String(views) },
   ...(id.startsWith('song') ? { topicDetails: { topicCategories: ['Music', GENRES[Number(id.slice(4, 7)) % 3]].map(name => `https://en.wikipedia.org/wiki/${name}`) } } : {}),
 });
 
@@ -39,8 +39,8 @@ export function createFakeYouTube() {
     },
     playlist: ['60ItHLz5WEA', '9bZkp7q19f0', 'kJQP7kiw5Fk'],
     /** One more video for a test; returns its id. */
-    addSong(id, title, channel) {
-      extra.push([id, title, channel, 'PT3M20S']);
+    addSong(id, title, channel, views) {
+      extra.push([id, title, channel, 'PT3M20S', views]);
       return id;
     },
     async fetch(raw) {
@@ -55,7 +55,7 @@ export function createFakeYouTube() {
         case 'playlistItems': {
           const listId = params.get('playlistId');
           if (/^UUL[PF]/.test(listId)) { // the popular and the latest videos of a channel
-            const found = songs.filter(([, , channel]) => channelIdOf(channel) === `UC${listId.slice(4)}`);
+            const found = [...songs, ...extra].filter(([, , channel]) => channelIdOf(channel) === `UC${listId.slice(4)}`);
             if (listId.startsWith('UULF')) found.reverse();
             if (!found.length) return respond(404, { error: { errors: [{ reason: 'playlistNotFound' }] } });
             return respond(200, { items: found.map(([videoId]) => ({ contentDetails: { videoId } })) });

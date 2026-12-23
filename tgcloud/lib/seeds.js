@@ -3,7 +3,7 @@ import { recommendationSeeds } from '../schema.js';
 import { RECOMMENDATIONS_TTL_MS } from './config.js';
 import { YouTubeError } from './errors.js';
 import { chunks, DAY } from './util.js';
-import { getLatestIds, getPopularIds, getSimilarIds, getTrendingMusic, getVideos, isPlayable, looksLikeMusic, NON_MUSIC_TITLE, searchVideoIds } from './youtube.js';
+import { getLatestIds, getPopularIds, getSimilarIds, getTrendingMusic, getVideos, hasSongTitle, isPlayable, looksLikeMusic, NON_MUSIC_TITLE, searchVideoIds } from './youtube.js';
 
 /** The tracks behind the seeds of My Vibe: asked from YouTube, kept in `recommendation_seeds`. */
 
@@ -30,8 +30,18 @@ function toCandidate(sourceKey, video, position) {
   };
 }
 
-/** A search for a mood finds hits and spam full of tags, a channel has songs and clips of concerts: the rest has few views. */
-const MIN_VIEWS = 300_000;
+/**
+ * A search for a mood finds hits and spam full of tags, a channel has songs and
+ * clips of concerts: the rest has few views. So has a new song at first: among
+ * the latest videos it is told by its title.
+ */
+const MIN_VIEWS = { topic: 300_000, popular: 300_000, latest: 10_000 };
+
+function fits(kind, video) {
+  if (!isPlayable(video, TRACK_LENGTH) || NON_MUSIC_TITLE.test(video.title) || video.views < MIN_VIEWS[kind]) return false;
+  if (kind === 'latest') return hasSongTitle(video);
+  return kind === 'popular' ? looksLikeMusic(video) : !video.categoryId || video.categoryId === '10';
+}
 
 /** Candidates (or the error) per seed. Searches cannot be batched, video details can. */
 async function fetchSeeds(seeds) {
@@ -50,16 +60,12 @@ async function fetchSeeds(seeds) {
   const details = await Promise.allSettled(chunks(ids, 50).map(getVideos));
   const videos = new Map(details.flatMap(result => result.value ?? []).map(video => [video.videoId, video]));
   const detailsError = details.find(result => result.reason)?.reason;
-  const ofChannel = new Set(seeds.filter(seed => seed.channelId).map(seed => seed.sourceKey));
-  const viewed = new Set([...ofChannel, ...seeds.filter(seed => seed.kind === 'topic').map(seed => seed.sourceKey)]);
-  const isMusic = (sourceKey, video) => (ofChannel.has(sourceKey) ? looksLikeMusic(video) : !video.categoryId || video.categoryId === '10');
+  const kinds = new Map(seeds.map(seed => [seed.sourceKey, seed.kind]));
   return new Map([...found].map(([sourceKey, entry]) => {
     if (entry.error) return [sourceKey, entry.error];
     if (detailsError && entry.ids?.length && !entry.ids.some(id => videos.has(id))) return [sourceKey, detailsError];
-    const playable = (entry.videos ?? entry.ids.map(id => videos.get(id)).filter(Boolean))
-      .filter(video => isPlayable(video, TRACK_LENGTH) && !NON_MUSIC_TITLE.test(video.title) && isMusic(sourceKey, video)
-        && (!viewed.has(sourceKey) || video.views >= MIN_VIEWS));
-    return [sourceKey, playable.map((video, position) => toCandidate(sourceKey, video, position))];
+    const songs = (entry.videos ?? entry.ids.map(id => videos.get(id)).filter(Boolean)).filter(video => fits(kinds.get(sourceKey), video));
+    return [sourceKey, songs.map((video, position) => toCandidate(sourceKey, video, position))];
   }));
 }
 

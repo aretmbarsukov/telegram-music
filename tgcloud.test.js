@@ -381,6 +381,8 @@ test('the popular songs of an artist come from the channel, a search is only the
 
 test('the own channel of an artist is found among similar tracks, and it brings the latest songs too', async () => {
   const elsewhere = youtube.addSong('song0200009', 'Night Ferry - Lights', 'Some Label');
+  const fresh = youtube.addSong('song0200008', 'Night Ferry - Fresh', 'Night Ferry', 20_000);
+  youtube.addSong('song0200007', 'Tickets: https://example.com', 'Night Ferry', 20_000);
   youtube.similar = () => ['song0200000', 'song0210000'];
   await love(elsewhere);
   await call('getMyVibe');
@@ -388,7 +390,7 @@ test('the own channel of an artist is found among similar tracks, and it brings 
   const rows = await db.select().from(schema.recommendationSeeds).all();
   const songsOf = key => rows.find(row => row.sourceKey === key)?.candidates.map(song => song.youtubeVideoId);
   assert.deepEqual(songsOf('popular:UCNightFerry'), ['song0200000', 'song0200001', 'song0200002']);
-  assert.deepEqual(songsOf('latest:UCNightFerry'), ['song0200002', 'song0200001', 'song0200000']);
+  assert.deepEqual(songsOf('latest:UCNightFerry'), [fresh, 'song0200002', 'song0200001', 'song0200000'], 'a new song has few views yet');
 });
 
 test('the taste map is built from cheap lookups when the searches of the day are used up', async () => {
@@ -542,9 +544,13 @@ test('the genre and the views of what was played are known, also of what was pla
   await love('song0200000');
   for (const { videoId } of (await call('getMyVibe', { limit: 10 })).tracks) await play(videoId, 1);
   assert.equal(await known(), true);
+  await play('gone0000000', 1);
+  await db.insert(schema.youtubeMetadata).values({ videoId: 'gone0000000', title: 'Gone' }).run();
   await db.update(schema.youtubeMetadata).set({ genres: null, views: null }).run();
   for (let round = 0; round < local.queue.length; round++) await task('buildTaste', local.queue[round].input);
   assert.equal(await known(), true);
+  const gone = await db.select().from(schema.youtubeMetadata).where(eq(schema.youtubeMetadata.videoId, 'gone0000000')).get();
+  assert.equal(gone.status, 'UNAVAILABLE', 'a deleted video is not asked for again');
 });
 
 test('My Vibe turns to what gets heard and away from what gets skipped, within one run', async t => {
@@ -680,10 +686,12 @@ test('New Year songs play around the New Year only', async t => {
   steady(t);
   t.mock.timers.enable({ apis: ['Date'], now: Date.UTC(2026, 6, 15, 18) });
   for (const id of ['song0200000', 'song0210000']) await love(id);
-  const carol = youtube.addSong('song0220009', 'Velvet Static - Last Christmas', 'Velvet Static');
+  const carol = youtube.addSong('song0220009', 'Carolers - Last Christmas', 'Carolers');
   youtube.similar = () => [carol, 'song0230000', 'song0240000', 'song0250000', 'song0260000', 'song0270000'];
-  const hasCarol = async () => ids(await call('getMyVibe', { limit: 10 })).includes(carol);
+  const hasCarol = async input => ids(await call('getMyVibe', { limit: 10, ...input })).includes(carol);
   assert.equal(await hasCarol(), false);
+  assert.equal(await hasCarol({ settings: { mood: 'happy' } }), false);
+  assert.equal(await hasCarol({ trackId: 'song0200000' }), true, 'whoever starts from a track wants what is like it');
   t.mock.timers.setTime(Date.UTC(2026, 11, 28, 18));
   cache.clear();
   assert.equal(await hasCarol(), true);

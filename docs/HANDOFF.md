@@ -11,6 +11,16 @@
 - Verified: `npm test`, lint, and the Mini App in headless Chromium against `npm run tg:dev`. The local SDK stand-in is drizzle-orm over node:sqlite. Live on @lunaa_musicbot since 2026-12-22 (Render suspended, library copied from Neon); the bot chat and playback in Telegram are still for the owner to confirm.
 - YouTube mixes (`RD…`) are endless and made a sync run out of time, so they take the first 50 tracks and sync once a day.
 
+## My Vibe learns from every play — 2026-12-23
+
+- Owner request: the best possible choice for the moment of listening: where people stay longer, which type they like, time of day and season.
+- His plays (400, of them 119 new tracks from My Vibe) showed what matters: of new songs by artists he loves he liked 51 %, of strangers' 12 %; without rap 16 %, with it 34 %. Saved songs in the stream were mostly skipped at once. After a like the next track is liked twice as often as after a quick skip.
+- The Mini App measures how long a track is really heard (`play-meter.js`; jumps do not count) and reports it at half of the track and when it ends: `PATCH /api/history/:id` = `setPlayTime`. `playback_history` has `heard`, `duration` and `source` ('vibe'), `youtube_metadata` has `genres` and `views`: nullable columns, so `migrate` comes before the full `push`. The signals `finish` and `skip` are not sent any more; old counters still count.
+- `lib/listening.js` gives every play an outcome from -2 (disliked) over -1 (skipped at once) and 1 (heard) to 2 (liked) and explains it by artist, genre, language, version, fame, "own or new" and the loved tracks it is similar to: what usually goes well (half-life 60 days), what goes well around this hour on such days (also the same weeks a year ago), and what goes well in this run. The sum moves the score of every candidate, how often own songs come (every 2nd to every 12th) and is rebuilt after every track, at half of a track and after a like.
+- Until half of a track was heard, the next tracks are chosen as if it gets skipped.
+- Artists the listener loves return after 8 tracks instead of 25. The taste map takes 24 artists (12 before), finds their own channels among similar tracks and adds their latest videos (`latest:<channel id>`, playlist `UULF…`, not documented by Google). Songs for the New Year and Christmas play from 10 December to 14 January only.
+- Compared in a made-up world (invented artists, songs and 96 listeners whose reactions were set to match the owner's numbers), two days each: LIKES. This is a model, not proof for real people.
+
 ## My Vibe for everybody: named artists, cheaper lookups — 2026-12-23
 
 - Owner request: pick better tracks for people, not only for the owner. Counts per user (no titles) showed that five of six users had nothing to learn from.

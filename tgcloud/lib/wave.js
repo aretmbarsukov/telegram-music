@@ -334,7 +334,7 @@ export function buildPool({ candidates, seeds, tasteTracks, map = [], genres = n
     if (dislikedSongs.has(key) || entry.taste?.disliked || entry.artists.some(artist => profile.blockedArtists.has(artist))) continue;
     // "Баста - Урбан" has no letter only Russian has: for a listener of mostly Russian songs it is one.
     if (!fitsLanguage(track, settings.language, entry.origin ?? (ownLanguage === settings.language ? 'similar' : null))) continue;
-    if (!strict && !isHolidayTime(now) && isHolidaySong(track.title)) continue;
+    if ((!strict || hasTopic) && !isHolidayTime(now) && isHolidaySong(track.title)) continue;
     if (settings.character === 'favorite' && !entry.familiar) continue;
     if (settings.character === 'unfamiliar' && (entry.familiar || lastPlayed.has(key) || (plays.get(entry.artists[0]) ?? 0) > KNOWN_ARTIST_PLAYS)) continue;
 

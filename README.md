@@ -63,7 +63,7 @@ The served UI uses modular `public/css/tokens.css` and `public/css/app.css`: Tel
 
 ## Мой вайб / Мій вайб
 
-The **Мой вайб** tab is an endless personal stream: it is rebuilt after every track from the listener's likes, playlists, finished, skipped and disliked tracks, and can be tuned by activity, character, mood and language, or started from any track (✦). `/vibe` in the bot sends a short selection from the same engine. How it chooses is described in `tgcloud/lib/wave.js` and `docs/HANDOFF.md`. When the daily YouTube quota runs low, it plays from saved selections.
+The **Мой вайб** tab is an endless personal stream: it is rebuilt after every track from the listener's likes, playlists and dislikes and from how long every track was heard, in general, at this hour and right now, and can be tuned by activity, character, mood and language, or started from any track (✦). `/vibe` in the bot sends a short selection from the same engine. How it chooses is described in `tgcloud/lib/listening.js`, `tgcloud/lib/wave.js` and `docs/HANDOFF.md`. When the daily YouTube quota runs low, it plays from saved selections.
 
 ## Background sync
 

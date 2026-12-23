@@ -54,24 +54,23 @@ export async function chooseArtists(userId, names) {
   await queueBuild(userId);
 }
 
-/** Played videos nobody knows the genres of, the last played first. */
-async function loadUndescribed(userId) {
+/** Played tracks from before genres were kept get theirs, the last played first, a part in every run. */
+async function describePlayed(userId, now) {
   const rows = await db.all(sql`SELECT h.video_id FROM playback_history h JOIN youtube_metadata m ON m.video_id = h.video_id
-    WHERE h.user_id = ${userId} AND m.genres IS NULL AND m.status != 'UNAVAILABLE' GROUP BY h.video_id ORDER BY max(h.played_at) DESC LIMIT 200`);
-  return rows.map(row => row.video_id);
+    WHERE h.user_id = ${userId} AND m.genres IS NULL AND m.status != 'UNAVAILABLE' GROUP BY h.video_id ORDER BY max(h.played_at) DESC LIMIT 100`);
+  const ids = rows.map(row => row.video_id);
+  const videos = new Map((await Promise.all(chunks(ids, 50).map(getVideos))).flat().map(video => [video.videoId, video]));
+  await saveMetadata(ids.map(videoId => videos.get(videoId) ?? { videoId, availability: 'UNAVAILABLE' }), now);
 }
 
 /**
  * Fresh titles of the most loved tracks, straight from YouTube (1 quota unit
- * for 50 tracks), their genres and the ids of what is no music at all. Played
- * tracks without genres get theirs too.
+ * for 50 tracks), their genres and the ids of what is no music at all.
  */
-async function describeLoved(userId, taste, now) {
-  const loved = taste.filter(track => trackWeight(track) > 0).sort((a, b) => trackWeight(b) - trackWeight(a)).slice(0, 100).map(track => track.videoId);
-  const wanted = new Set([...loved, ...await loadUndescribed(userId)]);
-  const found = (await Promise.all(chunks([...wanted], 50).map(getVideos))).flat();
-  await saveMetadata(found, now);
-  const videos = found.filter(video => loved.includes(video.videoId));
+async function describeLoved(taste, now) {
+  const loved = taste.filter(track => trackWeight(track) > 0).sort((a, b) => trackWeight(b) - trackWeight(a)).slice(0, 100);
+  const videos = (await Promise.all(chunks(loved.map(track => track.videoId), 50).map(getVideos))).flat();
+  await saveMetadata(videos, now);
   const described = videos.filter(video => video.genres.length);
   const genres = {};
   for (const genre of described.flatMap(video => video.genres)) genres[genre] = (genres[genre] ?? 0) + 1 / described.length;
@@ -116,13 +115,15 @@ export async function buildTaste(userId, { first = true, now = Date.now(), budge
   const row = await db.select().from(recommendationSeeds).where(eq(recommendationSeeds.sourceKey, tasteKey(userId))).get();
   let { genres, notMusic } = row?.candidates ?? NO_TASTE;
   const spare = await hasSpareQuota();
-  if (first) {
-    try {
-      ({ genres, notMusic } = await describeLoved(userId, taste, now));
+  try {
+    if (first) {
+      ({ genres, notMusic } = await describeLoved(taste, now));
       taste = await loadTasteTracks(userId, history, now);
-    } catch (error) {
-      if (!(error instanceof YouTubeError)) throw error;
+    } else {
+      await describePlayed(userId, now);
     }
+  } catch (error) {
+    if (!(error instanceof YouTubeError)) throw error;
   }
   const music = taste.filter(track => !notMusic.includes(track.videoId));
   const profile = buildPreferenceProfile(music, person);
@@ -141,11 +142,13 @@ export async function buildTaste(userId, { first = true, now = Date.now(), budge
     notice ??= result.notice;
     return result.left === 0;
   };
-  const loadChannels = ofArtists => load(ofArtists.filter(artist => artist.channelId).flatMap(artist => [popularSeed(artist), latestSeed(artist)]));
-  let done = await loadChannels(artists);
-  if (done) done = await load(anchors.map(track => similarSeed(track)));
+  const ofChannels = (seed, list = artists) => list.filter(artist => artist.channelId).map(artist => seed(artist));
+  let done = await load([...ofChannels(popularSeed), ...anchors.map(track => similarSeed(track)), ...ofChannels(latestSeed)]);
   const isFound = candidate => !candidate.sourceKey.startsWith('similar:');
-  if (done) done = await loadChannels(artists.filter(artist => !artist.channelId).map(artist => ({ ...artist, channelId: findChannel(artist, loaded) })));
+  if (done) {
+    const others = artists.filter(artist => !artist.channelId).map(artist => ({ ...artist, channelId: findChannel(artist, loaded) }));
+    done = await load([...ofChannels(popularSeed, others), ...ofChannels(latestSeed, others)]);
+  }
   if (done) {
     const songs = artist => new Set(loaded.filter(candidate => isFound(candidate) && artistKeys({ title: candidate.title, channel: candidate.artist }).includes(artist.key)).map(candidate => candidate.youtubeVideoId)).size;
     done = await load(artists.slice(0, SEARCHED_ARTISTS).filter(artist => songs(artist) < ENOUGH_SONGS).map(artist => artistSeed(artist.label))) || !spare;
@@ -156,7 +159,7 @@ export async function buildTaste(userId, { first = true, now = Date.now(), budge
   const lists = new Map([...all.keys()].map(id => [id, []]));
   for (const candidate of loaded) if (!isFound(candidate)) lists.get(candidate.sourceKey.slice('similar:'.length)).push(candidate);
   const owned = new Set(music.filter(track => track.title).map(songKey));
-  const common = await loadCommon();
+  const common = done || !row ? await loadCommon() : row.candidates.common ?? [];
   const map = tasteMap({ anchors: [...all.values()], lists, found: loaded.filter(isFound), owned, profile, common: new Map(common) });
   const near = {};
   const wanted = new Set([...map.map(candidate => candidate.youtubeVideoId), ...history.slice(0, NEAR_PLAYS).map(track => track.videoId)]);
