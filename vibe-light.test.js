@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { afterEach, test } from 'node:test';
 import { lightUp } from './public/js/vibe-light.js';
 
-const COLOURS = { '': ['#ffffff', '#000000', '#000000'], calm: ['#000000', '#ffffff', '#000000'] };
+const COLOURS = { '': ['#ffffff', '#000000', '#000000'], calm: ['#000000', '#ffffff', '#000000'], track: ['#000000', '#000000', '#ffffff', '2'] };
 
 /** Just enough of a page: frames run one by one, and WebGL only notes what it is told. */
 function createPage({ webgl = true, still = false } = {}) {
@@ -31,11 +31,12 @@ function createPage({ webgl = true, still = false } = {}) {
   const parts = { '.wave-art': element(), '#wave-play': element(), '#wave-track': element(), '.wave-tools': element() };
   const wave = Object.assign(element(), { querySelector: selector => parts[selector] });
   wave.dataset.mood = '';
+  wave.style = { cssText: '' };
   globalThis.document = { createElement: element, hasFocus: () => true };
   globalThis.window = {
     requestAnimationFrame: callback => { frames.push(callback); },
     matchMedia: () => ({ matches: still }),
-    getComputedStyle: () => ({ getPropertyValue: name => ` ${COLOURS[wave.dataset.mood]['abc'.indexOf(name.at(-1))]}` }),
+    getComputedStyle: () => ({ getPropertyValue: name => ` ${COLOURS[wave.style.cssText || wave.dataset.mood][['--wave-a', '--wave-b', '--wave-c', '--wave-pace'].indexOf(name)] ?? ''}` }),
   };
   let now = 0;
   return Object.assign(page, { wave, art: parts['.wave-art'], frames, run: (count, ms = 33) => { for (let i = 0; i < count; i++) frames.shift()?.(now += ms); } });
@@ -86,6 +87,18 @@ test('a new mood changes the colours gently', () => {
   assert.ok(page.uniforms.a[0] > .9 && page.uniforms.a[0] < 1);
   page.run(200);
   assert.ok(page.uniforms.a[0] < .01 && page.uniforms.b[0] > .99);
+});
+
+test('a track brings its own colours and pace', () => {
+  const page = createPage();
+  lightUp(page.wave);
+  page.run(200);
+  const speed = () => { const start = page.uniforms.time; page.run(30); return page.uniforms.time - start; };
+  const usual = speed();
+  page.wave.style.cssText = 'track';
+  page.run(200);
+  assert.ok(page.uniforms.a[0] < .01 && page.uniforms.c[0] > .99);
+  assert.ok(Math.abs(speed() / usual - 2) < .05);
 });
 
 test('with reduced motion a still picture is drawn, and again only when something changes', () => {

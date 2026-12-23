@@ -12,7 +12,7 @@
     "ytdlp": "node scripts/ensure-ytdlp.mjs",
     "setup": "npm run db:generate && npm run ytdlp",
     "typecheck": "tsc --noEmit -p tsconfig.json",
-    "test": "npm run build && node --test dist/auth.test.js dist/youtube.test.js dist/sync.test.js dist/integration.test.js dist/bot.test.js dist/telegram-webhook.test.js dist/telegram-notifications.test.js dist/worker.test.js dist/playlist-export.test.js dist/vibe.test.js dist/recommendations.test.js player-queue.test.js youtube-player.test.js keyboard.test.js media-keys.test.js play-meter.test.js vibe-light.test.js player-ui.test.js tgcloud.test.js",
+    "test": "npm run build && node --test dist/auth.test.js dist/youtube.test.js dist/sync.test.js dist/integration.test.js dist/bot.test.js dist/telegram-webhook.test.js dist/telegram-notifications.test.js dist/worker.test.js dist/playlist-export.test.js dist/vibe.test.js dist/recommendations.test.js player-queue.test.js youtube-player.test.js keyboard.test.js media-keys.test.js play-meter.test.js vibe-light.test.js track-colours.test.js player-ui.test.js tgcloud.test.js",
     "lint": "eslint public/js/*.js tgcloud",
     "db:generate": "prisma generate",
     "db:migrate": "prisma migrate dev",

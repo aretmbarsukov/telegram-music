@@ -1,11 +1,20 @@
 # Handoff — 2026-12-22
 
+## Colours of the track and a new player bar — 2026-12-23
+
+- Owner requests, on a picture of the new background: a nicer pause, "not one colour but depending on the track and its vibe", and a bottom bar that is more stylish, more practical and comfortable to use.
+- `public/js/track-colours.js` gives every track three colours and a pace. The hues come from its cover: `i.ytimg.com/vi/<id>/default.jpg` (3 KB; the server allows other pages to read the pixels), looked at in OKLCH without black bars, grey and most of the skin tones. Hues the cover lacks are neighbours of its first one. The vibe sets how strong, how light and how fast: the mood chosen for My Vibe, otherwise words of the title (Russian, Ukrainian, English; about every seventh title has one), otherwise the usual. It also gives the hues for covers without colours, each track a little different.
+- `dress()` puts the colours on `#wave` (while My Vibe plays) and on `#player-bar` as `--wave-a`, `-b`, `-c`, `--wave-pace`. The light reads them when the element's style changes. Where two lights meet, the nearer one now gives the colour: mixed evenly, orange and teal were grey.
+- The bar is a panel with the track's glow. The seek line runs across the whole bar and shows the time under the pointer; buttons are 44 px; the wheel over the volume changes it by 5; the cover and title open the playlist or My Vibe that plays; ▶ and Space with nothing chosen start My Vibe. Below 900 px the volume opens above its button, below 760 px the bar has two rows. Signs are drawn in a sprite in `index.html` (`icon()` in `format.js`), because Windows shows ⏮ ⏭ 🔊 as coloured emoji.
+- Checked in Chromium at 360 to 1280 px in both themes. Small text on the light has at least 4.9 to 1 with 33 colour sets around the colour wheel, the big title at least 2.7 to 1 without its shadow.
+
 ## Living light behind My Vibe — 2026-12-23
 
 - Owner request: make the background of My Vibe "in this style, but better". Read as: keep the glowing violet, pink and blue light on dark (no example was attached).
 - `public/js/vibe-light.js` draws it with WebGL: three lights in the mood's colours (`--wave-a`, `-b`, `-c` in `app.css`), bent by simplex noise so that they flow like silk. It flows faster while music plays, swells at every new track and sits behind the play button. The section now fills the whole pane under the top bar.
 - Kept light on purpose: at most 260 thousand pixels scaled up by the browser, 30 to 40 pictures a second, 10 in the PC app while its window has no focus (that page keeps running when hidden). It stops when the page is left. Without WebGL, or with software WebGL only, the old blurred circles stay; with reduced motion a still picture is drawn.
 - The light is kept dim behind the words. Measured in 14 moments of every mood: small text at least 4.7 to 1, the big title about 3 to 1. The colours for "energetic" and "happy" changed, because amber with mint turned muddy.
+- On the owner's PC (AMD Radeon, Edge, 144 Hz screen): 36 pictures a second, longest gap 30 ms, about 11 % of the graphics card and 20 to 30 % of one core more than the home page.
 
 ## My Vibe learns from every play — 2026-12-23
 

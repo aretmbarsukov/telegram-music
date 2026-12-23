@@ -12,7 +12,8 @@ import { bindMediaSession } from './media-keys.js';
 import { initializeTelegramWebApp, applyTelegramTheme } from './telegram-bridge.js';
 import { createApiClient, fetchHealth } from './api.js';
 import { cleanVibeSettings, renderVibe, updateVibe } from './vibe-view.js';
-import { escapeHtml as esc, formatDuration, formatTime, paletteFor, parsePlaylistId, parseVideoId, safeThumbnail } from './format.js';
+import { dress, trackLook } from './track-colours.js';
+import { escapeHtml as esc, formatDuration, formatTime, icon, paletteFor, parsePlaylistId, parseVideoId, safeThumbnail } from './format.js';
 
 const SETTINGS_KEY = 'luna:settings-v1';
 const VIBE_STALE_MS = 15 * 60_000;
@@ -63,6 +64,7 @@ const state = {
   connection: { status: 'loading', message: '' },
   queueOpen: false,
   playback: { playing: false, loading: false, currentTime: 0, duration: 0 },
+  look: null, // Of the playing track, see track-colours.js.
   rows: [],
 };
 const playlistDetails = new Map();
@@ -386,6 +388,12 @@ async function rebuildVibe({ advance = false } = {}) {
   else notify(state.vibe.notice || tr('nothingToPlay'));
 }
 
+/** Play with nothing chosen starts My Vibe. */
+function togglePlay() {
+  if (queue.current) engine.toggle();
+  else void startVibe();
+}
+
 async function startVibe({ restart = false } = {}) {
   const { vibe } = state;
   if (isVibe() && queue.current && !restart) {
@@ -393,10 +401,12 @@ async function startVibe({ restart = false } = {}) {
     return;
   }
   vibe.starting = true;
+  renderNowPlaying();
   if (restart || !vibe.next.length || Date.now() - vibe.fetchedAt > VIBE_STALE_MS) {
     if (!await preloadVibe()) return; // New settings were chosen meanwhile: changeVibe() starts it.
   }
   vibe.starting = false;
+  renderNowPlaying();
   const ids = vibe.next;
   vibe.next = [];
   if (!ids.length) {
@@ -876,6 +886,7 @@ function renderWave() {
     vibe: state.vibe,
     track: id ? { ...state.tracks[id], id } : null,
     trackArt: id ? cover(state.tracks[id]?.thumbnail, id, 'art-now') : '',
+    look: state.look,
     favorite: state.favorites.includes(id),
     active: isVibe(),
     playing: state.playback.playing,
@@ -928,7 +939,7 @@ function renderPlaylist(id) {
     art: cover(summary ? playlistArt(summary) : '', id, 'art-header'),
     seed: id,
     actions: `${bigPlayButton('play-playlist', `data-playlist="${esc(id)}"`)}
-      <button type="button" class="icon-button big${queue.shuffle ? ' is-active' : ''}" data-action="shuffle-playlist" data-playlist="${esc(id)}" aria-label="${esc(tr('shufflePlay'))}" title="${esc(tr('shufflePlay'))}">⤨</button>
+      <button type="button" class="icon-button big${queue.shuffle ? ' is-active' : ''}" data-action="shuffle-playlist" data-playlist="${esc(id)}" aria-label="${esc(tr('shufflePlay'))}" title="${esc(tr('shufflePlay'))}">${icon('shuffle')}</button>
       <button type="button" class="button ghost" data-action="add-track" data-playlist="${esc(id)}">＋ ${esc(tr('addTrack'))}</button>
       ${youtube ? `<button type="button" class="button ghost" data-action="sync" data-playlist="${esc(id)}">⟳ ${esc(tr('sync'))}</button>` : ''}
       <button type="button" class="button ghost" data-action="rename" data-playlist="${esc(id)}">${esc(tr('rename'))}</button>
@@ -957,23 +968,46 @@ function highlightRows() {
   });
 }
 
+/** The page of the playlist, or of My Vibe, that plays now. */
+function playingFrom() {
+  const { type, id } = queue.context ?? {};
+  return type === 'playlist' ? `#/playlist/${encodeURIComponent(id)}` : `#/${type ?? 'home'}`;
+}
+
+/** Gives the player bar and the light of My Vibe the colours of the playing track. */
+async function takeColours() {
+  const id = queue.current;
+  const look = id ? await trackLook({ id, title: state.tracks[id]?.title, mood: isVibe() ? state.vibe.settings.mood : null }) : null;
+  if (id !== queue.current || look === state.look) return;
+  state.look = look;
+  dress($('#player-bar'), look);
+  renderWave();
+}
+
 function renderNowPlaying() {
   const id = queue.current;
   const track = id ? state.tracks[id] : null;
   const box = $('#now-playing');
   if (box) {
-    box.innerHTML = track
-      ? `${cover(track.thumbnail, id, 'art-now')}<span class="now-text"><b title="${esc(track.title)}">${esc(track.title)}</b><small>${esc(track.channel || 'YouTube')}</small></span><button type="button" class="icon-button heart${state.favorites.includes(id) ? ' is-active' : ''}" data-action="favorite-current" aria-label="${esc(tr(state.favorites.includes(id) ? 'removeFavorite' : 'addFavorite'))}">${state.favorites.includes(id) ? '♥' : '♡'}</button><button type="button" class="icon-button dislike" data-action="dislike-current" aria-label="${esc(tr('dislike'))}" title="${esc(tr('dislike'))}">👎</button>`
+    const liked = state.favorites.includes(id), heart = tr(liked ? 'removeFavorite' : 'addFavorite');
+    const html = track
+      ? `<a class="now-link" href="${playingFrom()}" title="${esc(tr('openPlayingFrom'))}">${cover(track.thumbnail, id, 'art-now')}<span class="now-text"><b>${esc(track.title)}</b><small>${esc(track.channel || 'YouTube')}</small></span></a>
+        <button type="button" class="icon-button heart${liked ? ' is-active' : ''}" data-action="favorite-current" aria-pressed="${liked}" aria-label="${esc(heart)}" title="${esc(heart)}">${icon('heart')}</button>
+        <button type="button" class="icon-button dislike" data-action="dislike-current" aria-label="${esc(tr('dislike'))}" title="${esc(tr('dislike'))}">${icon('dislike')}</button>`
       : `<span class="art art-now" aria-hidden="true">♫</span><span class="now-text"><b>${esc(tr('nothingPlaying'))}</b><small>${esc(tr('pickTrack'))}</small></span>`;
+    // Drawn again only when something is new, so the cover does not blink with every pause.
+    if (box.dataset.shown !== html) {
+      box.dataset.shown = html;
+      box.innerHTML = html;
+    }
   }
   const { playing, loading } = state.playback;
   const toggle = $('#play-toggle');
   if (toggle) {
-    toggle.textContent = playing ? '❚❚' : '▶';
+    toggle.classList.toggle('is-on', playing);
     toggle.setAttribute('aria-label', tr(playing ? 'pause' : 'play'));
     toggle.title = `${tr(playing ? 'pause' : 'play')} (Space)`;
-    toggle.classList.toggle('is-loading', loading);
-    toggle.disabled = !id;
+    toggle.classList.toggle('is-loading', loading || (!id && state.vibe.starting));
   }
   $('#player-bar')?.classList.toggle('is-empty', !id);
   const shuffle = $('#shuffle-toggle');
@@ -985,13 +1019,14 @@ function renderNowPlaying() {
   if (repeat) {
     repeat.classList.toggle('is-active', queue.repeat !== 'off');
     repeat.dataset.mode = queue.repeat;
-    repeat.textContent = queue.repeat === 'one' ? '↻¹' : '↻';
+    $('#repeat-toggle use').setAttribute('href', `#icon-${queue.repeat === 'one' ? 'repeat-one' : 'repeat'}`);
     repeat.setAttribute('aria-label', tr(`repeat_${queue.repeat}`));
     repeat.title = tr(`repeat_${queue.repeat}`);
   }
   renderProgress();
   highlightRows();
   renderWave();
+  void takeColours();
 }
 
 function renderProgress() {
@@ -1016,7 +1051,7 @@ function renderVolume() {
     range.style.setProperty('--fill', `${level}%`);
   }
   if (mute) {
-    mute.textContent = level === 0 ? '🔇' : level < 50 ? '🔉' : '🔊';
+    $('#mute-toggle use').setAttribute('href', `#icon-${level === 0 ? 'muted' : level < 50 ? 'volume-low' : 'volume'}`);
     mute.setAttribute('aria-label', tr(settings.muted ? 'unmute' : 'mute'));
     mute.setAttribute('aria-pressed', String(settings.muted));
   }
@@ -1133,7 +1168,7 @@ function handleAction(button, event) {
     case 'delete-playlist': deletePlaylistModal(playlistId); break;
     case 'create-playlist': createPlaylistModal(); break;
     case 'import': importModal(); break;
-    case 'toggle': engine.toggle(); break;
+    case 'toggle': togglePlay(); break;
     case 'next': step(1); break;
     case 'previous': step(-1); break;
     case 'shuffle': queue.toggleShuffle(); renderNowPlaying(); break;
@@ -1218,14 +1253,26 @@ seekInput.addEventListener('change', () => {
   seeking = false;
   engine.seek(Number(seekInput.value));
 }, { signal });
+// The time under the pointer, before the click.
+seekInput.addEventListener('pointermove', event => {
+  const { left, width } = seekInput.getBoundingClientRect();
+  const share = Math.min(1, Math.max(0, (event.clientX - left) / width));
+  const tip = $('#seek-tip');
+  tip.textContent = formatTime(share * Number(seekInput.max));
+  tip.style.left = `${share * 100}%`;
+}, { signal });
 $('#volume').addEventListener('input', event => setVolume(Number(event.target.value)), { signal });
+$('#volume-box').addEventListener('wheel', event => {
+  event.preventDefault();
+  setVolume((settings.muted ? 0 : settings.volume) - Math.sign(event.deltaY) * 5);
+}, { signal, passive: false });
 
 // Warm up the YouTube player API on the first interaction so the first Play is quick.
 const warmUp = () => { void engine.ensurePlayer().catch(() => {}); };
 document.addEventListener('pointerdown', warmUp, { signal, once: true, capture: true });
 
 cleanups.push(bindPlaybackShortcuts(document, {
-  toggle: () => { if (queue.current) engine.toggle(); },
+  toggle: () => togglePlay(),
   seek: ({ delta }) => engine.seekBy(delta),
   mute: () => toggleMute(),
 }));

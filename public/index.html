@@ -8,10 +8,24 @@
   <script src="https://telegram.org/js/telegram-web-app.js"></script>
   <script src="/js/theme-boot.js?v=3"></script>
   <link rel="preconnect" href="https://i.ytimg.com">
-  <link rel="stylesheet" href="css/tokens.css?v=12">
-  <link rel="stylesheet" href="css/app.css?v=22">
+  <link rel="stylesheet" href="css/tokens.css?v=13">
+  <link rel="stylesheet" href="css/app.css?v=23">
 </head>
 <body>
+  <!-- Signs of the player, drawn with lines; icon() in format.js and <use> show them. -->
+  <svg hidden>
+    <symbol id="icon-shuffle" viewBox="0 0 24 24"><path d="M3 7h2.4c1.7 0 2.9.7 3.8 2.1l4 5.8c.9 1.4 2.1 2.1 3.8 2.1h4M3 17h2.4c1.7 0 2.9-.7 3.8-2.1l.4-.6M13 9.6l.3-.5C14.2 7.7 15.4 7 17.1 7H21M18.3 4.2 21 7l-2.7 2.8M18.3 14.2 21 17l-2.7 2.8"/></symbol>
+    <symbol id="icon-previous" viewBox="0 0 24 24"><path fill="currentColor" d="M18.3 6.2v11.6L9.4 12z"/><path d="M5.7 6v12"/></symbol>
+    <symbol id="icon-next" viewBox="0 0 24 24"><path fill="currentColor" d="M5.7 6.2v11.6L14.6 12z"/><path d="M18.3 6v12"/></symbol>
+    <symbol id="icon-repeat" viewBox="0 0 24 24"><path d="M3.5 11.5v-1A3.5 3.5 0 0 1 7 7h13.5M17.7 4.2 20.5 7l-2.8 2.8M20.5 12.5v1A3.5 3.5 0 0 1 17 17H3.5M6.3 14.2 3.5 17l2.8 2.8"/></symbol>
+    <symbol id="icon-repeat-one" viewBox="0 0 24 24"><path d="M3.5 11.5v-1A3.5 3.5 0 0 1 7 7h13.5M17.7 4.2 20.5 7l-2.8 2.8M20.5 12.5v1A3.5 3.5 0 0 1 17 17H3.5M6.3 14.2 3.5 17l2.8 2.8M11.2 10.8l1.3-.8v4.2"/></symbol>
+    <symbol id="icon-queue" viewBox="0 0 24 24"><path d="M4 6.5h16M4 12h9M4 17.5h9"/><path fill="currentColor" d="M17 13v5.6l4-2.8z"/></symbol>
+    <symbol id="icon-volume" viewBox="0 0 24 24"><path fill="currentColor" d="M4 9.7v4.6h2.9l4.6 3.9V5.8L6.9 9.7z"/><path d="M15.2 9.3a4 4 0 0 1 0 5.4M18 6.6a8 8 0 0 1 0 10.8"/></symbol>
+    <symbol id="icon-volume-low" viewBox="0 0 24 24"><path fill="currentColor" d="M4 9.7v4.6h2.9l4.6 3.9V5.8L6.9 9.7z"/><path d="M15.2 9.3a4 4 0 0 1 0 5.4"/></symbol>
+    <symbol id="icon-muted" viewBox="0 0 24 24"><path fill="currentColor" d="M4 9.7v4.6h2.9l4.6 3.9V5.8L6.9 9.7z"/><path d="m15.8 9.7 4.6 4.6M20.4 9.7l-4.6 4.6"/></symbol>
+    <symbol id="icon-heart" viewBox="0 0 24 24"><path d="M12 20S3.6 15.2 3.6 9.3A4.6 4.6 0 0 1 12 6.7a4.6 4.6 0 0 1 8.4 2.6C20.4 15.2 12 20 12 20z"/></symbol>
+    <symbol id="icon-dislike" viewBox="0 0 24 24"><path d="M16.4 4v9.4l-3.9 6.9a1.9 1.9 0 0 1-2-2.5l1-3.9H5.7a2 2 0 0 1-1.9-2.5l1.6-5.9A2 2 0 0 1 7.3 4zM20.4 4.2v9"/></symbol>
+  </svg>
   <div class="app" id="app">
     <aside class="sidebar" aria-label="Luna">
       <nav class="nav-panel" aria-label="Navigation">
@@ -63,31 +77,34 @@
     </aside>
 
     <footer class="player-bar is-empty" id="player-bar" aria-label="Player">
+      <div class="progress-row">
+        <span id="time-current" class="time">0:00</span>
+        <span class="seek-box">
+          <input id="seek" class="slider seek" type="range" min="0" max="1" step="1" value="0" disabled data-i18n-aria="seek" aria-label="Перемотка">
+          <span id="seek-tip" class="seek-tip" aria-hidden="true"></span>
+        </span>
+        <span id="time-total" class="time">0:00</span>
+      </div>
       <div class="now-playing" id="now-playing"></div>
       <div class="transport">
-        <div class="transport-buttons">
-          <button type="button" id="shuffle-toggle" class="icon-button" data-action="shuffle" aria-pressed="false" data-i18n-aria="shuffle" data-i18n-title="shuffle" aria-label="Перемешать">⤨</button>
-          <button type="button" id="prev-button" class="icon-button" data-action="previous" data-i18n-aria="previous" data-i18n-title="previous" aria-label="Предыдущий">⏮</button>
-          <button type="button" id="play-toggle" class="play-toggle" data-action="toggle" aria-label="Воспроизвести" disabled>▶</button>
-          <button type="button" id="next-button" class="icon-button" data-action="next" data-i18n-aria="next" data-i18n-title="next" aria-label="Следующий">⏭</button>
-          <button type="button" id="repeat-toggle" class="icon-button" data-action="repeat" data-mode="off" aria-label="Повтор">↻</button>
-        </div>
-        <div class="progress-row">
-          <span id="time-current" class="time">0:00</span>
-          <input id="seek" class="slider seek" type="range" min="0" max="1" step="1" value="0" disabled data-i18n-aria="seek" aria-label="Перемотка">
-          <span id="time-total" class="time">0:00</span>
-        </div>
+        <button type="button" id="shuffle-toggle" class="icon-button" data-action="shuffle" aria-pressed="false" data-i18n-aria="shuffle" data-i18n-title="shuffle" aria-label="Перемешать"><svg class="icon" aria-hidden="true"><use href="#icon-shuffle"/></svg></button>
+        <button type="button" id="prev-button" class="icon-button" data-action="previous" data-i18n-aria="previous" data-i18n-title="previous" aria-label="Предыдущий"><svg class="icon" aria-hidden="true"><use href="#icon-previous"/></svg></button>
+        <button type="button" id="play-toggle" class="play-toggle" data-action="toggle" aria-label="Воспроизвести"><svg class="sign" viewBox="0 0 24 24" aria-hidden="true"><path class="sign-play" d="M8.4 5.9v12.2L18.6 12z"/><path class="sign-pause" d="M8.1 6.2v11.6M15.9 6.2v11.6"/></svg></button>
+        <button type="button" id="next-button" class="icon-button" data-action="next" data-i18n-aria="next" data-i18n-title="next" aria-label="Следующий"><svg class="icon" aria-hidden="true"><use href="#icon-next"/></svg></button>
+        <button type="button" id="repeat-toggle" class="icon-button" data-action="repeat" data-mode="off" aria-label="Повтор"><svg class="icon" aria-hidden="true"><use href="#icon-repeat"/></svg></button>
       </div>
       <div class="player-extras">
-        <button type="button" id="queue-toggle" class="icon-button" data-action="queue" aria-expanded="false" aria-controls="queue-pane" data-i18n-aria="queue" data-i18n-title="queue" aria-label="Очередь">☰</button>
-        <button type="button" id="mute-toggle" class="icon-button" data-action="mute" aria-pressed="false" aria-label="Выключить звук">🔊</button>
-        <input id="volume" class="slider volume" type="range" min="0" max="100" step="1" value="80" data-i18n-aria="volume" aria-label="Громкость">
+        <button type="button" id="queue-toggle" class="icon-button" data-action="queue" aria-expanded="false" aria-controls="queue-pane" data-i18n-aria="queue" data-i18n-title="queue" aria-label="Очередь"><svg class="icon" aria-hidden="true"><use href="#icon-queue"/></svg></button>
+        <div class="volume-box" id="volume-box">
+          <button type="button" id="mute-toggle" class="icon-button" data-action="mute" aria-pressed="false" aria-label="Выключить звук"><svg class="icon" aria-hidden="true"><use href="#icon-volume"/></svg></button>
+          <input id="volume" class="slider volume" type="range" min="0" max="100" step="1" value="80" data-i18n-aria="volume" aria-label="Громкость">
+        </div>
       </div>
     </footer>
   </div>
   <dialog id="modal" class="modal"><form method="dialog" id="modal-form"><div id="modal-content"></div></form></dialog>
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
-  <script src="i18n.js?v=12"></script>
-  <script type="module" src="/js/main.js?v=31"></script>
+  <script src="i18n.js?v=16"></script>
+  <script type="module" src="/js/main.js?v=32"></script>
 </body>
 </html>
