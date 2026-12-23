@@ -181,6 +181,7 @@ button:disabled { cursor: default; opacity: .45; }
 .wave.is-loading .wave-play { animation: pulse 1s ease-in-out infinite; }
 .wave-track { display: flex; align-items: center; justify-content: center; gap: 14px; min-height: 64px; max-width: 100%; text-align: left; }
 .wave-track p { margin: 0; max-width: 460px; text-align: center; opacity: .85; }
+.wave-track .art-now { border-radius: var(--radius-md); box-shadow: 0 6px 24px rgba(8, 5, 24, .4); }
 .wave-track .title-text b { color: #fff; font-size: 16px; }
 .wave-track .title-text small { color: rgba(255, 255, 255, .86); }
 .wave-buttons { display: flex; flex: none; }

@@ -129,6 +129,7 @@ export function lookOf({ id, title = '', mood = null, pixels = null }) {
 async function loadPixels(id) {
   const image = document.createElement('img');
   image.crossOrigin = 'anonymous'; // Without it the pixels cannot be read.
+  image.referrerPolicy = 'no-referrer';
   image.src = `https://i.ytimg.com/vi/${id}/default.jpg`;
   await image.decode();
   const { naturalWidth: width, naturalHeight: height } = image;

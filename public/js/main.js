@@ -991,7 +991,7 @@ function renderNowPlaying() {
   if (box) {
     const liked = state.favorites.includes(id), heart = tr(liked ? 'removeFavorite' : 'addFavorite');
     const html = track
-      ? `<a class="now-link" href="${playingFrom()}" title="${esc(tr('openPlayingFrom'))}">${cover(track.thumbnail, id, 'art-now')}<span class="now-text"><b>${esc(track.title)}</b><small>${esc(track.channel || 'YouTube')}</small></span></a>
+      ? `<a class="now-link" href="${playingFrom()}" title="${esc(tr('openPlayingFrom'))}">${cover(track.thumbnail, id, 'art-now')}<span class="now-text"><b title="${esc(track.title)}">${esc(track.title)}</b><small>${esc(track.channel || 'YouTube')}</small></span></a>
         <button type="button" class="icon-button heart${liked ? ' is-active' : ''}" data-action="favorite-current" aria-pressed="${liked}" aria-label="${esc(heart)}" title="${esc(heart)}">${icon('heart')}</button>
         <button type="button" class="icon-button dislike" data-action="dislike-current" aria-label="${esc(tr('dislike'))}" title="${esc(tr('dislike'))}">${icon('dislike')}</button>`
       : `<span class="art art-now" aria-hidden="true">♫</span><span class="now-text"><b>${esc(tr('nothingPlaying'))}</b><small>${esc(tr('pickTrack'))}</small></span>`;
