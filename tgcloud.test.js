@@ -301,6 +301,19 @@ test('a mood is searched among all songs and in the genre of the listener', asyn
   assert.deepEqual(queries({ mood: 'sad', language: 'uk' }), ['сумні українські пісні', 'сумний український реп']);
 });
 
+test('what the search for a mood found goes before the usual favourites of the stream', async () => {
+  const { buildPool } = await import('./tgcloud/lib/wave.js');
+  const { buildPreferenceProfile } = await import('./tgcloud/lib/recommendations.js');
+  const seeds = [{ sourceKey: 'mood:x', kind: 'topic', weight: 1 }, ...['a', 'b', 'c', 'd'].map(id => ({ sourceKey: `similar:${id}`, kind: 'similar', label: id, topic: true, weight: 0.5 }))];
+  const row = (sourceKey, title, position) => ({ sourceKey, youtubeVideoId: title, title, artist: null, position });
+  const candidates = [row('mood:x', 'Спортсмен - Бег', 2), ...seeds.slice(1).map(seed => row(seed.sourceKey, 'Всеми Любимый - Хит', 0))];
+  const pool = buildPool({
+    candidates, seeds, tasteTracks: [], map: [{ ...row('', 'Всеми Любимый - Хит', 0), score: 1 }], profile: buildPreferenceProfile([]),
+    history: [], session: [], settings: {}, strict: true, random: () => 0.5,
+  });
+  assert.deepEqual(pool.map(entry => entry.track.title), ['Спортсмен - Бег', 'Всеми Любимый - Хит']);
+});
+
 test('the taste map ranks what fits many loved tracks over what YouTube shows everyone', async () => {
   const { tasteMap } = await import('./tgcloud/lib/wave.js');
   const { buildPreferenceProfile } = await import('./tgcloud/lib/recommendations.js');

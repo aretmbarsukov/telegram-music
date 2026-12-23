@@ -242,6 +242,7 @@ export function buildPool({ candidates, seeds, tasteTracks, map = [], genres = n
   const taste = new Map(tasteTracks.map(track => [track.videoId, track]));
   const factors = sessionSeedWeights(candidates, new Set(session), taste);
   const seedByKey = new Map(seeds.map(seed => [seed.sourceKey, seed]));
+  const hasTopic = seeds.some(seed => seed.kind === 'topic');
   const owned = new Map();
   const dislikedSongs = new Set();
   const skippedSongs = new Set();
@@ -299,7 +300,10 @@ export function buildPool({ candidates, seeds, tasteTracks, map = [], genres = n
 
     const [main, ...others] = entry.artists.map(artist => profile.artistAffinity.get(artist) ?? 0);
     const version = versionOf(track.title);
-    entry.score = entry.base + 1.2 * entry.near
+    // Next to a chosen mood, a song that is only similar to a find of the search
+    // must not win by general taste, or every mood would play the same songs.
+    const offTopic = hasTopic && entry.origin === 'similar';
+    entry.score = entry.base + (offTopic ? 0.4 : 1.2) * entry.near - (offTopic ? 0.4 : 0)
       + 0.8 * (main ?? 0) + 0.3 * Math.max(0, ...others)
       // Among the loved tracks, those not heard for a while go first.
       + (entry.familiar ? 0.2 * cap(trackWeight(entry.taste), 4) + 0.4 * Math.min(1, (lastPlayed.get(key) ?? 300) / 300) : 0)

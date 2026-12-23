@@ -19,6 +19,7 @@
 - The platform stopped a dry run with `tgcloud run` after 3 seconds; tasks and endpoints are treated the same, which is not measured. So a build does up to 8 lookups and 1 search per run, stores each wave of 5 seeds before the next, starts no wave after 1.2 s and queues the next run (15 at most).
 - Scoring also uses the languages, genres (`topicDetails` of the YouTube API) and versions the listener has. Automatic mixes do not count; frequent plays do. Old likes fade to a half.
 - Mood and activity are searched in the listener's language, once among all songs and once in the listener's genre, for songs under 4 minutes, the most viewed first, and nothing under 300 thousand views. Four real searches showed why: sorted by relevance, or below about 300 thousand views, such words bring up beats, sport clips and generated songs.
+- Live on the bot since 2026-12-23 (commit 1d2b28d, `push` only). The CLI printed "Bot API request failed" at the end, yet all modules matched the commit. The first build ran through in about 12 seconds. "Workout" still played the same songs as the plain stream, so songs merely similar to a find now rank below the finds; this fix comes after 1d2b28d.
 - A skip in the second half of a track is no longer a signal against it.
 
 ## My Vibe as an endless personal stream — 2026-12-22

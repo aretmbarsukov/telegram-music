@@ -257,7 +257,7 @@ function* seedTiers({ settings, strict, start, taste, genres, session, profile, 
   if (topics.length) {
     yield [...topics[0], ...steer(1)];
     yield* topics.slice(1);
-    yield pool().slice(0, 4).map(entry => ({ ...similarSeed(entry.track, 0.9), topic: true }));
+    yield pool().slice(0, 4).map(entry => ({ ...similarSeed(entry.track, 0.5), topic: true }));
     if (strict) return;
   }
   const anchors = dailyAnchors(taste, Math.floor(now / DAY)).map(track => similarSeed(track, 0.8));
