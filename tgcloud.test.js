@@ -352,6 +352,21 @@ test('the popular songs of an artist come from the channel, a search is only the
   assert.ok(youtube.calls.filter(path => path === 'search').length <= 4);
 });
 
+test('the taste map is built from cheap lookups when the searches of the day are used up', async () => {
+  await kv.set(`youtube-quota:${new Date().toISOString().slice(0, 10)}`, 6_000);
+  await call('setVibeArtists', { artists: ['Neon Harbor', 'Nobody Knows'] });
+  for (let round = 0; round < local.queue.length; round++) await task('buildTaste', local.queue[round].input);
+  assert.ok(local.queue.length < 10 && !youtube.calls.includes('search'));
+  await db.insert(schema.favorites).values({ userId: mira.id, videoId: 'song0080000', createdAt: Date.now() }).run();
+  local.queue.length = 0;
+  await call('setVibeArtists', { artists: ['Neon Harbor'] });
+  for (let round = 0; round < local.queue.length; round++) await task('buildTaste', local.queue[round].input);
+  const rows = await db.select().from(schema.recommendationSeeds).all();
+  const taste = rows.find(row => row.sourceKey === `taste:${mira.id}`);
+  assert.ok(taste.candidates.map.length > 10 && taste.expiresAt < Date.now() + 7 * 3_600_000);
+  assert.ok(rows.some(row => row.sourceKey.startsWith('popular:')));
+});
+
 test('skipping a saved song does not count against it, and Telegram tells a new listener\'s language', async () => {
   const { buildPreferenceProfile, fallbackTiers, popularSeed, searchLanguage, trackWeight } = await import('./tgcloud/lib/recommendations.js');
   const loved = { videoId: 'x', title: 'Баста - Урбан', channel: 'GAZ LIVE', channelId: 'UCgaz', liked: true };

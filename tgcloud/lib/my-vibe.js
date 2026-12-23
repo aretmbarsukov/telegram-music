@@ -249,7 +249,7 @@ export async function buildTaste(userId, { first = true, now = Date.now(), budge
   const row = await db.select().from(recommendationSeeds).where(eq(recommendationSeeds.sourceKey, tasteKey(userId))).get();
   let { genres, notMusic } = row?.candidates ?? NO_TASTE;
   const spare = await hasSpareQuota();
-  if (first && spare) {
+  if (first) {
     try {
       ({ genres, notMusic } = await describeLoved(taste, now));
       taste = await loadTasteTracks(userId, history, now);
@@ -263,7 +263,8 @@ export async function buildTaste(userId, { first = true, now = Date.now(), budge
   const anchors = tasteAnchors(music);
 
   // Each step needs what the one before found; a step that is not done yet goes on in the next run.
-  const left = { ...(spare ? budget : { lookups: 0, searches: 0 }), until };
+  // Late in the day only the searches stop: a lookup costs next to nothing.
+  const left = { lookups: budget.lookups, searches: spare ? budget.searches : 0, until };
   const loaded = [];
   let notice;
   const load = async seeds => {
@@ -276,22 +277,23 @@ export async function buildTaste(userId, { first = true, now = Date.now(), budge
   const popular = new Map(artists.filter(artist => artist.channelId).map(artist => [artist.channelId, popularSeed(artist)]));
   let done = await load([...popular.values(), ...anchors.map(track => similarSeed(track))]);
   const isFound = candidate => !candidate.sourceKey.startsWith('similar:');
-  if (done || !spare) {
+  if (done) {
     const songs = artist => loaded.filter(candidate => isFound(candidate) && artistKeys({ title: candidate.title, channel: candidate.artist }).includes(artist.key)).length;
-    done = await load(artists.slice(0, SEARCHED_ARTISTS).filter(artist => songs(artist) < ENOUGH_SONGS).map(artist => artistSeed(artist.label)));
+    done = await load(artists.slice(0, SEARCHED_ARTISTS).filter(artist => songs(artist) < ENOUGH_SONGS).map(artist => artistSeed(artist.label))) || !spare;
   }
   const all = new Map([...anchors, ...chosenAnchors(person.chosen, loaded.filter(isFound))].map(track => [track.videoId, track]));
-  if (done || !spare) done = await load([...all.values()].map(track => similarSeed(track)));
+  if (done) done = await load([...all.values()].map(track => similarSeed(track)));
 
   const lists = new Map([...all.keys()].map(id => [id, []]));
   for (const candidate of loaded) if (!isFound(candidate)) lists.get(candidate.sourceKey.slice('similar:'.length)).push(candidate);
   const owned = new Set(music.filter(track => track.title).map(songKey));
   const common = await loadCommon();
   const map = tasteMap({ anchors: [...all.values()], lists, found: loaded.filter(isFound), owned, profile, common: new Map(common) });
-  const next = { candidates: { map, genres, notMusic, common }, expiresAt: now + DAY };
+  // Without searches the map may miss an artist, so it is built again sooner.
+  const next = { candidates: { map, genres, notMusic, common }, expiresAt: now + (spare && !notice ? DAY : DAY / 4) };
   await db.insert(recommendationSeeds).values({ sourceKey: tasteKey(userId), ...next })
     .onConflictDoUpdate({ target: recommendationSeeds.sourceKey, set: next }).run();
-  return spare && !notice && !done;
+  return !notice && !done;
 }
 
 /** The track a run of My Vibe starts from ("My Vibe by this track"). */
