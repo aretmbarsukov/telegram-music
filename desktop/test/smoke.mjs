@@ -102,7 +102,7 @@ try {
 
   if (process.platform === 'win32') {
     const screenshot = name => execFileSync('powershell', ['-NoProfile', '-Command', `Add-Type -AssemblyName System.Windows.Forms,System.Drawing; $b=[Windows.Forms.Screen]::PrimaryScreen.Bounds; $i=New-Object Drawing.Bitmap $b.Width,$b.Height; [Drawing.Graphics]::FromImage($i).CopyFromScreen($b.Location,[Drawing.Point]::Empty,$b.Size); $i.Save('${join(shots, name)}')`]);
-    const mouse = (x, y, click = false) => execFileSync('powershell', ['-NoProfile', '-Command', `Add-Type -AssemblyName System.Windows.Forms; [Windows.Forms.Cursor]::Position=New-Object Drawing.Point ${Math.round(x)},${Math.round(y)}; ${click ? `Add-Type -Name M -Namespace W -MemberDefinition '[DllImport("user32.dll")] public static extern void mouse_event(uint f,uint x,uint y,uint d,int e);'; Start-Sleep -Milliseconds 150; [W.M]::mouse_event(2,0,0,0,0); [W.M]::mouse_event(4,0,0,0,0)` : ''}`]);
+    const mouse = (x, y, click = false) => execFileSync('powershell', ['-NoProfile', '-Command', `Add-Type -AssemblyName System.Windows.Forms; [Windows.Forms.Cursor]::Position=New-Object Drawing.Point ${Math.round(x)},${Math.round(y)}; ${click ? `Add-Type -Name M -Namespace W -MemberDefinition '[DllImport("user32.dll")] public static extern void mouse_event(uint f,uint x,uint y,uint d,int e);'; Start-Sleep -Milliseconds 150; [W.M]::mouse_event(2,0,0,0,0); Start-Sleep -Milliseconds 250; [W.M]::mouse_event(4,0,0,0,0)` : ''}`]);
     await until(() => shown('mini.html'), 'the strip on the taskbar');
     // The accent-coloured cover, read from the screen: a buried window still counts as visible.
     const coverOnScreen = () => {
@@ -158,6 +158,38 @@ try {
     await until(async () => !await isPlaying(), 'a real click on Pause on the strip');
     mouse(...await onStrip('#toggle'), true);
     await until(isPlaying, 'a real click on Play on the strip');
+    // A game covers the screen, the strip hides and comes back: it must still feel the mouse.
+    // (electron/electron#56379: focusable: false + backgroundThrottling: false lose it after hide() + show().)
+    for (const round of [1, 2]) {
+      mouse(400, 300);
+      await until(async () => !(await shown('panel.html')), 'the panel closes before the game');
+      const game = spawn('powershell', ['-NoProfile', '-Command', "Add-Type -AssemblyName System.Windows.Forms; $f=New-Object Windows.Forms.Form; $f.FormBorderStyle='None'; $f.WindowState='Maximized'; $f.TopMost=$true; $f.BackColor='Black'; $f.Add_Shown({ $f.Activate() }); $t=New-Object Windows.Forms.Timer; $t.Interval=3000; $t.Add_Tick({ $f.Close() }); $t.Start(); [void]$f.ShowDialog()"]);
+      await until(async () => !(await shown('mini.html')), `the strip hides under a game (${round})`);
+      await new Promise(done => { game.on('exit', done); });
+      await until(() => shown('mini.html'), `the strip returns after a game (${round})`);
+      await wait(500);
+      mouse(mini.x + 20, mini.y + 20);
+      await until(() => shown('panel.html'), `the panel on hover after a game (${round})`, 5_000);
+      const track = await title();
+      mouse(...await onStrip('[data-command="next"]'), true);
+      await until(async () => await title() !== track, `a real click on Next on the strip after a game (${round})`, 5_000);
+      const inPanel = await title();
+      mouse(large.x + target.x, large.y + target.y, true);
+      await until(async () => await title() !== inPanel, `a real click on Next in the reopened panel (${round})`, 5_000);
+      await until(isPlaying, 'playing after the game');
+      console.log('The mini-player works after a game, round', round);
+    }
+    // The same with the main window minimized instead of closed to the tray.
+    const minimize = on => app.evaluate(({ BrowserWindow }, [part, value]) => {
+      const win = BrowserWindow.getAllWindows().find(item => item.webContents.getURL().includes(part));
+      if (value) win.minimize(); else win.hide();
+    }, [origin, on]);
+    await minimize(true);
+    await wait(800);
+    const fourth = await title();
+    mouse(...await onStrip('[data-command="next"]'), true);
+    await until(async () => await title() !== fourth, 'a real click on Next while the main window is minimized');
+    await minimize(false);
     // Windows draws the taskbar over every window while Start or Search is open; the strip must return afterwards.
     mouse(mini.x + mini.width + 120, mini.y - 200);
     execFileSync('powershell', ['-NoProfile', '-Command', "(New-Object -ComObject WScript.Shell).SendKeys('^{ESC}')"]);

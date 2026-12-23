@@ -18,7 +18,9 @@ export function createMiniPlayer({ taskbar, settings, uiDir, preload }) {
     const win = new BrowserWindow({
       width: 10, height: 10, show: false, frame: false, transparent: true, resizable: false, movable: false,
       minimizable: false, maximizable: false, focusable: false, skipTaskbar: true, alwaysOnTop: true, hasShadow: false,
-      webPreferences: { preload, sandbox: true, contextIsolation: true, backgroundThrottling: false },
+      // Never `backgroundThrottling: false` here: with `focusable: false` the
+      // window gets no mouse after hide() and show() (electron/electron#56379).
+      webPreferences: { preload, sandbox: true, contextIsolation: true },
     });
     win.setAlwaysOnTop(true, 'screen-saver');
     win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
@@ -50,7 +52,7 @@ export function createMiniPlayer({ taskbar, settings, uiDir, preload }) {
   function setBounds(win, bounds) {
     const actual = win.getBounds();
     const same = rect => Object.entries(bounds).every(([key, value]) => rect?.[key] === value);
-    const near = Object.entries(bounds).every(([key, value]) => Math.abs(actual[key] - value) <= 2);
+    const near = Object.entries(bounds).every(([key, value]) => Math.abs(actual[key] - value) <= 3);
     if (near && same(asked.get(win))) return;
     asked.set(win, bounds);
     win.setBounds(bounds);

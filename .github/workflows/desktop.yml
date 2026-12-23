@@ -40,7 +40,8 @@ jobs:
         run: |
           New-Item -Path HKCU:\Software\Microsoft\Accessibility -Force | Out-Null
           Set-ItemProperty HKCU:\Software\Microsoft\Accessibility TextScaleFactor 114 -Type DWord
-          git show 03a6742:desktop/src/mini-player.js | Out-File -Encoding utf8 desktop/src/mini-player.js
+          (Get-Content -Raw desktop/src/mini-player.js).Replace('contextIsolation: true }', 'contextIsolation: true, backgroundThrottling: false }') | Out-File -Encoding utf8 desktop/src/mini-player.js
+          git diff --stat
           node desktop/test/smoke.mjs shots/text-114-before; echo "Before the fix: exit $LASTEXITCODE"
           git checkout desktop/src/mini-player.js
           $env:LUNA_EXE = "$env:LOCALAPPDATA\Programs\luna-desktop\Luna.exe"
