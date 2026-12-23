@@ -106,6 +106,8 @@ export const youtubeMetadata = table('youtube_metadata', {
   channelId: text('channel_id'),
   thumbnailUrl: text('thumbnail_url'),
   duration: text('duration'),
+  genres: json('genres'), // YouTube's topics, e.g. ["Hip_hop_music"]
+  views: integer('views'),
   status: text('status').notNull().default('FRESH'), // 'FRESH' | 'STALE' | 'EXPIRED' | 'UNAVAILABLE'
   refreshedAt: integer('refreshed_at'),
   retryAt: integer('retry_at'),

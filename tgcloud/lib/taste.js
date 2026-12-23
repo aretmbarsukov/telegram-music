@@ -20,15 +20,22 @@ const MAP_ARTISTS = 12;
 /** An artist with fewer songs found than this is searched for, but only the first few artists: a search is expensive. */
 const ENOUGH_SONGS = 5;
 const SEARCHED_ARTISTS = 4;
+/** Played songs to place among the lists, the last played first. */
+const NEAR_PLAYS = 500;
 
-export const NO_TASTE = { map: [], genres: null, notMusic: [], common: [] };
+export const NO_TASTE = { map: [], near: {}, genres: null, notMusic: [], common: [] };
 
-/** `{ map, genres, notMusic, common }`; empty until the first build is done. */
+/**
+ * Empty until the first build is done.
+ * map: see tasteMap in lib/wave.js
+ * near: `[id of a loved track, closeness]` for every list of similar tracks a song of the map or of the history is in
+ * genres, notMusic: see describeLoved; common: see loadCommon
+ */
 export async function loadTasteMap(userId, now) {
   const row = await db.select().from(recommendationSeeds).where(eq(recommendationSeeds.sourceKey, tasteKey(userId))).get();
   // Ten minutes are plenty for a build, and a lost task is asked for again.
   if (!(row?.expiresAt > now) && await cache.incr(`taste-build:${userId}`, 1, { ttl: 600 }) === 1) await queueBuild(userId);
-  return row?.candidates ?? NO_TASTE;
+  return { ...NO_TASTE, ...row?.candidates };
 }
 
 async function queueBuild(userId) {
@@ -139,8 +146,15 @@ export async function buildTaste(userId, { first = true, now = Date.now(), budge
   const owned = new Set(music.filter(track => track.title).map(songKey));
   const common = await loadCommon();
   const map = tasteMap({ anchors: [...all.values()], lists, found: loaded.filter(isFound), owned, profile, common: new Map(common) });
+  const near = {};
+  const wanted = new Set([...map.map(candidate => candidate.youtubeVideoId), ...history.slice(0, NEAR_PLAYS).map(track => track.videoId)]);
+  for (const [id, list] of lists) {
+    for (const [videoId, position] of [[id, 0], ...list.map(candidate => [candidate.youtubeVideoId, candidate.position])]) {
+      if (wanted.has(videoId)) (near[videoId] ??= []).push([id, 1 - position / 100]);
+    }
+  }
   // Without searches the map may miss an artist, so it is built again sooner.
-  const next = { candidates: { map, genres, notMusic, common }, expiresAt: now + (spare && !notice ? DAY : DAY / 4) };
+  const next = { candidates: { map, near, genres, notMusic, common }, expiresAt: now + (spare && !notice ? DAY : DAY / 4) };
   await db.insert(recommendationSeeds).values({ sourceKey: tasteKey(userId), ...next })
     .onConflictDoUpdate({ target: recommendationSeeds.sourceKey, set: next }).run();
   return !notice && !done;

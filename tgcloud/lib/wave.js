@@ -1,5 +1,6 @@
+import { describeTrack } from './listening.js';
 import { isFamiliar, searchLanguage, trackWeight } from './recommendations.js';
-import { artistKeys, isSong, scriptOf, songKey, versionOf } from './songs.js';
+import { artistKeys, isHolidaySong, isSong, scriptOf, songKey, versionOf } from './songs.js';
 
 /**
  * My Vibe, the endless stream: which seeds to look at and which tracks play
@@ -196,13 +197,15 @@ export function fitsLanguage(track, language, origin = null) {
 
 // ---------- the next tracks ----------
 
-/** Every fourth track is one the listener already loves, the rest are discoveries. */
-const FAMILIAR_EVERY = 4;
 const ARTIST_GAP = 25;
-/** The artists a new listener named come round sooner: with three of them, every third song. */
-const LEADING_GAP = 8;
+/** New songs of loved artists are liked far more often than those of strangers, so these artists come round sooner. */
+const LOVED_GAP = 8;
+/** An artist counts as loved from this affinity on (see buildPreferenceProfile). */
+const LOVED = 0.4;
 /** Plays before a song may return: a loved one is welcome earlier than a discovery. */
 const TRACK_GAP = { familiar: 100, discovery: 300 };
+/** How much chance may change the order: without it there is nothing new to learn from. */
+const SURPRISE = 0.25;
 /** An artist played more often than this is not "unfamiliar" any more. */
 const KNOWN_ARTIST_PLAYS = 5;
 
@@ -235,6 +238,12 @@ function reasonFor(entry, profile) {
   return entry.seed?.kind === 'trending' ? 'Популярне зараз' : 'Нове для тебе';
 }
 
+/** From 10 December to the old New Year on 14 January. */
+function isHolidayTime(time) {
+  const [month, day] = [new Date(time).getUTCMonth(), new Date(time).getUTCDate()];
+  return month === 11 ? day >= 10 : month === 0 && day <= 14;
+}
+
 /** 0 for what the listener often has, down to -1 for what the listener has nothing of. */
 const fit = (share, usual = USUAL_SHARE) => Math.min(1, share / usual) - 1;
 
@@ -251,10 +260,12 @@ const genreFit = (own, genres) => (own?.length && genres ? fit(Math.max(...own.m
  * common: see tasteMap
  * history: [{ videoId, title, channel, plays }], the last played first
  * session: video ids already played in this run, oldest first
+ * model: what the plays say about what fits now (see learn in lib/listening.js); near: see describeTrack there
  * strict: only tracks of the seeds fit (a mood, an activity or a start track is
  *   chosen, and nothing says whether a track from the library matches it)
+ * now: the listener's local time
  */
-export function buildPool({ candidates, seeds, tasteTracks, map = [], genres = null, common = new Map(), profile, history, session, settings, strict, random = Math.random }) {
+export function buildPool({ candidates, seeds, tasteTracks, map = [], genres = null, common = new Map(), profile, history, session, settings, strict, model = null, near = new Map(), now = Date.now(), random = Math.random }) {
   const taste = new Map(tasteTracks.map(track => [track.videoId, track]));
   const factors = sessionSeedWeights(candidates, new Set(session), taste);
   const seedByKey = new Map(seeds.map(seed => [seed.sourceKey, seed]));
@@ -281,7 +292,7 @@ export function buildPool({ candidates, seeds, tasteTracks, map = [], genres = n
   const pool = new Map();
   const add = (track, details) => {
     const key = songKey(track);
-    if (!pool.has(key)) pool.set(key, { track, key, seed: null, base: 0, near: 0, origin: null, ...details });
+    if (!pool.has(key)) pool.set(key, { track, key, seed: null, base: 0, closeness: 0, origin: null, ...details });
     return pool.get(key);
   };
   // The listener's own upload of a song goes first, so it wins over a stranger's.
@@ -302,7 +313,7 @@ export function buildPool({ candidates, seeds, tasteTracks, map = [], genres = n
   for (const candidate of map) {
     const key = songKey({ title: candidate.title, channel: candidate.artist });
     if (strict && !pool.has(key)) continue;
-    Object.assign(add(fromCandidate(candidate)), { near: candidate.score, label: candidate.label });
+    Object.assign(add(fromCandidate(candidate)), { closeness: candidate.score, label: candidate.label });
   }
 
   const entries = [];
@@ -314,6 +325,7 @@ export function buildPool({ candidates, seeds, tasteTracks, map = [], genres = n
     if (dislikedSongs.has(key) || entry.taste?.disliked || entry.artists.some(artist => profile.blockedArtists.has(artist))) continue;
     // "Баста - Урбан" has no letter only Russian has: for a listener of mostly Russian songs it is one.
     if (!fitsLanguage(track, settings.language, entry.origin ?? (ownLanguage === settings.language ? 'similar' : null))) continue;
+    if (!strict && !isHolidayTime(now) && isHolidaySong(track.title)) continue;
     if (settings.character === 'favorite' && !entry.familiar) continue;
     if (settings.character === 'unfamiliar' && (entry.familiar || lastPlayed.has(key) || (plays.get(entry.artists[0]) ?? 0) > KNOWN_ARTIST_PLAYS)) continue;
 
@@ -322,7 +334,9 @@ export function buildPool({ candidates, seeds, tasteTracks, map = [], genres = n
     // Next to a chosen mood, a song that is only similar to a find of the search
     // must not win by general taste, or every mood would play the same songs.
     const offTopic = hasTopic && entry.origin === 'similar';
-    entry.score = entry.base + (offTopic ? 0.4 : 1.2) * entry.near - (offTopic ? 0.4 : 0)
+    const effects = model?.effect(describeTrack(track, { near: near.get(track.videoId), own: entry.familiar })) ?? {};
+    entry.score = entry.base + (offTopic ? 0.4 : 1.2) * entry.closeness - (offTopic ? 0.4 : 0)
+      + Object.values(effects).reduce((sum, effect) => sum + effect, 0)
       + 0.8 * (main ?? 0) + 0.3 * Math.max(0, ...others)
       // Among the loved tracks, those not heard for a while go first.
       + (entry.familiar ? 0.2 * cap(trackWeight(entry.taste), 4) + 0.4 * Math.min(1, (lastPlayed.get(key) ?? 300) / 300) : 0)
@@ -331,14 +345,27 @@ export function buildPool({ candidates, seeds, tasteTracks, map = [], genres = n
       // The language of a known artist is fine, whatever the title looks like.
       + (entry.familiar || settings.language || main > 0 || !profile.languages ? 0 : 1.5 * fit(profile.languages[scriptOf(track)], USUAL_LANGUAGE))
       + (entry.familiar || !version ? 0 : 0.7 * fit(profile.versions[version] ?? 0))
-      + 0.25 * random();
+      + SURPRISE * random();
     entry.skipped = !entry.familiar && skippedSongs.has(key);
-    entry.leading = entry.artists.some(artist => profile.leading?.has(artist));
+    entry.loved = main >= LOVED || entry.artists.some(artist => profile.leading?.has(artist));
     entry.direction = entry.seed?.sourceKey ?? entry.label ?? null;
     entry.reason = reasonFor(entry, profile);
     entries.push(entry);
   }
   return entries.sort((a, b) => b.score - a.score);
+}
+
+/** Every fourth track is one the listener already has, the rest are new. */
+const OWN_EVERY = 4;
+
+/**
+ * For pickNext: every which track should be one the listener already has.
+ * Someone who hears them to the end gets more of them, someone who skips them
+ * hardly any.
+ */
+export function ownEvery(model) {
+  const lead = Object.values(model.effect([['own:true', 1], ['own:false', -1]])).reduce((sum, effect) => sum + effect, 0);
+  return Math.min(12, Math.max(2, Math.round(OWN_EVERY * 2 ** (-1.5 * lead))));
 }
 
 /** Songs and artists played last, the latest first. */
@@ -369,8 +396,10 @@ export function freshArtists(pool, history, session) {
  * lately, at least five tracks after another one of the artist: when a pool has
  * no more of them, the caller should look further rather than play in a circle.
  * With `repeat` the pool is all there is, so the songs played longest ago return.
+ * own: `{ every, since }`, every which track is one the listener already has and
+ *   how many of this run came after the last one
  */
-export function pickNext(pool, { picked = [], history, session, settings, limit, repeat = false }) {
+export function pickNext(pool, { picked = [], history, session, settings, limit, own = { every: OWN_EVERY, since: session.length }, repeat = false }) {
   const recent = [...[...picked].reverse(), ...recentPlays(pool, history, session)];
   const chosen = new Set(picked.map(entry => entry.key));
   const isFresh = freshness(recent);
@@ -384,12 +413,13 @@ export function pickNext(pool, { picked = [], history, session, settings, limit,
 
   picked = [...picked];
   while (picked.length < limit) {
-    const wantFamiliar = !settings.character && (session.length + picked.length) % FAMILIAR_EVERY === FAMILIAR_EVERY - 1;
+    const lastOwn = [...picked].reverse().findIndex(entry => entry.familiar);
+    const wantFamiliar = !settings.character && (lastOwn < 0 ? own.since + picked.length : lastOwn) >= own.every - 1;
     let choice;
     for (const gap of repeat ? [ARTIST_GAP, 5, 1, 0] : [ARTIST_GAP, 5]) {
       const near = new Set(recent.slice(0, gap).flatMap(({ artists }) => artists));
-      const nearest = new Set(recent.slice(0, Math.min(gap, LEADING_GAP)).flatMap(({ artists }) => artists));
-      const fitting = pool.filter(entry => isFresh(entry) && !chosen.has(entry.key) && !entry.artists.some(artist => (entry.leading ? nearest : near).has(artist)));
+      const nearest = new Set(recent.slice(0, Math.min(gap, LOVED_GAP)).flatMap(({ artists }) => artists));
+      const fitting = pool.filter(entry => isFresh(entry) && !chosen.has(entry.key) && !entry.artists.some(artist => (entry.loved ? nearest : near).has(artist)));
       choice = (settings.character ? undefined : best(fitting.filter(entry => entry.familiar === wantFamiliar))) ?? best(fitting);
       if (choice) break;
     }

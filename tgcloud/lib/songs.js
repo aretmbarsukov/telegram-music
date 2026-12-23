@@ -83,6 +83,10 @@ export const versionOf = title => Object.keys(VERSIONS).find(kind => VERSIONS[ki
 const NOT_A_SONG = /(?<!\p{L})(?:karaoke|432\s*hz|караоке|минусовка|мінусовка|8d|(?:type|trap|free)\s*beats?|(?:минус|мінус|бит|біт)\s+для|(?:рэп|реп)\s+(?:минус|мінус|бит|біт)|loop(?:ed)?|\d+\s*(?:hours?|часа?|часов|годин[аи]?)|non-?stop|megamix|mixtape|playlist|сборник|збірка|teaser|trailer|тизер|трейлер|snippet|сниппет|сніпет|сериал|серіал|tutorial|behind the scenes|how to play|(?:best|top|greatest) (?:songs|hits)|greatest hits|(?:лучши[ех]|популярны[ех]|найкращі|кращі|популярні)\s+(?:\p{L}+\s+){0,2}(?:пес[её]?н|пісн|хит|хіт)\p{L}*|(?:топ|top)[\s-]*\d+|мотивация|мотивація|в стиле|у стилі)(?!\p{L})/iu;
 export const isSong = title => !NOT_A_SONG.test(title ?? '');
 
+const HOLIDAY = /christmas|\bxmas\b|jingle bells?|\bsanta (?:claus|baby|tell me)|let it snow|sleigh ride|carol of the bells|happy new year|feliz navidad|нов(?:ый|ым) год|новогодн|рождеств|дед мороз|снегурочк|[её]лочк|нов(?:ий|им) р(?:ік|оком)|новорічн|різдв|дід мороз|ялинк|колядк|щедрик|щедрівк/iu;
+/** Songs for the New Year and Christmas, which nobody wants to hear in July. */
+export const isHolidaySong = title => HOLIDAY.test(title ?? '');
+
 /** The language of a title, as far as its letters tell. */
 export function scriptOf(track) {
   const text = `${track.title ?? ''} ${track.channel ?? ''}`;

@@ -172,11 +172,17 @@ test('rate limits and the daily quota stop requests to YouTube', async () => {
 });
 
 const love = async videoId => {
+  cache.clear(); // The rate limit is per minute.
   await call('previewLink', { url: `https://youtu.be/${videoId}` });
   await call('setFavorite', { videoId, liked: true });
 };
 const ids = page => page.tracks.map(track => track.videoId);
-/** Plays My Vibe like the Mini App does: one track, a signal, the next page. */
+/** Plays a track like the Mini App does: a row in the history, then how much of it was heard. */
+async function play(videoId, share, source = 'vibe') {
+  const { id } = await call('addHistory', { videoId, source });
+  await call('setPlayTime', { id, heard: 200 * share, duration: 200 });
+}
+/** Listens to My Vibe: one track, how it went, the next page. */
 async function listen(count, { react = () => 'finish', ...input } = {}) {
   const session = [];
   const tracks = [];
@@ -185,13 +191,18 @@ async function listen(count, { react = () => 'finish', ...input } = {}) {
     cache.clear();
     const [track] = (await call('getMyVibe', { ...input, session: session.slice(-50) })).tracks;
     assert.ok(track, `the stream stopped after ${index} tracks`);
-    await call('addHistory', { videoId: track.videoId });
-    await call('addSignal', { videoId: track.videoId, signal: react(track) });
+    await play(track.videoId, { finish: 1, skip: 0.02 }[react(track)]);
     session.push(track.videoId);
     tracks.push(track);
   }
   return tracks;
 }
+const isLatin = track => !/[а-яіїєґ]/i.test(track.title);
+/** Chance without surprises. */
+const steady = t => {
+  let value = 1;
+  t.mock.method(Math, 'random', () => (value = value * 16_807 % 2_147_483_647) / 2_147_483_647);
+};
 
 test('My Vibe streams without repeats, spaces artists and mixes in loved tracks', async () => {
   for (const id of ['60ItHLz5WEA', '9bZkp7q19f0', 'kJQP7kiw5Fk', 'song0100000', 'song0200000']) await love(id);
@@ -505,6 +516,129 @@ test('My Vibe learns a taste map in the background, and a YouTube mix is not the
   assert.ok(!rows.some(row => ['similar:song0300000', 'similar:song0310000'].includes(row.sourceKey)), 'nothing is looked up for the mix');
   const page = await call('getMyVibe', { limit: 10 });
   assert.ok(!page.tracks.some(track => track.familiar && track.videoId.startsWith('song03')));
+});
+
+test('My Vibe turns to what gets heard and away from what gets skipped, within one run', async t => {
+  steady(t);
+  for (const id of ['song0000000', 'song0010000', 'song0200000', 'song0210000']) await love(id);
+  const latinShare = async welcome => {
+    await db.delete(schema.playbackHistory).run();
+    const tracks = await listen(20, { react: track => (isLatin(track) === welcome ? 'finish' : 'skip') });
+    return tracks.slice(5).filter(isLatin).length;
+  };
+  const [welcome, unwelcome] = [await latinShare(true), await latinShare(false)];
+  assert.ok(welcome >= unwelcome + 5, `${welcome} against ${unwelcome} of 15`);
+});
+
+test('My Vibe knows what the listener wants to hear at which hour', async t => {
+  steady(t);
+  const at = (day, hour) => t.mock.timers.setTime(Date.UTC(2026, 11, day, hour));
+  t.mock.timers.enable({ apis: ['Date'], now: Date.UTC(2026, 11, 1) });
+  const latin = ['song0200000', 'song0220000', 'song0240000'];
+  const cyrillic = ['song0000000', 'song0020000', 'song0040000'];
+  for (const id of [latin[0], cyrillic[0]]) await love(id);
+  for (const day of [7, 8, 9, 10]) {
+    for (const [hour, welcome, other] of [[8, latin, cyrillic], [20, cyrillic, latin]]) {
+      at(day, hour);
+      for (const id of welcome) await play(id, 1);
+      for (const id of other) await play(id, 0.02);
+    }
+  }
+  const latinAt = async hour => {
+    at(11, hour);
+    return (await call('getMyVibe', { limit: 10 })).tracks.filter(isLatin).length;
+  };
+  const [morning, evening] = [await latinAt(8), await latinAt(20)];
+  assert.ok(morning >= evening + 3, `${morning} in the morning, ${evening} in the evening`);
+});
+
+test('the plays tell how each track went', async t => {
+  const { loadPlays } = await import('./tgcloud/lib/listener.js');
+  const [MINUTE, DAY] = [60_000, 86_400_000];
+  const now = Date.UTC(2026, 11, 23, 20);
+  t.mock.timers.enable({ apis: ['Date'], now: now - 400 * DAY });
+  await call('previewLink', { url: 'https://youtu.be/song0200000' });
+  await call('previewLink', { url: 'https://youtu.be/song0210000' });
+  const [first, second] = ['song0200000', 'song0210000'];
+  const plays = async (rows, { likedAt = null, savedAt = null, disliked = false, playing } = {}) => {
+    await db.delete(schema.playbackHistory).run();
+    const values = rows.map(([minutesAgo, videoId, extra], index) => ({ id: `h${index}`, userId: mira.id, videoId, playedAt: Math.round(now - minutesAgo * MINUTE), ...extra }));
+    for (let index = 0; index < values.length; index += 100) await db.insert(schema.playbackHistory).values(values.slice(index, index + 100)).run();
+    return loadPlays(mira.id, [{ videoId: first, likedAt: likedAt && now - likedAt * MINUTE, savedAt: savedAt && now - savedAt * MINUTE, disliked }], { playing, now });
+  };
+  const outcomes = async (...args) => (await plays(...args)).map(play => play.outcome);
+  const heard = seconds => ({ heard: seconds, duration: 200, source: 'vibe' });
+
+  assert.deepEqual(await outcomes([[30, first, heard(200)], [20, second, heard(50)], [10, first, heard(0)]]), [1, -0.5, -1]);
+  // The songs last 190 seconds. Older plays only tell when the next one started.
+  assert.deepEqual(await outcomes([[90, first], [90 - 47.5 / 60, second], [80, first], [10, second]]), [-0.5, 1, null, null]);
+  assert.deepEqual(await outcomes([[30, first, heard(20)], [20, second, heard(200)]], { likedAt: 29 }), [2, 1], 'liked and gone on is liked');
+  assert.deepEqual(await outcomes([[30, first, heard(200)]], { disliked: true }), [-2]);
+
+  // What comes next is needed if the track going on gets skipped, until half of it was heard.
+  assert.deepEqual(await outcomes([[1, first, { source: 'vibe' }]], { playing: first }), [-1]);
+  assert.deepEqual(await outcomes([[1, first, heard(100)]], { playing: first }), [1]);
+  assert.deepEqual(await outcomes([[5, first, heard(200)]], { playing: second }), [1, -1], 'its row may come a moment later');
+
+  const own = async (...args) => (await plays(...args)).map(play => play.own);
+  assert.deepEqual(await own([[30, first, heard(9)], [10, first, heard(9)], [5, second, heard(9)]], { likedAt: 20 }), [false, true, false]);
+  assert.deepEqual(await own([[30, first, { heard: 9, duration: 200 }]], { savedAt: 90 }), [null], 'played from the library');
+  const current = (await plays([[200, first, heard(9)], [70, first, heard(9)], [30, second, heard(9)]])).map(play => play.current);
+  assert.deepEqual(current, [false, true, true], 'a long pause ends a run');
+  const year = 365 * 24 * 60;
+  assert.equal((await plays([[year + 9 * 24 * 60, first], ...Array.from({ length: 1000 }, () => [5, second])])).length, 1001, 'the same weeks of last year');
+  assert.equal((await plays([[year / 2, first], ...Array.from({ length: 1000 }, () => [5, second])])).length, 1000);
+});
+
+test('loved tracks whose similar songs get skipped lead the stream less, those with heard ones more', async t => {
+  steady(t);
+  t.mock.timers.enable({ apis: ['Date'], now: Date.UTC(2026, 11, 7, 9) });
+  // Two directions in one language: YouTube plays the artists 8 to 19 after each other, and 20 to 31.
+  const groupOf = videoId => (Number(videoId.slice(4, 7)) < 20 ? 8 : 20);
+  youtube.similar = videoId => Array.from({ length: 36 }, (_, index) => `song${String(groupOf(videoId) + index % 12).padStart(3, '0')}000${Math.floor(index / 12)}`);
+  for (const id of ['song0080000', 'song0200000']) await love(id);
+  await call('getMyVibe');
+  const build = async () => { for (let round = 0; round < local.queue.length; round++) await task('buildTaste', local.queue[round].input); };
+  await build();
+  await listen(8, { react: track => (groupOf(track.videoId) === 20 ? 'finish' : 'skip') });
+  t.mock.timers.tick(30 * 3_600_000);
+  cache.clear();
+  local.queue.length = 0;
+  await call('getMyVibe');
+  await build();
+  const next = ids(await call('getMyVibe', { limit: 5, settings: { character: 'unfamiliar' } }));
+  assert.ok(next.filter(videoId => groupOf(videoId) === 20).length >= 4, next.join());
+});
+
+test('saved songs come as often as the listener wants them', async t => {
+  steady(t);
+  for (let artist = 8; artist < 32; artist++) await love(`song${String(artist).padStart(3, '0')}0000`);
+  const ownSongs = async react => {
+    await db.delete(schema.playbackHistory).run();
+    return (await listen(30, { react })).slice(10).filter(track => track.familiar).length;
+  };
+  const skipped = await ownSongs(track => (track.familiar ? 'skip' : 'finish'));
+  const heard = await ownSongs(track => (track.familiar ? 'finish' : 'skip'));
+  assert.ok(heard >= 7 && skipped <= 3 && skipped >= 1, `${heard} against ${skipped} of 20`);
+});
+
+test('New Year songs play around the New Year only', async t => {
+  const { isHolidaySong } = await import('./tgcloud/lib/songs.js');
+  const holiday = ['Дискотека Авария - Новогодняя', 'Mariah Carey - All I Want for Christmas Is You', 'Щедрик', 'Wham! - Last Christmas', 'Винник - З Новим роком', 'Ёлочка гори', 'Jingle Bells'];
+  assert.deepEqual(holiday.filter(title => !isHolidaySong(title)), []);
+  const usual = ['Santa Lucia', 'Скриптонит - Положение', 'Баста - Урбан', 'Новый день', 'Белый снег', 'Океан Ельзи - Холодно', 'Santana - Maria Maria'];
+  assert.deepEqual(usual.filter(isHolidaySong), []);
+
+  steady(t);
+  t.mock.timers.enable({ apis: ['Date'], now: Date.UTC(2026, 6, 15, 18) });
+  for (const id of ['song0200000', 'song0210000']) await love(id);
+  const carol = youtube.addSong('song0220009', 'Velvet Static - Last Christmas', 'Velvet Static');
+  youtube.similar = () => [carol, 'song0230000', 'song0240000', 'song0250000', 'song0260000', 'song0270000'];
+  const hasCarol = async () => ids(await call('getMyVibe', { limit: 10 })).includes(carol);
+  assert.equal(await hasCarol(), false);
+  t.mock.timers.setTime(Date.UTC(2026, 11, 28, 18));
+  cache.clear();
+  assert.equal(await hasCarol(), true);
 });
 
 test('a play tells how well a track went: by the heart and by how long it was heard', async () => {

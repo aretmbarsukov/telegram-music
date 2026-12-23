@@ -26,6 +26,7 @@ const video = ([id, title, channelTitle, duration]) => ({
 });
 
 export function createFakeYouTube() {
+  const extra = [];
   const fake = {
     calls: [],
     fail: null, // { status, reason } makes every request fail
@@ -35,6 +36,11 @@ export function createFakeYouTube() {
       return Array.from({ length: 48 }, (_, index) => songs[(start + 1 + index) % songs.length][0]);
     },
     playlist: ['60ItHLz5WEA', '9bZkp7q19f0', 'kJQP7kiw5Fk'],
+    /** One more video for a test; returns its id. */
+    addSong(id, title, channel) {
+      extra.push([id, title, channel, 'PT3M20S']);
+      return id;
+    },
     async fetch(raw) {
       const url = new URL(raw);
       const path = url.pathname.split('/').at(-1);
@@ -64,7 +70,7 @@ export function createFakeYouTube() {
         }
         case 'videos': {
           const ids = params.get('id')?.split(',');
-          return respond(200, { items: (ids ? everything : catalog).filter(entry => !ids || ids.includes(entry[0])).map(video) });
+          return respond(200, { items: (ids ? [...everything, ...extra] : catalog).filter(entry => !ids || ids.includes(entry[0])).map(video) });
         }
         case 'search':
           return respond(200, { items: (/[а-яіїєґ]/i.test(params.get('q')) ? songs.slice(0, 24) : [...catalog, ...songs.slice(24, 68)]).map(([videoId]) => ({ id: { videoId } })) });
