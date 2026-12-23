@@ -15,11 +15,11 @@
 
 - Owner request: choose tracks for My Vibe even better. Read-only data of the live bot showed why it was weak: an automatic YouTube mix (`RD…`) among the playlists counted as the listener's own taste, "MACAN, ALBLAK 52" was a third artist, "Гуф" and "Guf" were two, several favourites had no title, and YouTube's lists of similar tracks repeat the same evergreens after any song.
 - `tgcloud/lib/songs.js` reads titles: all artists of a track, both spellings of a name, one key for every upload of a song, versions (remix, slowed, cover, live) and the language. The stream never plays two uploads of one song.
-- Taste map: the task `buildTaste`, queued by My Vibe once a day per listener, looks up what is similar to the 40 most loved tracks and searches for the 6 favourite artists, then ranks the songs (`tasteMap` in `wave.js`). It is kept as `taste:<user id>` in `recommendation_seeds`; there is no schema change. The first build costs up to about 700 quota units over three runs, a repeat within a week a few units.
+- Taste map: the task `buildTaste`, queued by My Vibe once a day per listener, looks up what is similar to the 40 most loved tracks and searches for the 6 favourite artists, then ranks the songs (`tasteMap` in `wave.js`). It is kept as `taste:<user id>` in `recommendation_seeds`; there is no schema change. The first build costs up to about 700 quota units, a repeat within a week a few units.
+- The platform stopped a dry run with `tgcloud run` after 3 seconds; tasks and endpoints are treated the same, which is not measured. So a build does up to 8 lookups and 1 search per run, stores each wave of 5 seeds before the next, starts no wave after 1.2 s and queues the next run (15 at most).
 - Scoring also uses the languages, genres (`topicDetails` of the YouTube API) and versions the listener has. Automatic mixes do not count; frequent plays do. Old likes fade to a half.
 - Mood and activity are searched in the listener's language and genre, for songs under 4 minutes; two of the first four such searches had found nothing usable.
 - A skip in the second half of a track is no longer a signal against it.
-- `scripts/preview-vibe.js` shows what My Vibe would play on the live data without deploying or storing anything.
 
 ## My Vibe as an endless personal stream — 2026-12-22
 

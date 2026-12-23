@@ -11,6 +11,12 @@ import { buildPool, dailyAnchors, freshArtists, pickNext, similarSeed, tasteAnch
 import { getSimilarIds, getTrendingMusic, getVideos, hasSpareQuota, isPlayable, NON_MUSIC_TITLE, searchVideoIds } from './youtube.js';
 
 const TRACK_LENGTH = { minSeconds: 60, maxSeconds: 15 * 60 };
+/**
+ * The platform stops a run after 3 seconds. YouTube is asked in small waves,
+ * each stored before the next, and no wave starts after this much time.
+ */
+const LAST_WAVE_MS = 1_200;
+const WAVE = 5;
 /** What one request may ask YouTube for: a search costs 100 quota units, the rest 1 or 2. */
 const SEARCHES_PER_REQUEST = 2;
 const LOOKUPS_PER_REQUEST = 6;
@@ -44,15 +50,10 @@ async function fetchSeeds(seeds) {
       return [seed.sourceKey, { error }];
     }
   })));
-  const videos = new Map();
-  let detailsError;
-  for (const ids of chunks([...new Set([...found.values()].flatMap(entry => entry.ids ?? []))], 50)) {
-    try {
-      for (const video of await getVideos(ids)) videos.set(video.videoId, video);
-    } catch (error) {
-      detailsError = error;
-    }
-  }
+  const ids = [...new Set([...found.values()].flatMap(entry => entry.ids ?? []))];
+  const details = await Promise.allSettled(chunks(ids, 50).map(getVideos));
+  const videos = new Map(details.flatMap(result => result.value ?? []).map(video => [video.videoId, video]));
+  const detailsError = details.find(result => result.reason)?.reason;
   return new Map([...found].map(([sourceKey, entry]) => {
     if (entry.error) return [sourceKey, entry.error];
     if (detailsError && entry.ids?.length && !entry.ids.some(id => videos.has(id))) return [sourceKey, detailsError];
@@ -67,34 +68,36 @@ const isLookup = seed => seed.kind === 'similar' || seed.kind === 'trending';
 /**
  * Candidates for every seed. A seed cached in `recommendation_seeds` never
  * reaches YouTube (an empty answer is cached too). When YouTube fails or
- * `budget` ({ searches, lookups }, spent here) runs out, expired rows are served.
+ * `budget` ({ searches, lookups, until }, spent here) runs out, expired rows
+ * are served. `left`: how many seeds still wait for YouTube.
  */
 async function loadSeedCandidates(seeds, budget, now) {
   const rows = await db.select().from(recommendationSeeds).where(inArray(recommendationSeeds.sourceKey, seeds.map(seed => seed.sourceKey))).all();
   const cached = new Map(rows.map(row => [row.sourceKey, row]));
   const missing = seeds.filter(seed => !(cached.get(seed.sourceKey)?.expiresAt > now));
   const allowed = missing.filter(seed => budget[isLookup(seed) ? 'lookups' : 'searches']-- > 0);
-  const fetched = allowed.length ? await fetchSeeds(allowed) : new Map();
-
-  const result = { candidates: [] };
-  for (const seed of seeds) {
-    const value = fetched.get(seed.sourceKey);
-    if (Array.isArray(value)) {
-      // Nothing found today may well be found tomorrow.
-      const row = { candidates: value, expiresAt: now + (value.length ? RECOMMENDATIONS_TTL_MS : DAY) };
-      await db.insert(recommendationSeeds).values({ sourceKey: seed.sourceKey, ...row })
-        .onConflictDoUpdate({ target: recommendationSeeds.sourceKey, set: row }).run();
-      result.candidates.push(...value);
-      continue;
+  const found = new Map(rows.map(row => [row.sourceKey, row.candidates]));
+  let left = missing.length;
+  let notice;
+  for (const wave of chunks(allowed, WAVE)) {
+    if (Date.now() > budget.until) break;
+    for (const [sourceKey, value] of await fetchSeeds(wave)) {
+      if (Array.isArray(value)) {
+        // Nothing found today may well be found tomorrow.
+        const row = { candidates: value, expiresAt: now + (value.length ? RECOMMENDATIONS_TTL_MS : DAY) };
+        await db.insert(recommendationSeeds).values({ sourceKey, ...row })
+          .onConflictDoUpdate({ target: recommendationSeeds.sourceKey, set: row }).run();
+        found.set(sourceKey, value);
+        left--;
+        continue;
+      }
+      if (!(value instanceof YouTubeError)) throw value;
+      notice = value.reason === 'daily_quota_budget_reached' || value.reason === 'quotaExceeded'
+        ? 'Ліміт YouTube на сьогодні вичерпано, тож граємо зі збережених добірок.'
+        : 'YouTube зараз недоступний, тож граємо зі збережених добірок.';
     }
-    result.candidates.push(...(cached.get(seed.sourceKey)?.candidates ?? []));
-    if (!value) continue;
-    if (!(value instanceof YouTubeError)) throw value;
-    result.notice ??= value.reason === 'daily_quota_budget_reached' || value.reason === 'quotaExceeded'
-      ? 'Ліміт YouTube на сьогодні вичерпано, тож граємо зі збережених добірок.'
-      : 'YouTube зараз недоступний, тож граємо зі збережених добірок.';
   }
-  return result;
+  return { candidates: seeds.flatMap(seed => found.get(seed.sourceKey) ?? []), left, notice };
 }
 
 /** Everything the listener liked, saved, played often, finished, skipped or disliked: one entry per video. */
@@ -146,10 +149,12 @@ async function loadHistory(userId) {
 // ---------- the taste map: built in the background once a day, kept among the seeds ----------
 
 const tasteKey = userId => `taste:${userId}`;
-const BUILD_BUDGET = { lookups: 20, searches: 2 };
+const BUILD_BUDGET = { lookups: 8, searches: 1 };
 const MAP_ARTISTS = 6;
 
-/** `{ map, genres }`; empty until the first build is done. */
+const NO_TASTE = { map: [], genres: null, notMusic: [] };
+
+/** `{ map, genres, notMusic }`; empty until the first build is done. */
 async function loadTasteMap(userId, now) {
   const row = await db.select().from(recommendationSeeds).where(eq(recommendationSeeds.sourceKey, tasteKey(userId))).get();
   // Ten minutes are plenty for a build, and a lost task is asked for again.
@@ -160,48 +165,53 @@ async function loadTasteMap(userId, now) {
       console.warn('Taste map was not queued', String(error?.description ?? error));
     }
   }
-  return row?.candidates ?? { map: [], genres: null };
-}
-
-/** Titles and genres of the most loved tracks, straight from YouTube: 1 quota unit for 50 tracks. */
-async function describeLoved(taste, now) {
-  const loved = taste.filter(track => trackWeight(track) > 0).sort((a, b) => trackWeight(b) - trackWeight(a)).slice(0, 100);
-  const videos = [];
-  try {
-    for (const ids of chunks(loved.map(track => track.videoId), 50)) videos.push(...await getVideos(ids));
-  } catch (error) {
-    if (!(error instanceof YouTubeError)) throw error;
-  }
-  await saveMetadata(videos, now);
-  const byId = new Map(videos.map(video => [video.videoId, video]));
-  const music = taste.flatMap(track => {
-    const video = byId.get(track.videoId);
-    if (!video) return [track];
-    return video.categoryId && video.categoryId !== '10' ? [] : [{ ...track, title: video.title, channel: video.channel, channelId: video.channelId }];
-  });
-  const described = videos.filter(video => video.genres.length);
-  const genres = {};
-  for (const genre of described.flatMap(video => video.genres)) genres[genre] = (genres[genre] ?? 0) + 1 / described.length;
-  return { music, genres: described.length >= 10 ? genres : null };
+  return row?.candidates ?? NO_TASTE;
 }
 
 /**
- * Looks up what is similar to the loved tracks (2 quota units each) and
- * searches for the favourite artists (100 units each); both are cached for a
- * week and shared. Stores the taste map and says whether anything is still to
- * be looked up.
+ * Fresh titles of the most loved tracks, straight from YouTube (1 quota unit
+ * for 50 tracks), their genres and the ids of what is no music at all.
  */
-export async function buildTaste(userId, { now = Date.now(), budget: { lookups, searches } = BUILD_BUDGET } = {}) {
+async function describeLoved(taste, now) {
+  const loved = taste.filter(track => trackWeight(track) > 0).sort((a, b) => trackWeight(b) - trackWeight(a)).slice(0, 100);
+  const videos = (await Promise.all(chunks(loved.map(track => track.videoId), 50).map(getVideos))).flat();
+  await saveMetadata(videos, now);
+  const described = videos.filter(video => video.genres.length);
+  const genres = {};
+  for (const genre of described.flatMap(video => video.genres)) genres[genre] = (genres[genre] ?? 0) + 1 / described.length;
+  return {
+    genres: described.length >= 10 ? genres : null,
+    notMusic: videos.filter(video => video.categoryId && video.categoryId !== '10').map(video => video.videoId),
+  };
+}
+
+/**
+ * Builds the taste map: looks up what is similar to the loved tracks (2 quota
+ * units each) and searches for the favourite artists (100 units each), cached
+ * for a week and shared. A run has time for a few of them, so the map grows
+ * from run to run. Returns true while something is still to be looked up.
+ */
+export async function buildTaste(userId, { first = true, now = Date.now(), budget = BUILD_BUDGET } = {}) {
+  const until = Date.now() + LAST_WAVE_MS;
   const history = await loadHistory(userId);
-  const taste = await loadTasteTracks(userId, history, now);
+  let taste = await loadTasteTracks(userId, history, now);
   if (!taste.some(track => trackWeight(track) > 0)) return false;
+  const row = await db.select().from(recommendationSeeds).where(eq(recommendationSeeds.sourceKey, tasteKey(userId))).get();
+  let { genres, notMusic } = row?.candidates ?? NO_TASTE;
   const spare = await hasSpareQuota();
-  const { music, genres } = await describeLoved(taste, now);
+  if (first && spare) {
+    try {
+      ({ genres, notMusic } = await describeLoved(taste, now));
+      taste = await loadTasteTracks(userId, history, now);
+    } catch (error) {
+      if (!(error instanceof YouTubeError)) throw error;
+    }
+  }
+  const music = taste.filter(track => !notMusic.includes(track.videoId));
   const profile = buildPreferenceProfile(music);
   const anchors = tasteAnchors(music);
-  const budget = spare ? { lookups, searches } : { lookups: 0, searches: 0 };
   const seeds = [...anchors.map(track => similarSeed(track)), ...profile.artists.slice(0, MAP_ARTISTS).map(artist => artistSeed(artist.label))];
-  const { candidates } = await loadSeedCandidates(seeds, budget, now);
+  const { candidates, left, notice } = await loadSeedCandidates(seeds, spare ? { ...budget, until } : { lookups: 0, searches: 0 }, now);
 
   const lists = new Map(anchors.map(track => [track.videoId, []]));
   const found = [];
@@ -210,10 +220,10 @@ export async function buildTaste(userId, { now = Date.now(), budget: { lookups, 
     else found.push(candidate);
   }
   const owned = new Set(music.filter(track => track.title).map(songKey));
-  const row = { candidates: { map: tasteMap({ anchors, lists, found, owned, profile }), genres }, expiresAt: now + DAY };
-  await db.insert(recommendationSeeds).values({ sourceKey: tasteKey(userId), ...row })
-    .onConflictDoUpdate({ target: recommendationSeeds.sourceKey, set: row }).run();
-  return spare && (budget.searches < 0 || budget.lookups < 0);
+  const next = { candidates: { map: tasteMap({ anchors, lists, found, owned, profile }), genres, notMusic }, expiresAt: now + DAY };
+  await db.insert(recommendationSeeds).values({ sourceKey: tasteKey(userId), ...next })
+    .onConflictDoUpdate({ target: recommendationSeeds.sourceKey, set: next }).run();
+  return spare && !notice && left > 0;
 }
 
 /** The track a run of My Vibe starts from ("My Vibe by this track"). */
@@ -255,6 +265,7 @@ function* seedTiers({ settings, strict, start, taste, genres, session, profile, 
  * The Mini App asks again after every track and replaces what is queued.
  */
 export async function getMyVibe(userId, { limit = 5, settings = {}, session = [], trackId = null, now = Date.now() } = {}) {
+  const until = Date.now() + LAST_WAVE_MS;
   const history = await loadHistory(userId);
   const taste = await loadTasteTracks(userId, history, now);
   const profile = buildPreferenceProfile(taste);
@@ -262,7 +273,7 @@ export async function getMyVibe(userId, { limit = 5, settings = {}, session = []
   const start = trackId ? await loadStartTrack(trackId, taste) : null;
   if (start && !session.includes(trackId)) session = [trackId, ...session];
   const strict = Boolean(start || settings.mood || settings.activity || settings.language === 'instrumental');
-  const { map, genres } = coldStart ? { map: [], genres: null } : await loadTasteMap(userId, now);
+  const { map, genres } = coldStart ? NO_TASTE : await loadTasteMap(userId, now);
   let notice = coldStart ? 'Постав ♥ кільком трекам або імпортуй плейлист, і вайб стане твоїм.' : undefined;
 
   const seeds = [];
@@ -272,7 +283,7 @@ export async function getMyVibe(userId, { limit = 5, settings = {}, session = []
   rebuild(settings);
 
   const loadTiers = async current => {
-    const budget = { searches: await hasSpareQuota() ? SEARCHES_PER_REQUEST : 0, lookups: LOOKUPS_PER_REQUEST };
+    const budget = { searches: await hasSpareQuota() ? SEARCHES_PER_REQUEST : 0, lookups: LOOKUPS_PER_REQUEST, until };
     const loadedKeys = new Set();
     let tiers = 0;
     for (const tier of seedTiers({ settings: current, strict, start, taste, genres, session, profile, now, pool: () => pool })) {

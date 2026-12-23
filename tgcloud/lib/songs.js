@@ -55,13 +55,16 @@ const VERSION_WORDS = new Set([
 
 /**
  * The same song for every upload of it: "Artist - Song (Official Video)" and
- * "Artist - Song [Lyrics]" share a key, so the stream does not play both.
+ * "Artist - Song [Lyrics]" share a key, so the stream does not play both. A
+ * title of three words or more is a key of its own, because uploads disagree
+ * about which of the artists comes first.
  */
 export function songKey(track) {
   const title = cleanTitle(track.title ?? '').replace(/\([^)]*\)|\[[^\]]*\]|【[^】]*】/g, ' ').split(/\s+\|+\s+|\s+\/\/\s+/)[0].trim();
   const song = (/^.{2,80}?\s+[-–—]\s+(.+)$/u.exec(title)?.[1] ?? title).replace(FEATURED, ' ');
-  const words = normalizeText(song).split(' ').filter(word => word && !VERSION_WORDS.has(word) && !/^(?:19|20)\d\d$/.test(word));
-  return `${artistKeys(track)[0] ?? ''}|${words.join(' ') || normalizeText(track.title ?? '')}`;
+  const words = normalizeText(song).split(' ').filter(word => word && !VERSION_WORDS.has(word) && !/^(?:19|20)\d\d$/.test(word)).map(nameKey);
+  const artist = words.length >= 3 ? '' : artistKeys(track)[0] ?? '';
+  return `${artist}|${words.join(' ') || nameKey(track.title ?? '')}`;
 }
 
 const VERSIONS = {
@@ -75,7 +78,7 @@ const VERSIONS = {
 export const versionOf = title => Object.keys(VERSIONS).find(kind => VERSIONS[kind].test(title ?? '')) ?? null;
 
 /** What nobody expects in a stream of songs. */
-const NOT_A_SONG = /(?<!\p{L})(?:karaoke|караоке|минусовка|мінусовка|8d|type\s*beat|loop(?:ed)?|\d+\s*(?:hours?|часа?|часов|годин[аи]?)|non-?stop|megamix|mixtape|playlist|сборник|збірка|teaser|trailer|тизер|трейлер|snippet|сниппет|сніпет|сериал|серіал|tutorial|behind the scenes|how to play|(?:best|top|greatest) (?:songs|hits)|greatest hits|лучшие песни|кращі пісні)(?!\p{L})/iu;
+const NOT_A_SONG = /(?<!\p{L})(?:karaoke|караоке|минусовка|мінусовка|8d|type\s*beat|loop(?:ed)?|\d+\s*(?:hours?|часа?|часов|годин[аи]?)|non-?stop|megamix|mixtape|playlist|сборник|збірка|teaser|trailer|тизер|трейлер|snippet|сниппет|сніпет|сериал|серіал|tutorial|behind the scenes|how to play|(?:best|top|greatest) (?:songs|hits)|greatest hits|лучшие песни|кращі пісні|(?:топ|top)[\s-]*\d+|мотивация|мотивація|в стиле|у стилі)(?!\p{L})/iu;
 export const isSong = title => !NOT_A_SONG.test(title ?? '');
 
 /** The language of a title, as far as its letters tell. */

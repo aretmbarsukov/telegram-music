@@ -280,6 +280,8 @@ test('titles tell the artists, the song and the language', async () => {
   assert.deepEqual(artistKeys({ title: 'Топит', channel: 'ANNA ASTI - Topic' }), ['anna asti']);
   const same = ['Баста ft. Гуф - Как есть (slowed by kirman)', 'Баста - Как есть [Official Video]', 'БАСТА — Как есть (feat. Гуф) | Премьера 2026'];
   assert.equal(new Set(same.map(title => songKey({ title }))).size, 1);
+  assert.equal(songKey({ title: 'ARTIK & ASTI - Лампочки (из альбома)' }), songKey({ title: 'Lampochki', channel: 'ARTIK & ASTI - Topic' }));
+  assert.equal(songKey({ title: 'Ноггано ft Гуф & АК 47 - Тем Кто с Нами' }), songKey({ title: 'АК-47 - Тем кто с нами (feat. Гуф & Ноггано)' }));
   assert.notEqual(songKey({ title: 'Баста - Урбан' }), songKey({ title: same[0] }));
   assert.deepEqual(['Осень (Remix)', 'Song (slowed + reverb)', 'Alive'].map(versionOf), ['remix', 'edit', null]);
   assert.deepEqual(['Song (Karaoke)', '3 часа музыки', 'Echo Sax End [Looped]', 'Playlist'].map(isSong), [false, false, false, false]);
@@ -298,7 +300,7 @@ test('the taste map ranks what fits many loved tracks over what YouTube shows ev
     row(`Случайный ${index} - Раз`, 10),
     row('Мой 1 - Песня (Lyrics)', 11),
   ]]));
-  const map = tasteMap({ anchors, lists, found: [row('Мой 2 - Другая', 0)], owned: new Set(['moi 1|песня']), profile: buildPreferenceProfile(anchors) });
+  const map = tasteMap({ anchors, lists, found: [row('Мой 2 - Другая', 0)], owned: new Set(['moi 1|pesnia']), profile: buildPreferenceProfile(anchors) });
   const place = title => map.findIndex(song => song.title === title);
   assert.ok(place('Близкий - Первая') < place('Sting - Evergreen'));
   assert.ok(place('Мой 2 - Другая') >= 0 && place('Мой 1 - Песня (Lyrics)') === -1, 'songs of loved artists, but not the ones already there');
@@ -312,10 +314,15 @@ test('My Vibe learns a taste map in the background, and a YouTube mix is not the
   assert.deepEqual(local.queue.map(entry => entry.name), ['buildTaste']);
   await call('getMyVibe');
   assert.equal(local.queue.length, 1, 'one build at a time');
-  youtube.calls.length = 0;
-  await task('buildTaste', local.queue[0].input);
-  assert.ok(youtube.calls.filter(path => path === 'search').length <= 2);
-  const rows = await db.select().from(schema.recommendationSeeds).all();
+  // Every run does a small part and queues the next one.
+  const loadRows = () => db.select().from(schema.recommendationSeeds).all();
+  for (let round = 0; round < local.queue.length; round++) {
+    youtube.calls.length = 0;
+    await task('buildTaste', local.queue[round].input);
+    assert.ok(youtube.calls.filter(path => path === 'search').length <= 1);
+  }
+  assert.ok(local.queue.length > 1 && local.queue.length <= 5, `${local.queue.length} runs`);
+  const rows = await loadRows();
   const { map } = rows.find(row => row.sourceKey === `taste:${mira.id}`).candidates;
   assert.ok(map.length > 10);
   assert.ok(!rows.some(row => ['similar:song0300000', 'similar:song0310000'].includes(row.sourceKey)), 'nothing is looked up for the mix');
