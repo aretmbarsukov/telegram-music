@@ -1,5 +1,12 @@
 # Handoff — 2026-12-22
 
+## Living light behind My Vibe — 2026-12-23
+
+- Owner request: make the background of My Vibe "in this style, but better". Read as: keep the glowing violet, pink and blue light on dark (no example was attached).
+- `public/js/vibe-light.js` draws it with WebGL: three lights in the mood's colours (`--wave-a`, `-b`, `-c` in `app.css`), bent by simplex noise so that they flow like silk. It flows faster while music plays, swells at every new track and sits behind the play button. The section now fills the whole pane under the top bar.
+- Kept light on purpose: at most 260 thousand pixels scaled up by the browser, 30 to 40 pictures a second, 10 in the PC app while its window has no focus (that page keeps running when hidden). It stops when the page is left. Without WebGL, or with software WebGL only, the old blurred circles stay; with reduced motion a still picture is drawn.
+- The light is kept dim behind the words. Measured in 14 moments of every mood: small text at least 4.7 to 1, the big title about 3 to 1. The colours for "energetic" and "happy" changed, because amber with mint turned muddy.
+
 ## My Vibe learns from every play — 2026-12-23
 
 - Owner request: the best possible choice for the moment of listening: where people stay longer, which type they like, time of day and season.
@@ -9,8 +16,9 @@
 - Until half of a track was heard, the next tracks are chosen as if it gets skipped.
 - A read-only run on the owner's real library before the deploy showed three faults, now fixed: a stream by a track took that track for a skipped one and moved away from it; streams by a track or a mood were led by what was played before they began; the lists for a mood had a workout video and a church choir (YouTube's topics tell: only music topics stay). A new song without a YouTube mix now leads to the artist's other songs and what is similar to them.
 - Artists the listener loves return after 8 tracks instead of 25. The taste map takes 24 artists (12 before), finds their own channels among similar tracks and adds their latest videos (`latest:<channel id>`, playlist `UULF…`, not documented by Google). A real check found songs, talk shows and adverts in that list, so it keeps only titles like "Artist - Song" from 10 thousand views on; `popular:` still needs 300 thousand. Songs for the New Year and Christmas play from 10 December to 14 January only; a song whose title names a season comes a little sooner in that season and later in the opposite one (`seasonOf`).
-- Compared in a made-up world (invented artists, songs and 96 listeners whose reactions were set to match the owner's numbers), two days each: 44 % of the new tracks liked instead of 29 %, 31 % skipped at once instead of 48 %. This is a model, not proof for real people.
+- Compared in a made-up world (invented artists, songs and 96 listeners whose reactions were set to match the owner's numbers), two days each: 44 % of the new tracks liked instead of 29 %, 32 % skipped at once instead of 48 %. This is a model, not proof for real people.
 - On the platform `Date.now()` stands still while code computes and moves on with requests, so a run cannot measure its own computing time. A build may take up to 40 short runs.
+- Live since 2026-12-23, 21:58 UTC, with the PC sign-in and PC app of PR #21 (merge commit 0ed5939); later deploys have to contain that commit. All modules and static files were compared with it. On the owner's library the first build took three runs of about 0.4 s and a stream of ten tracks 0.2 s. Not checked yet: that plays inside Telegram store `heard`.
 
 ## Port to Telegram Serverless — 2026-12-22
 
