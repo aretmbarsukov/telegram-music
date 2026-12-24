@@ -72,9 +72,10 @@ jobs:
         if: always()
         with: { name: screenshots-mouse, path: shots, if-no-files-found: ignore }
   # The installer waits in a draft release, which only the repository owner sees until it is published.
+  # Only from the branch of the Windows app: a build of another branch would replace it with older code.
   draft-release:
     needs: [build, mouse]
-    if: github.actor != 'dependabot[bot]'
+    if: contains(fromJSON('["main", "claude/project-thread-fczmrp"]'), github.ref_name)
     runs-on: ubuntu-latest
     permissions:
       contents: write
