@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
+import { readdir, readFile } from 'node:fs/promises';
 import { test } from 'node:test';
 
 const read = path => readFile(path, 'utf8');
@@ -20,7 +20,7 @@ test('Mini App has the desktop layout: sidebar, main view, queue pane and sticky
   assert.match(html, /<input id="seek"[^>]*type="range"/);
   assert.match(html, /<input id="volume"[^>]*type="range"/);
   assert.doesNotMatch(html, /<iframe|<audio/i, 'audio elements and the fallback player are created by script');
-  assert.match(html, /src="\/js\/main\.js\?v=35"/);
+  assert.match(html, /src="\/js\/main\.js\?v=37"/);
 });
 
 test('a phone gets a menu within reach of the thumb, a player over the whole screen and sheets from below', async () => {
@@ -109,6 +109,25 @@ test('desktop CSS uses a grid shell with responsive breakpoints', async () => {
   assert.match(css, /var\(--app-height/);
   assert.match(tokens, /:root\[data-theme="light"\]/);
   assert.doesNotMatch(tokens, /--tg-theme-/);
+});
+
+test('every text comes from the translations, so that the app speaks one language at a time', async () => {
+  const withoutComments = source => source.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|\s)\/\/.*$/gm, '$1');
+  // Lists of words to look for in titles are no texts.
+  const scripts = [...miniAppScripts.filter(path => !path.endsWith('track-colours.js')), 'public/js/serverless-api.js', 'public/js/tv-link.js', ...(await readdir('tv/src')).filter(name => name.endsWith('.js')).map(name => `tv/src/${name}`)];
+  const server = ['bot', 'chat-menu', 'endpoint', 'errors', 'library', 'my-vibe', 'notifications', 'playlists', 'seeds', 'sync', 'users'].map(name => `tgcloud/lib/${name}.js`);
+  const endpoints = (await readdir('tgcloud/endpoints')).map(name => `tgcloud/endpoints/${name}`);
+  for (const path of [...scripts, ...server, ...endpoints]) assert.deepEqual(withoutComments(await read(path)).match(/.*[а-яёіїєґ]{2}.*/gi) ?? [], [], path);
+  // main.js names these three by what they do at the moment.
+  const labels = [...(await read('public/index.html')).matchAll(/<\w+ [^>]*aria-label="([^"]+)"[^>]*>/g)].filter(([tag]) => !/data-i18n-aria|id="(play|repeat|mute)-toggle"/.test(tag));
+  assert.deepEqual([...new Set(labels.map(([, label]) => label))], ['Luna']);
+});
+
+test('the app tells the server its language, and a change of it is seen at once', async () => {
+  const main = await read('public/js/main.js');
+  assert.match(main, /\/api\/me\?language=/);
+  assert.match(main, /addEventListener\('luna:lang'/);
+  assert.doesNotMatch(main, /toLocaleString\(\)/, 'dates follow the language of the app, not of the device');
 });
 
 test('translations cover the same keys in every language', async () => {

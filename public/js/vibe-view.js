@@ -10,7 +10,7 @@ export const VIBE_OPTIONS = {
   activity: ['wake', 'road', 'work', 'workout', 'sleep'],
   character: ['favorite', 'unfamiliar', 'popular'],
   mood: ['energetic', 'happy', 'calm', 'sad'],
-  language: ['uk', 'ru', 'foreign', 'instrumental'],
+  language: ['uk', 'ru', 'es', 'foreign', 'instrumental'],
 };
 
 /** Both signs of a play button, the same as in index.html; the class is-on shows the pause. */
@@ -53,6 +53,12 @@ export function renderVibe({ tr }) {
   </section>`;
 }
 
+/** Why the server chose a track, in words; '' for a reason that this page does not know yet. See `why_…` in public/i18n.js. */
+export function whyText(why, tr) {
+  const key = `why_${why?.code}`, text = tr(key, why);
+  return text === key ? '' : text;
+}
+
 /** What the listener chose, in words: "Спокійне · Українська". */
 export function vibeSummary({ settings, start }, tr) {
   if (start) return tr('vibeByTrackName', { title: start.title });
@@ -84,7 +90,8 @@ function updateArtists(find, { artists, picking }, tr) {
   save.disabled = artists.saving;
 }
 
-export function updateVibe(root, { vibe, track, trackArt, look, favorite, active, playing, tr }) {
+/** `note`: what My Vibe has to say about its tracks. */
+export function updateVibe(root, { vibe, note, track, trackArt, look, favorite, active, playing, tr }) {
   const wave = root.querySelector('#wave');
   if (!wave) return;
   const find = selector => wave.querySelector(selector);
@@ -109,14 +116,14 @@ export function updateVibe(root, { vibe, track, trackArt, look, favorite, active
   const key = active && track ? track.id : '';
   if (box.dataset.key !== key) {
     box.dataset.key = key;
-    const reason = vibe.reasons[track?.id];
-    box.innerHTML = key ? `<span class="wave-fill" aria-hidden="true"><i class="play-slide"></i></span>${reason ? `<span class="wave-reason">${icon('spark')}<span>${esc(reason)}</span></span>` : ''}${trackArt}
+    const why = whyText(vibe.reasons[track?.id], tr);
+    box.innerHTML = key ? `<span class="wave-fill" aria-hidden="true"><i class="play-slide"></i></span>${why ? `<span class="wave-reason">${icon('spark')}<span>${esc(why)}</span></span>` : ''}${trackArt}
       <span class="title-text"><b title="${esc(track.title)}">${esc(track.title)}</b><small>${esc(track.channel || 'YouTube')}</small></span>
       <button type="button" class="wave-next" data-action="next" aria-label="${esc(tr('next'))}" title="${esc(tr('next'))}">${icon('next')}</button>` : `<p>${esc(tr('vibeCopy'))}</p>`;
   }
 
   const summary = vibeSummary(vibe, tr);
-  find('#wave-notice').textContent = vibe.notice;
+  find('#wave-notice').textContent = note;
   const tune = find('#wave-tune');
   tune.querySelector('span').textContent = summary || tr('vibeSettings');
   tune.setAttribute('aria-expanded', String(vibe.tuning));

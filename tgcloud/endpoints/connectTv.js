@@ -8,11 +8,11 @@ import { AppError } from '../lib/errors.js';
  * relay takes no messages from other websites.
  */
 export default endpoint('connectTv', async (user, { topic, box }) => {
-  if (!/^luna-tv-[\da-f]{32}$/.test(topic) || typeof box !== 'string' || box.length > 4_000 || !/^[\w-]+\.[\w-]+\.[\w-]+$/.test(box)) throw new AppError('Invalid link');
+  if (!/^luna-tv-[\da-f]{32}$/.test(topic) || typeof box !== 'string' || box.length > 4_000 || !/^[\w-]+\.[\w-]+\.[\w-]+$/.test(box)) throw new AppError('BAD_REQUEST');
   const response = await fetch(`https://ntfy.sh/${topic}`, { method: 'POST', headers: { 'Content-Type': 'text/plain' }, body: box });
   if (!response.ok) {
     console.error('TV relay', response.status);
-    throw new AppError('Не вдалося зв’язатися з телевізором. Спробуй ще раз за хвилину.');
+    throw new AppError('TV_RELAY');
   }
   return { sent: true };
 }, { limit: 10, windowSeconds: 600 });

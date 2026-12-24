@@ -6,7 +6,7 @@ import { nameKey } from '../lib/songs.js';
 /** Replaces the artists the listener chose for My Vibe. */
 export default endpoint('setVibeArtists', async (user, input) => {
   const names = (Array.isArray(input.artists) ? input.artists : []).slice(0, MAX_ARTISTS)
-    .map(name => requireText(name, 60, 'Некоректне ім\'я виконавця'));
+    .map(name => requireText(name, 60, 'ARTIST_NAME'));
   const chosen = names.filter((name, index) => nameKey(name) && names.findIndex(other => nameKey(other) === nameKey(name)) === index);
   await chooseArtists(user.id, chosen);
   return { chosen };

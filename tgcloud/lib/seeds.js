@@ -2,6 +2,7 @@ import { db, inArray } from 'sdk/db';
 import { recommendationSeeds } from '../schema.js';
 import { RECOMMENDATIONS_TTL_MS } from './config.js';
 import { YouTubeError } from './errors.js';
+import { artistNames, isLyricCopy } from './songs.js';
 import { chunks, DAY } from './util.js';
 import { getLatestIds, getPopularIds, getSimilarIds, getTrendingMusic, getVideos, hasSongTitle, isPlayable, looksLikeMusic, NON_MUSIC_TITLE, searchVideoIds } from './youtube.js';
 
@@ -26,6 +27,8 @@ function toCandidate(sourceKey, video, position) {
     duration: video.duration,
     views: video.views,
     genres: video.genres,
+    language: video.language,
+    published: video.published,
     position,
   };
 }
@@ -36,9 +39,13 @@ function toCandidate(sourceKey, video, position) {
  * the latest videos it is told by its title.
  */
 const MIN_VIEWS = { topic: 300_000, popular: 300_000, latest: 10_000 };
+/** In a chart, what is longer is a whole concert or a show. */
+const CHART_LENGTH = { minSeconds: 60, maxSeconds: 400 };
 
 function fits(kind, video) {
-  if (!isPlayable(video, TRACK_LENGTH) || NON_MUSIC_TITLE.test(video.title) || video.views < MIN_VIEWS[kind]) return false;
+  if (!isPlayable(video, kind === 'trending' ? CHART_LENGTH : TRACK_LENGTH) || NON_MUSIC_TITLE.test(video.title) || video.views < MIN_VIEWS[kind]) return false;
+  // In a chart, too, a song should say who sings it.
+  if (kind === 'trending' && (isLyricCopy(video) || !artistNames(video).length)) return false;
   if (kind === 'latest') return hasSongTitle(video);
   return kind === 'popular' ? looksLikeMusic(video) : !video.categoryId || video.categoryId === '10';
 }
@@ -75,7 +82,8 @@ const isLookup = seed => ['similar', 'popular', 'latest', 'trending'].includes(s
  * Candidates for every seed. A seed cached in `recommendation_seeds` never
  * reaches YouTube (an empty answer is cached too). When YouTube fails or
  * `budget` ({ searches, lookups, until }, spent here) runs out, expired rows
- * are served. `left`: how many seeds still wait for YouTube.
+ * are served. `left`: how many seeds still wait for YouTube; `note`: 'quota' or
+ * 'youtube' when it did not answer.
  */
 export async function loadSeedCandidates(seeds, budget, now) {
   if (!seeds.length) return { candidates: [], left: 0 };
@@ -85,13 +93,13 @@ export async function loadSeedCandidates(seeds, budget, now) {
   const allowed = missing.filter(seed => budget[isLookup(seed) ? 'lookups' : 'searches']-- > 0);
   const found = new Map(rows.map(row => [row.sourceKey, row.candidates]));
   let left = missing.length;
-  let notice;
+  let note;
   for (const wave of chunks(allowed, WAVE)) {
     if (Date.now() > budget.until) break;
     for (const [sourceKey, value] of await fetchSeeds(wave)) {
       if (Array.isArray(value)) {
-        // Nothing found today may well be found tomorrow.
-        const row = { candidates: value, expiresAt: now + (value.length ? RECOMMENDATIONS_TTL_MS : DAY) };
+        // Nothing found today may well be found tomorrow, and a chart is new every day.
+        const row = { candidates: value, expiresAt: now + (value.length && !sourceKey.startsWith('trending:') ? RECOMMENDATIONS_TTL_MS : DAY) };
         await db.insert(recommendationSeeds).values({ sourceKey, ...row })
           .onConflictDoUpdate({ target: recommendationSeeds.sourceKey, set: row }).run();
         found.set(sourceKey, value);
@@ -99,10 +107,8 @@ export async function loadSeedCandidates(seeds, budget, now) {
         continue;
       }
       if (!(value instanceof YouTubeError)) throw value;
-      notice = value.reason === 'daily_quota_budget_reached' || value.reason === 'quotaExceeded'
-        ? 'Ліміт YouTube на сьогодні вичерпано, тож граємо зі збережених добірок.'
-        : 'YouTube зараз недоступний, тож граємо зі збережених добірок.';
+      note = value.code === 'QUOTA' ? 'quota' : 'youtube';
     }
   }
-  return { candidates: seeds.flatMap(seed => found.get(seed.sourceKey) ?? []), left, notice };
+  return { candidates: seeds.flatMap(seed => found.get(seed.sourceKey) ?? []), left, note };
 }

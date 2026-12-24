@@ -16,7 +16,7 @@ async function claim(source, now) {
     .set({ status: 'RUNNING', lastAttemptAt: now, lastError: null })
     .where(and(eq(youtubeSources.id, source.id), or(ne(youtubeSources.status, 'RUNNING'), lt(youtubeSources.lastAttemptAt, now - STUCK_AFTER))))
     .returning({ id: youtubeSources.id });
-  if (!claimed.length) throw new AppError('Synchronization is already running', 'BUSY');
+  if (!claimed.length) throw new AppError('BUSY');
 }
 
 /** One-way sync of a YouTube playlist into the library; notifies about new tracks. */
@@ -70,6 +70,6 @@ async function recordFailure(source, error) {
 export async function syncPlaylist(userId, playlistId) {
   await ownPlaylist(userId, playlistId);
   const source = await getSource(playlistId);
-  if (!source) throw new AppError('Synchronized playlist not found', 'NOT_FOUND');
+  if (!source) throw new AppError('NOT_FOUND', 'Synchronized playlist not found');
   return syncSource(source);
 }
