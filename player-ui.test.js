@@ -20,7 +20,7 @@ test('Mini App has the desktop layout: sidebar, main view, queue pane and sticky
   assert.match(html, /<input id="seek"[^>]*type="range"/);
   assert.match(html, /<input id="volume"[^>]*type="range"/);
   assert.doesNotMatch(html, /<iframe|<audio/i, 'audio elements and the fallback player are created by script');
-  assert.match(html, /src="\/js\/main\.js\?v=36"/);
+  assert.match(html, /src="\/js\/main\.js\?v=40"/);
 });
 
 test('a phone gets a menu within reach of the thumb, a player over the whole screen and sheets from below', async () => {
@@ -49,7 +49,7 @@ test('a phone gets a menu within reach of the thumb, a player over the whole scr
 
 test('every element main.js looks up by id exists in the served HTML', async () => {
   const [source, html] = await Promise.all([read('public/js/main.js'), read('public/index.html')]);
-  const dynamic = new Set(['search-form', 'search-input', 'search-results', 'modal-submit', 'modal-error', 'playlist-name', 'playlist-url', 'import-preview', 'video-url', 'target-playlist', 'queue-body']);
+  const dynamic = new Set(['search-form', 'search-input', 'search-results', 'modal-submit', 'modal-error', 'playlist-name', 'playlist-url', 'import-preview', 'video-url', 'target-playlist', 'queue-body', 'pc-copy']);
   for (const [, id] of source.matchAll(/\$\('#([\w-]+)/g)) {
     if (dynamic.has(id) && !html.includes(`id="${id}"`)) assert.match(source, new RegExp(`id="${id}"`), `#${id} is rendered by main.js`);
     else assert.ok(html.includes(`id="${id}"`), `missing #${id}`);

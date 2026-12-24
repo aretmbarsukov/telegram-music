@@ -1,0 +1,59 @@
+{
+  "name": "luna-desktop",
+  "productName": "Luna",
+  "version": "1.0.3",
+  "private": true,
+  "description": "Luna for Windows: the music player with a mini-player on the taskbar",
+  "author": "Luna",
+  "type": "module",
+  "main": "src/main.js",
+  "scripts": {
+    "start": "electron .",
+    "test": "node --test test/*.test.js",
+    "dist": "electron-builder --win --publish never"
+  },
+  "dependencies": {
+    "electron-updater": "6.8.11",
+    "koffi": "3.5.1"
+  },
+  "devDependencies": {
+    "electron": "45.8.2",
+    "electron-builder": "26.18.0"
+  },
+  "build": {
+    "appId": "ai.tgcloud.luna",
+    "productName": "Luna",
+    "directories": {
+      "buildResources": "assets",
+      "output": "release"
+    },
+    "files": [
+      "src/**",
+      "ui/**",
+      "assets/*.png",
+      "package.json"
+    ],
+    "npmRebuild": false,
+    "win": {
+      "icon": "assets/icon.png",
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ]
+    },
+    "nsis": {
+      "oneClick": true,
+      "perMachine": false,
+      "artifactName": "Luna-Setup-${version}.${ext}",
+      "language": "1058"
+    },
+    "publish": {
+      "provider": "generic",
+      "url": "https://github.com/aretmbarsukov/telegram-music/releases/latest/download"
+    }
+  }
+}

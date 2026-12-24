@@ -1,4 +1,4 @@
-// Luna player for Telegram on computers and phones.
+// Luna player for Telegram on computers and phones, and Luna for Windows.
 // One long-lived YouTube player + PlayerQueue sit outside the views, so moving
 // between Home, Vibe, Search and playlists never interrupts playback. Views are
 // re-rendered as HTML strings; all interaction goes through a handful of
@@ -13,15 +13,18 @@ import { createPlayLine } from './play-line.js';
 import { bindReorder, bindSwipe } from './gestures.js';
 import { initializeTelegramWebApp, applyTelegramTheme } from './telegram-bridge.js';
 import { createApiClient, errorText, fetchHealth } from './api.js';
+import { connectMiniPlayer, desktop, readPcLink } from './desktop-bridge.js';
 import { cleanVibeSettings, renderVibe, updateVibe } from './vibe-view.js';
 import { dress, trackLook } from './track-colours.js';
 import { createTurns } from './turns.js';
 import { escapeHtml as esc, formatDuration, formatTime, icon, paletteFor, parsePlaylistId, parseVideoId, safeThumbnail, titleText } from './format.js';
 
 const SETTINGS_KEY = 'luna:settings-v1';
+/** The Luna for Windows that was confirmed on this computer, see connectPc(). */
+const PC_KEY = 'luna:pc';
 const VIBE_STALE_MS = 15 * 60_000;
 
-const telegram = window.Telegram?.WebApp;
+const telegram = desktop ? null : window.Telegram?.WebApp;
 const localApi = ['localhost', '127.0.0.1'].includes(location.hostname);
 const $ = selector => document.querySelector(selector);
 const $$ = selector => [...document.querySelectorAll(selector)];
@@ -193,7 +196,7 @@ async function bootstrap() {
     render();
     return;
   }
-  if (!telegram?.initData && !(localApi && health.devAuthEnabled)) {
+  if (!telegram?.initData && !desktop && !(localApi && health.devAuthEnabled)) {
     setConnection('error', ['error_NO_USER']);
     render();
     return;
@@ -220,6 +223,7 @@ async function bootstrap() {
   else if (state.route.name === 'vibe' && state.me) void preloadVibe();
   const playId = deepLink.get('play');
   if (playId) void playPlaylist(playId);
+  $('#pc-app').hidden = Boolean(desktop) || !navigator.userAgent.includes('Windows');
 }
 
 function mapPlaylistSummary(p) {
@@ -803,6 +807,69 @@ function addToPlaylistModal(videoId) {
   });
 }
 
+/** Offers the Windows app; the button is there only on Windows and outside the app itself. */
+function pcAppModal() {
+  // Asked for at once: Telegram opens links only right after a click.
+  const link = api('/api/pc-app');
+  link.catch(() => {}); // Reported when the button is pressed.
+  openModal({
+    title: tr('pcApp'),
+    body: `<p class="modal-copy">${esc(tr('pcAppCopy'))}</p><p class="notice">${esc(tr('pcAppWarning'))}</p>`,
+    submit: tr('pcAppDownload'),
+    onSubmit: async () => {
+      const { url } = await link;
+      if (telegram?.openLink) telegram.openLink(url);
+      else window.open(url, '_blank', 'noopener');
+    },
+  });
+}
+
+/**
+ * Luna for Windows asked Telegram to sign it in. A computer that was confirmed
+ * here before gets its answer at once: it asks again about once a day, because
+ * Telegram's server accepts the signed data only for so long.
+ */
+function connectPc(link) {
+  let known = null;
+  try { known = localStorage.getItem(PC_KEY); } catch { /* Telegram in a browser may keep nothing. */ }
+  if (link.device && known === link.device && telegram.platform === 'tdesktop') answerPc(link);
+  else connectPcModal(link);
+}
+
+/**
+ * Telegram Desktop shows the page of the PC app in place of this one, and that
+ * page comes back here as `?pc=done`. It refuses a fetch to the own computer.
+ * Elsewhere a browser has to bring the answer.
+ */
+function answerPc({ url }) {
+  if (telegram?.platform === 'tdesktop') location.replace(`${url}.back`);
+  else if (telegram?.openLink) telegram.openLink(url);
+  else window.open(url, '_blank', 'noopener');
+}
+
+/** Nothing leaves this page before the button is pressed. */
+function connectPcModal(link) {
+  const { code, device } = link;
+  openModal({
+    title: tr('pcConnectTitle'),
+    body: `<p class="modal-copy">${esc(tr('pcConnectCopy'))}</p><button type="button" class="button ghost" id="pc-copy">${esc(tr('pcCopyCode'))}</button><p class="notice">${esc(tr('pcCodeWarning'))}</p>`,
+    submit: tr('pcConnect'),
+    onSubmit: async () => {
+      try { if (device) localStorage.setItem(PC_KEY, device); } catch { /* It will ask again next time. */ }
+      answerPc(link);
+      return false; // The code stays at hand in case the browser does not open.
+    },
+  });
+  $('#pc-copy').onclick = async () => {
+    try {
+      await navigator.clipboard.writeText(code);
+      notify(tr('pcCodeCopied'));
+    } catch {
+      modalError(tr('pcCopyFailed'));
+    }
+  };
+}
+
 function renamePlaylistModal(id) {
   const playlist = state.playlists.find(p => p.id === id);
   if (!playlist) return;
@@ -1199,6 +1266,7 @@ function renderNowPlaying() {
   renderProgress();
   highlightRows();
   renderWave();
+  syncMiniPlayer();
   void takeColours();
 }
 
@@ -1349,6 +1417,7 @@ function handleAction(button, event) {
     case 'delete-playlist': deletePlaylistModal(playlistId); break;
     case 'create-playlist': createPlaylistModal(); break;
     case 'import': importModal(); break;
+    case 'pc-app': pcAppModal(); break;
     case 'toggle': togglePlay(); break;
     case 'next': step(1); break;
     case 'previous': step(-1); break;
@@ -1560,6 +1629,36 @@ function syncMediaSession() {
 cleanups.push(engine.on('state', syncMediaSession));
 cleanups.push(engine.on('time', syncMediaSession));
 
+// The mini-player on the Windows taskbar.
+const publishToMini = connectMiniPlayer(desktop, {
+  toggle: () => togglePlay(),
+  next: () => { if (queue.current) step(1); },
+  previous: () => { if (queue.current) step(-1); },
+  seek: seconds => engine.seek(seconds),
+  volume: percent => setVolume(Number(percent)),
+  volumeBy: delta => setVolume((settings.muted ? 0 : settings.volume) + Number(delta)),
+  mute: () => toggleMute(),
+  favorite: () => toggleFavorite(queue.current),
+});
+function syncMiniPlayer() {
+  const id = queue.current;
+  const track = id ? state.tracks[id] : null;
+  publishToMini({
+    track: track && { id, title: track.title, channel: track.channel || 'YouTube', thumbnail: safeThumbnail(track.thumbnail) || '' },
+    playing: state.playback.playing,
+    loading: state.playback.loading,
+    currentTime: Math.floor(state.playback.currentTime),
+    duration: Math.floor(state.playback.duration),
+    level: settings.volume,
+    muted: settings.muted,
+    favorite: state.favorites.includes(id),
+  });
+}
+if (desktop) {
+  desktop.onSession(() => { void bootstrap(); });
+  for (const type of ['state', 'time', 'volume']) cleanups.push(engine.on(type, syncMiniPlayer));
+}
+
 window.addEventListener('hashchange', onRouteChange, { signal });
 // Coming back to the Telegram window (e.g. after adding tracks on YouTube): refresh the library.
 window.addEventListener('focus', () => { void refreshPlaylists({ includeCurrent: true }); }, { signal });
@@ -1613,5 +1712,11 @@ state.route = parseRoute();
 render();
 onRouteChange();
 void bootstrap();
+if (new URLSearchParams(location.search).get('pc') === 'done') {
+  telegram?.close();
+} else {
+  const pcLink = readPcLink(location.search, telegram?.initData, telegram?.initDataUnsafe?.start_param);
+  if (pcLink) connectPc(pcLink);
+}
 
 window.Luna = Object.freeze({ queue, engine, unmount });

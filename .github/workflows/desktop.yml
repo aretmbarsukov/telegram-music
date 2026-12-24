@@ -1,0 +1,97 @@
+# Luna for Windows: tests it on a real Windows desktop and builds the installer.
+name: Luna for Windows
+on:
+  push:
+    paths: ['desktop/**', 'public/**', '.github/workflows/desktop.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: desktop-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 24 }
+      - run: npm ci --ignore-scripts
+      - run: npm ci
+        working-directory: desktop
+      - run: npm test
+        working-directory: desktop
+      - run: npm install --no-save --ignore-scripts playwright-core@1
+      - run: npm run dist
+        working-directory: desktop
+      - name: Build a newer version for the update test
+        shell: bash # PowerShell cuts -c.name=value in two.
+        run: npm run dist -- -c.extraMetadata.version=99.0.0 -c.directories.output=release-next
+        working-directory: desktop
+      - name: Install Luna
+        run: node desktop/test/update.mjs (Get-Item desktop/release/Luna-Setup-*.exe).FullName desktop/release-next 99.0.0 --install-only
+      - name: Test the installed app on the Windows taskbar
+        run: |
+          $env:LUNA_EXE = "$env:LOCALAPPDATA\Programs\luna-desktop\Luna.exe"
+          node desktop/test/smoke.mjs shots
+      - name: The same with a larger Windows text size (114 %)
+        run: |
+          New-Item -Path HKCU:\Software\Microsoft\Accessibility -Force | Out-Null
+          Set-ItemProperty HKCU:\Software\Microsoft\Accessibility TextScaleFactor 114 -Type DWord
+          $env:LUNA_EXE = "$env:LOCALAPPDATA\Programs\luna-desktop\Luna.exe"
+          node desktop/test/smoke.mjs shots/text-114
+      - name: The installed app updates itself
+        run: node desktop/test/update.mjs (Get-Item desktop/release/Luna-Setup-*.exe).FullName desktop/release-next 99.0.0
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: screenshots, path: shots, if-no-files-found: ignore }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Luna-Setup
+          path: |
+            desktop/release/Luna-Setup-*.exe
+            desktop/release/Luna-Setup-*.exe.blockmap
+            desktop/release/latest.yml
+  # The mini-player without a debugger, with a larger Windows text size.
+  mouse:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 24 }
+      - run: npm ci
+        working-directory: desktop
+      - name: The mini-player under a real mouse
+        run: |
+          New-Item -Path HKCU:\Software\Microsoft\Accessibility -Force | Out-Null
+          Set-ItemProperty HKCU:\Software\Microsoft\Accessibility TextScaleFactor 114 -Type DWord
+          node desktop/test/mouse.mjs shots/mouse
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: screenshots-mouse, path: shots, if-no-files-found: ignore }
+  # The installer waits in a draft release, which only the repository owner sees until it is published.
+  # Only from the branch of the Windows app: a build of another branch would replace it with older code.
+  draft-release:
+    needs: [build, mouse]
+    if: contains(fromJSON('["main", "claude/project-thread-fczmrp"]'), github.ref_name)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { path: files, merge-multiple: true }
+      - run: |
+          installer=$(ls files/Luna-Setup-*.exe)
+          version=$(basename "$installer" .exe); tag="desktop-v${version#Luna-Setup-}"
+          (cd files && zip -qr screenshots.zip . -i '*.png')
+          draft=$(gh release view "$tag" --json isDraft --jq .isDraft || echo missing)
+          case "$draft" in
+            missing) gh release create "$tag" --draft --target "$GITHUB_SHA" --title "Luna for Windows ${tag#desktop-v}" --notes "" "$installer" "$installer.blockmap" files/latest.yml files/screenshots.zip ;;
+            true) gh release edit "$tag" --draft --target "$GITHUB_SHA"; gh release upload "$tag" --clobber "$installer" "$installer.blockmap" files/latest.yml files/screenshots.zip ;;
+            *) echo "$tag is already published: raise the version in desktop/package.json" ;;
+          esac

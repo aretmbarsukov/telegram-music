@@ -4,7 +4,7 @@ import { textsIn } from './texts.js';
 
 /** The commands of the bot and the button beside the message field. */
 
-const COMMANDS = ['start', 'help', 'app', 'playlists', 'vibe', 'sync', 'add', 'settings'];
+const COMMANDS = ['start', 'help', 'app', 'playlists', 'vibe', 'pc', 'sync', 'add', 'settings'];
 
 export const commandsIn = language => COMMANDS.map(command => ({ command, description: textsIn(language)(`command_${command}`) }));
 export const menuButtonIn = (language, origin) => ({ type: 'web_app', text: textsIn(language)('menuButton'), web_app: { url: origin } });

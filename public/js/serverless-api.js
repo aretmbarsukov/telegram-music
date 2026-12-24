@@ -1,8 +1,11 @@
 // Telegram Serverless transport. The UI talks to a REST-style API; on
 // Telegram's hosting each of those requests is a function in tgcloud/endpoints/.
 
+import { desktop } from './desktop-bridge.js';
+
 const ROUTES = [
   ['GET', /^\/api\/me$/, 'getMe'],
+  ['GET', /^\/api\/pc-app$/, 'getPcApp'],
   ['GET', /^\/api\/playlists$/, 'listPlaylists'],
   ['POST', /^\/api\/playlists$/, 'createPlaylist'],
   ['GET', /^\/api\/playlists\/([^/]+)$/, 'getPlaylist', ['playlistId']],
@@ -43,20 +46,21 @@ export function resolveEndpoint(path, { method = 'GET', body } = {}) {
   throw new Error(`No serverless endpoint for ${method} ${path}`);
 }
 
-/** Calls an endpoint through Telegram, or directly on the local dev server. */
-function call(telegram, name, input) {
+/** Calls an endpoint through Telegram, or directly in the Windows app and on the local dev server. */
+async function call(telegram, name, input) {
   if (telegram?.initData) {
-    if (!telegram.Serverless?.call) return Promise.reject(Object.assign(new Error('This Telegram is too old'), { type: 'OLD_TELEGRAM' }));
+    if (!telegram.Serverless?.call) throw Object.assign(new Error('This Telegram is too old'), { type: 'OLD_TELEGRAM' });
     return new Promise((resolve, reject) => {
       telegram.Serverless.call(name, input, (error, result) => (error ? reject(error) : resolve(result)));
     });
   }
-  return fetch(`/api/${name}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(input) })
-    .then(response => response.json())
-    .then(data => {
-      if (!data.ok) throw Object.assign(new Error(data.description), { type: data.error_type, parameters: data.parameters });
-      return data.result;
-    });
+  const headers = { 'Content-Type': 'application/json' };
+  // The same header telegram-web-app.js sends from inside Telegram.
+  if (desktop) headers.Authorization = `TMA ${btoa(await desktop.getInitData())}`;
+  const response = await fetch(`/api/${name}`, { method: 'POST', headers, body: JSON.stringify(input) });
+  const data = await response.json();
+  if (!data.ok) throw Object.assign(new Error(data.description), { type: data.error_type, parameters: data.parameters, status: response.status });
+  return data.result;
 }
 
 export async function serverlessRequest(telegram, path, options, setConnection) {
@@ -66,7 +70,9 @@ export async function serverlessRequest(telegram, path, options, setConnection) 
   } catch (error) {
     // An ENDPOINT_ERROR is an answer (a duplicate, a bad link) and brings its code, see tgcloud/lib/errors.js; the rest are outages.
     const answered = error?.type === 'ENDPOINT_ERROR';
-    const code = answered ? error.parameters?.code : error?.type === 'OLD_TELEGRAM' ? 'OLD_TELEGRAM' : 'OFFLINE';
+    const expired = desktop && error?.status === 401;
+    if (expired) desktop.requestLogin();
+    const code = answered ? error.parameters?.code : expired ? 'PC_EXPIRED' : error?.type === 'OLD_TELEGRAM' ? 'OLD_TELEGRAM' : 'OFFLINE';
     const failure = Object.assign(new Error(error?.message || name, { cause: error }), { code });
     if (!answered) setConnection?.(failure);
     throw failure;

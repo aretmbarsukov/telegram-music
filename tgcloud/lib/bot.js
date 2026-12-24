@@ -5,6 +5,7 @@ import { getAppOrigin } from './config.js';
 import { AppError } from './errors.js';
 import { backgroundPlaybackUrl, buildM3u, m3uFileName } from './export.js';
 import { getMyVibe } from './my-vibe.js';
+import { getPcAppUrl } from './pc-app.js';
 import { getPlaylist, listPlaylists } from './playlists.js';
 import { syncPlaylist, syncSource } from './sync.js';
 import { languageOf, textsIn } from './texts.js';
@@ -96,6 +97,11 @@ async function sendVibe(chat) {
   ]);
 }
 
+// The installer is over 50 MB, the most a bot may send, so the button opens a link.
+async function sendPcApp(chat) {
+  await reply(chat, chat.say('pcAppHelp'), [[{ text: chat.say('pcAppDownload'), url: await getPcAppUrl() }]]);
+}
+
 async function syncAll(chat) {
   const sources = await db.select().from(youtubeSources).where(eq(youtubeSources.ownerId, chat.from.id)).all();
   if (!sources.length) return reply(chat, chat.say('nothingToSync'));
@@ -127,14 +133,24 @@ async function settingsScreen(chat, user) {
 
 // ---------- commands ----------
 const commands = {
-  async start(chat) {
-    await ensureUser(chat.from);
-    await reply(chat, chat.say('hello', { name: chat.from.first_name }));
+  async start(chat, payload) {
+    const { from, say } = chat;
+    await ensureUser(from);
+    // Luna for Windows opened the bot to sign in: pc_<port>_<one-time key>.
+    const pc = /^pc_(\d{4,5})_([\da-f]{32})$/.exec(payload);
+    if (pc) {
+      await reply(chat, say('pcQuestion'), [await appRow(say('pcConnect'), `?pc=${pc[1]}.${pc[2]}`)]);
+      return;
+    }
+    // t.me/<bot>?start=pc: a link to share the PC app.
+    if (payload === 'pc') return sendPcApp(chat);
+    await reply(chat, say('hello', { name: from.first_name }), [await openAppRow(chat), [button(say('pcApp'), 'pc')]]);
   },
   help: chat => reply(chat, chat.say('help')),
   app: chat => reply(chat, chat.say('openLibrary')),
   playlists: sendPlaylists,
   vibe: sendVibe,
+  pc: sendPcApp,
   sync: syncAll,
   add: chat => reply(chat, chat.say('howToAdd')),
   async settings(chat) {
@@ -143,15 +159,17 @@ const commands = {
 };
 
 export async function onMessage(message) {
-  const name = /^\/([a-z]+)(?:@\w+)?(?:\s|$)/i.exec(message.text ?? '')?.[1]?.toLowerCase();
+  const [, command, payload = ''] = /^\/([a-z]+)(?:@\w+)?(?:\s+(\S+)|\s|$)/i.exec(message.text ?? '') ?? [];
+  const name = command?.toLowerCase();
   if (!message.from || !name || !Object.hasOwn(commands, name)) return;
-  await commands[name](await openChat(message.chat.id, message.from));
+  await commands[name](await openChat(message.chat.id, message.from), payload);
 }
 
 // ---------- inline buttons ----------
 /** `[pattern, handler(chat, match, message)]`. */
 const callbacks = [
   [/^vibe:/, sendVibe],
+  [/^pc$/, sendPcApp],
   [/^playlist:list$/, sendPlaylists],
   [/^playlist:m3u:([\w-]+)$/, async (chat, [, id]) => { await sendM3u(chat, await getPlaylist(chat.from.id, id)); }],
   [/^playlist:sync:([\w-]+)$/, async (chat, [, id]) => {
