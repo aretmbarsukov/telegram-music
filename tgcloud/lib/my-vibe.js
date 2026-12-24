@@ -57,7 +57,7 @@ function* seedTiers({ settings, strict, start, taste, genres, plays, profile, no
   }
   const anchors = dailyAnchors(taste, Math.floor(now / DAY)).map(track => similarSeed(track, 0.8 * SIMILAR_WEIGHT));
   yield [...(topics.length ? [] : steer(SIMILAR_WEIGHT)), ...anchors, ...(settings.character === 'popular' ? [trendingSeed(profile)] : [])];
-  yield* fallbackTiers(profile);
+  yield* fallbackTiers(profile, settings.language);
 }
 
 /** Whether only tracks of the seeds fit, because nothing says whether a track from the library matches the wish. */

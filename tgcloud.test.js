@@ -283,6 +283,7 @@ test('My Vibe follows the settings: language, character, mood and a start track'
   assert.ok(popular.tracks.slice(0, 5).filter(track => track.familiar).length <= 1, 'the hits of the world, not only of the library');
   const unfamiliar = await page({ settings: { character: 'unfamiliar' } });
   assert.ok(unfamiliar.tracks.length === 10 && !unfamiliar.tracks.some(track => track.familiar));
+  assert.deepEqual(ids(unfamiliar).filter(id => ['000', '010', '020', '031'].includes(id.slice(4, 7))), [], 'nor by an artist the listener loves');
 
   youtube.calls.length = 0;
   const calm = await page({ settings: { mood: 'calm', activity: 'sleep' } });
@@ -466,6 +467,8 @@ test('skipping a saved song does not count against it, and Telegram tells a new 
   assert.equal(channelOf([{ ...other, channel: 'Matrang - Topic', channelId: 'UCtopic' }], 'matrang'), null);
   const chosen = buildPreferenceProfile([], { chosen: [{ name: 'MACAN', language: 'ru', channelId: 'UCmacan' }], locale: 'uk' });
   assert.deepEqual([searchLanguage(chosen), fallbackTiers(chosen)[0]], ['ru', [popularSeed({ channelId: 'UCmacan' }, 0.8)]]);
+  const searches = language => fallbackTiers(chosen, language).flat().filter(seed => seed.kind === 'curated').map(seed => seed.query);
+  assert.deepEqual([searches()[0], searches('uk')[0], searches('foreign')[0]], ['русские песни', 'українські пісні', 'pop hits'], 'broad searches in the language that was asked for');
   // The channel of an offered artist is known without a loved song on it.
   assert.equal(channelOf([{ ...loved, title: 'MORGENSHTERN - Дуло', channel: 'MORGENSHTERN - Topic' }], 'morgenshtern'), 'UCWnqnojAgMdN0fQpr_xByJw');
 });
@@ -797,9 +800,9 @@ test('a stranger that is no match at all waits even when the loved artists have 
   const loved = Array.from({ length: 12 }, (_, index) => makeTrack(`Любий ${index} - Перша`, { liked: true, views: 5e7 }));
   // The loved artists have only remixes, which this listener does not collect.
   const known = loved.map((_, artist) => ({ ...makeCandidate(`Любий ${artist} - Нова (Remix)`), score: 0.05 }));
-  const strangers = score => Array.from({ length: 20 }, (_, index) => ({ ...makeCandidate(`Чужий ${index} - Пісня`, 0, { views: 2e6 }), score }));
-  const count = async score => (await stream({ map: [...known, ...strangers(score)], tasteTracks: loved, count: 10, own: { every: 99, since: 0 } })).filter(entry => entry.kind === 'stranger').length;
-  assert.deepEqual([await count(0.05), await count(0.6)], [0, 2]);
+  const strangers = (score, views) => Array.from({ length: 20 }, (_, index) => ({ ...makeCandidate(`Чужий ${index} - Пісня`, 0, { views }), score }));
+  const count = async (...song) => (await stream({ map: [...known, ...strangers(...song)], tasteTracks: loved, count: 10, own: { every: 99, since: 0 } })).filter(entry => entry.kind === 'stranger').length;
+  assert.deepEqual([await count(0.05, 2e5), await count(0.6, 2e6)], [0, 2]);
 });
 
 test('a copy of a saved song under another name is not new', async () => {
@@ -859,6 +862,18 @@ test('the most loved artists lead, but leave room for the other loved ones', asy
   const tracks = (await stream({ map, tasteTracks: loved, count: 60, own: { every: 99, since: 0 } })).slice(20);
   const ofStars = tracks.filter(entry => entry.track.title.startsWith('Зірка')).length;
   assert.ok(ofStars >= 20 && ofStars <= 32, `${ofStars} of 40`);
+});
+
+test('a very loved artist does not come back like clockwork', async () => {
+  const others = Array.from({ length: 30 }, (_, index) => `Любий ${index}`);
+  const loved = [...Array.from({ length: 12 }, (_, index) => makeTrack(`Зірка - Хіт ${index}`, { liked: true })), ...others.map(name => makeTrack(`${name} - Перша`, { liked: true }))];
+  const map = ['Зірка', ...others].flatMap(name => Array.from({ length: 20 }, (_, index) => ({ ...makeCandidate(`${name} - Нова ${index}`), score: name === 'Зірка' ? 1 : 0.2 })));
+  let seed = 7;
+  const random = () => { seed = seed * 16807 % 2147483647; return seed / 2147483647; };
+  const tracks = await stream({ map, tasteTracks: loved, count: 80, own: { every: 99, since: 0 }, random });
+  const places = tracks.flatMap((entry, index) => (entry.track.title.startsWith('Зірка') ? [index] : []));
+  const gaps = places.slice(1).map((place, index) => place - places[index]);
+  assert.ok(Math.min(...gaps) >= 6 && Math.max(...gaps) <= 16 && new Set(gaps).size >= 3, gaps.join());
 });
 
 test('a song of a stranger hardly anyone knows waits, unless such songs are the taste', async () => {
