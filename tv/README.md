@@ -46,4 +46,4 @@ Telegram на телевізорі немає, а сервер не відпов
 - `src/focus.js` вибирає сусіда для стрілки, `src/remote.js` робить решту пульта, `src/shell.js` перебудовує сторінку, `src/compat.js` дає старим телевізорам те, чого їм бракує.
 - `src/tv.css`: 1rem = 1/120 ширини. Chromium 68 не знає `gap` у flex, `inset`, `aspect-ratio`, `color-mix`, `:is`, а кнопка там не може бути grid.
 - `android/`: одна Activity з WebView без бібліотек. Сторінка викликає `window.lunaAndroid`, застосунок викликає `lunaTv.back()` і `lunaTv.media(…)`. Встановлені версії живуть довго, тож ці назви мають працювати й далі.
-- `.github/workflows/tv.yml` встановлює APK на віртуальний Android TV 11 і 14 і проходить його кнопками пульта (`android/test.mjs`).
+- `.github/workflows/tv.yml` встановлює APK на віртуальний Android TV 12 і 14 і проходить його кнопками пульта (`android/test.mjs`).
