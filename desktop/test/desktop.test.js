@@ -1,19 +1,20 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { request } from 'node:http';
-import { mkdtemp, readFile } from 'node:fs/promises';
+import { mkdtemp, readdir, readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { readPcLink } from '../../public/js/desktop-bridge.js';
 import { readCode, startLinkServer } from '../src/link-server.js';
 import { coversScreen, miniBounds, panelBounds } from '../src/placement.js';
 import { cleanInitData, createSession } from '../src/session.js';
+import { TEXTS, textsIn } from '../ui/texts.js';
 
 const initData = new URLSearchParams({ user: JSON.stringify({ id: 7, first_name: 'Міра' }), auth_date: '1798000000', hash: 'ab12' }).toString();
 
 test('signing in: the Mini App answers the link the Windows app opened', async t => {
   const received = [];
-  const link = await startLinkServer(value => received.push(value));
+  const link = await startLinkServer(value => received.push(value), textsIn('fr'));
   t.after(link.close);
   assert.ok(`pc_${link.port}_${link.key}`.length <= 64, 'fits a Telegram start parameter');
   const { url } = readPcLink(`?pc=${link.port}.${link.key}`, initData);
@@ -22,6 +23,8 @@ test('signing in: the Mini App answers the link the Windows app opened', async t
 
   const page = await fetch(origin);
   assert.match(page.headers.get('content-security-policy'), /default-src 'none'/);
+  const html = await page.text();
+  for (const key of ['linkWait', 'linkDone', 'linkExpired']) assert.ok(html.includes(TEXTS.fr[key]), key);
   assert.equal(await post(`${'0'.repeat(32)}.${hash.split('.')[1]}`), 400, 'a wrong key');
   assert.equal(await post(`${link.key}.bm90aGluZw`), 400, 'not init data');
   assert.equal(await post('x'.repeat(20_000)), 413);
@@ -86,4 +89,24 @@ test('the strip hides with the taskbar and under full-screen windows', () => {
   assert.equal(coversScreen({ x: -8, y: -8, width: 1936, height: 1048 }, screen), false, 'a maximised window');
   const vertical = miniBounds({ taskbar: { x: 0, y: 0, width: 62, height: 1080 }, tray: null, screen, workArea: { ...screen, x: 62, width: 1858 } });
   assert.ok(vertical.y + vertical.height <= 1080);
+});
+
+test('every text comes from ui/texts.js and exists in every language', async () => {
+  const keys = Object.keys(TEXTS.ru);
+  const names = text => [...text.matchAll(/\{\w+\}/g)].map(String);
+  for (const [language, texts] of Object.entries(TEXTS)) {
+    assert.deepEqual(Object.keys(texts), keys, language);
+    for (const key of keys) assert.deepEqual(names(texts[key]), names(TEXTS.ru[key]), `${language}: ${key}`);
+  }
+  const used = new Set();
+  for (const folder of ['../src/', '../ui/']) {
+    for (const name of await readdir(new URL(folder, import.meta.url))) {
+      if (name === 'texts.js') continue;
+      const source = await readFile(new URL(folder + name, import.meta.url), 'utf8');
+      assert.doesNotMatch(source, /[а-яёіїєґ]/i, name);
+      for (const [, key] of source.matchAll(/data-(?:text|label|tip|hint)="(\w+)"/g)) used.add(key);
+      for (const [call] of source.matchAll(/say\([^)]*/g)) for (const [, key] of call.matchAll(/'(\w+)'/g)) used.add(key);
+    }
+  }
+  assert.deepEqual([...used].filter(key => key !== 'language').sort(), [...keys].sort());
 });

@@ -1,8 +1,8 @@
-<!doctype html><html lang="uk"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'"><title>Luna</title><link rel="stylesheet" href="connect.css"></head>
-<body><main><div class="moon" aria-hidden="true">☾</div><h1>Luna на ПК</h1>
-<p>Увійди через Telegram, щоб тут були твої плейлисти, улюблене і «Мій вайб».</p>
-<button id="start" class="primary">Підключити Telegram</button>
-<div id="steps" hidden><ol><li>У Telegram натисни «Почати», а потім «💻 Підключити ПК».</li><li>У застосунку, що відкриється, підтвердь підключення.</li></ol>
-<details><summary>Нічого не сталося?</summary><p>Натисни в Telegram «Скопіювати код» і встав його сюди. Нікому його не надсилай: він відкриває твою бібліотеку.</p>
-<form id="form"><input id="code" type="password" autocomplete="off" placeholder="Код" aria-label="Код"><button>Увійти</button></form></details></div>
+<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'"><title>Luna</title><link rel="stylesheet" href="connect.css"></head>
+<body><main><div class="moon" aria-hidden="true">☾</div><h1 data-text="connectTitle"></h1>
+<p data-text="connectCopy"></p>
+<button id="start" class="primary" data-text="connectStart"></button>
+<div id="steps" hidden><ol><li data-text="connectStepBot"></li><li data-text="connectStepApp"></li></ol>
+<details><summary data-text="connectNothing"></summary><p data-text="connectCode"></p>
+<form id="form"><input id="code" type="password" autocomplete="off" data-hint="code" data-label="code"><button data-text="signIn"></button></form></details></div>
 <p id="error" role="alert" hidden></p></main><script type="module" src="connect.js"></script></body></html>

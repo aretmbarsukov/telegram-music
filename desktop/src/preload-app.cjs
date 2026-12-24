@@ -2,6 +2,9 @@
 // remote, so it gets only what the mini-player and signing in need.
 const { contextBridge, ipcRenderer } = require('electron');
 
+// The program speaks the language chosen in the page: public/i18n.js tells of it at the start and at every change.
+window.addEventListener('luna:lang', () => ipcRenderer.send('page:language', document.documentElement.lang));
+
 contextBridge.exposeInMainWorld('lunaDesktop', {
   getInitData: () => ipcRenderer.invoke('session:get'),
   requestLogin: () => ipcRenderer.send('session:expired'),

@@ -1,4 +1,7 @@
+import { openedIn, translate } from './texts.js';
+
 const { connect } = window;
+const say = translate(openedIn());
 const $ = id => document.getElementById(id);
 
 function fail(message) {
@@ -11,14 +14,14 @@ $('start').addEventListener('click', async () => {
   try {
     await connect.start();
     $('steps').hidden = false;
-    $('start').textContent = 'Відкрити Telegram ще раз';
+    $('start').textContent = say('connectAgain');
   } catch {
-    fail('Не вдалося відкрити Telegram.');
+    fail(say('telegramFailed'));
   }
 });
 
 $('form').addEventListener('submit', async event => {
   event.preventDefault();
   const accepted = await connect.paste($('code').value);
-  if (!accepted) fail('Код не підходить. Натисни «Відкрити Telegram ще раз» і скопіюй новий.');
+  if (!accepted) fail(say('codeFailed'));
 });

@@ -9,6 +9,7 @@ import { createMiniPlayer } from './mini-player.js';
 import { createSession } from './session.js';
 import { createSettings } from './settings.js';
 import { startUpdates } from './updater.js';
+import { isLanguage, textsIn } from '../ui/texts.js';
 
 const BOT = 'lunaa_musicbot';
 // Tests point the app at the dev server; only this computer is accepted.
@@ -31,6 +32,11 @@ let session;
 let settings;
 let playing = false;
 let updates = null;
+
+/** A text of ui/texts.js in the language of the page. */
+const say = (key, vars) => textsIn(settings.get('language'))(key, vars);
+/** A window of ui/ in it. */
+const loadUi = (win, file) => win.loadFile(join(uiDir, file), { query: { language: settings.get('language') } });
 
 // ---------- windows ----------
 function openExternal(url) {
@@ -56,7 +62,7 @@ function createMainWindow() {
   });
   webContents.on('did-fail-load', (_event, code, _description, _url, isMainFrame) => {
     if (!isMainFrame || code === -3) return; // -3: replaced by another load.
-    void mainWindow?.loadFile(join(uiDir, 'offline.html'));
+    if (mainWindow) void loadUi(mainWindow, 'offline.html');
     setTimeout(() => { if (mainWindow) void mainWindow.loadURL(APP_ORIGIN).catch(() => {}); }, 8_000);
   });
   webContents.on('render-process-gone', () => { mini?.setState(null); void mainWindow?.loadURL(APP_ORIGIN).catch(() => {}); });
@@ -68,7 +74,7 @@ function createMainWindow() {
     mainWindow.hide();
     if (settings.get('trayHintShown')) return;
     settings.set({ trayHintShown: true });
-    new Notification({ title: 'Luna грає далі', body: 'Керуй музикою на панелі завдань. Закрити зовсім: значок Luna біля годинника → «Вийти».', icon }).show();
+    new Notification({ title: say('hiddenTitle'), body: say('hiddenCopy'), icon }).show();
   });
   mainWindow.on('closed', () => { mainWindow = null; });
   reportShown(mainWindow);
@@ -100,7 +106,7 @@ function showMain() {
 function showConnect() {
   if (connectWindow) return connectWindow.focus();
   connectWindow = new BrowserWindow({
-    width: 440, height: 560, resizable: false, maximizable: false, title: 'Luna', icon, backgroundColor: '#0b0b10', autoHideMenuBar: true,
+    width: 440, height: 620, resizable: false, maximizable: false, title: 'Luna', icon, backgroundColor: '#0b0b10', autoHideMenuBar: true,
     webPreferences: { preload: join(here, 'preload-connect.cjs'), sandbox: true, contextIsolation: true },
   });
   connectWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
@@ -109,7 +115,7 @@ function showConnect() {
     connectWindow = null;
     stopLink();
   });
-  void connectWindow.loadFile(join(uiDir, 'connect.html'));
+  void loadUi(connectWindow, 'connect.html');
 }
 
 // ---------- signing in ----------
@@ -121,7 +127,7 @@ function stopLink() {
 
 async function startLink() {
   stopLink();
-  link = await startLinkServer(initData => { void signIn(initData); });
+  link = await startLinkServer(initData => { void signIn(initData); }, say);
   linkTimer = setTimeout(stopLink, LINK_TIMEOUT);
   const start = `pc_${link.port}_${link.key}`;
   const hasTelegram = Boolean(app.getApplicationNameForProtocol('tg://'));
@@ -151,19 +157,19 @@ function menu() {
   const { openAtLogin } = app.getLoginItemSettings();
   const newVersion = updates?.version();
   return Menu.buildFromTemplate([
-    ...(newVersion ? [{ label: `Оновити до ${newVersion} і перезапустити`, click: updates.install }, { type: 'separator' }] : []),
-    { label: 'Відкрити Luna', click: showMain },
+    ...(newVersion ? [{ label: say('update', { version: newVersion }), click: updates.install }, { type: 'separator' }] : []),
+    { label: say('open'), click: showMain },
     { type: 'separator' },
-    { label: playing ? 'Пауза' : 'Слухати', enabled: Boolean(mainWindow), click: () => command('toggle') },
-    { label: 'Наступний трек', enabled: Boolean(mainWindow), click: () => command('next') },
-    { label: 'Попередній трек', enabled: Boolean(mainWindow), click: () => command('previous') },
+    { label: say(playing ? 'pause' : 'play'), enabled: Boolean(mainWindow), click: () => command('toggle') },
+    { label: say('next'), enabled: Boolean(mainWindow), click: () => command('next') },
+    { label: say('previous'), enabled: Boolean(mainWindow), click: () => command('previous') },
     { type: 'separator' },
-    { label: 'Міні-плеєр', submenu: [place('Справа, біля годинника', 'right'), place('Зліва', 'left'), place('Вимкнути', 'off')] },
-    { label: 'Запускати разом із Windows', type: 'checkbox', checked: openAtLogin, click: item => app.setLoginItemSettings({ openAtLogin: item.checked, args: ['--hidden'] }) },
-    { label: 'Вийти з акаунта', enabled: Boolean(session.get()), click: () => { void signOut(); } },
+    { label: say('miniPlayer'), submenu: [place(say('miniRight'), 'right'), place(say('miniLeft'), 'left'), place(say('miniOff'), 'off')] },
+    { label: say('openAtLogin'), type: 'checkbox', checked: openAtLogin, click: item => app.setLoginItemSettings({ openAtLogin: item.checked, args: ['--hidden'] }) },
+    { label: say('signOut'), enabled: Boolean(session.get()), click: () => { void signOut(); } },
     { type: 'separator' },
-    { label: `Версія ${app.getVersion()}`, enabled: false },
-    { label: 'Вийти', click: () => app.quit() },
+    { label: say('version', { version: app.getVersion() }), enabled: false },
+    { label: say('quit'), click: () => app.quit() },
   ]);
 }
 
@@ -179,6 +185,11 @@ const fromMini = event => Boolean(mini?.owns(event.sender));
 function registerMessages() {
   ipcMain.handle('session:get', event => (fromPage(event) ? session.get() ?? '' : ''));
   ipcMain.on('session:expired', event => { if (fromPage(event)) showConnect(); });
+  ipcMain.on('page:language', (event, language) => {
+    if (!fromPage(event) || !isLanguage(language) || language === settings.get('language')) return;
+    settings.set({ language });
+    mini?.sendLanguage();
+  });
   ipcMain.on('player:state', (event, state) => {
     if (!fromPage(event)) return;
     playing = Boolean(state?.playing);
@@ -239,7 +250,7 @@ async function start() {
       isIdle: () => !playing && !connectWindow && !mainWindow?.isVisible(),
       beforeInstall: () => settings.set({ openHidden: !mainWindow?.isVisible() && !connectWindow }),
       onReady: version => {
-        const note = new Notification({ title: `Luna ${version} готова`, body: 'Встановиться сама, коли музика не гратиме й вікно буде закрите. Натисни, щоб оновити зараз.', icon });
+        const note = new Notification({ title: say('updateTitle', { version }), body: say('updateCopy'), icon });
         note.on('click', () => updates.install());
         note.show();
       },

@@ -1,7 +1,8 @@
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
+import { DEFAULT_LANGUAGE } from '../ui/texts.js';
 
-const DEFAULTS = { mini: 'right', width: 1240, height: 800, trayHintShown: false, openHidden: false };
+const DEFAULTS = { language: DEFAULT_LANGUAGE, mini: 'right', width: 1240, height: 800, trayHintShown: false, openHidden: false };
 
 /** Small JSON settings file. `mini`: 'right' | 'left' | 'off'. */
 export function createSettings(file) {
