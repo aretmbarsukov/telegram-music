@@ -1,10 +1,14 @@
 // Shared by the strip on the taskbar (mini.html) and the large player (panel.html).
+import { DEFAULT_LANGUAGE, textsIn, translate } from './texts.js';
+
 const { mini } = window;
 const $ = id => document.getElementById(id);
 const root = $('root');
 const seek = $('seek');
 const volume = $('volume');
 let dragging = null;
+let say = textsIn(DEFAULT_LANGUAGE);
+let shown = null;
 
 const time = seconds => {
   const whole = Math.max(0, Math.floor(seconds || 0));
@@ -15,11 +19,12 @@ const time = seconds => {
 const fill = input => input.style.setProperty('--fill', `${(Number(input.value) / Number(input.max)) * 100}%`);
 
 function render(state) {
+  shown = state;
   const { track = null, playing = false, loading = false, currentTime = 0, duration = 0, level = 80, muted = false, favorite = false } = state ?? {};
   $('title').textContent = track?.title ?? 'Luna';
-  $('channel').textContent = track ? track.channel : 'Увімкнути «Мій вайб»';
+  $('channel').textContent = track ? track.channel : say('startVibe');
   $('art').style.backgroundImage = track?.thumbnail ? `url(${JSON.stringify(track.thumbnail)})` : '';
-  $('toggle').setAttribute('aria-label', playing ? 'Пауза' : 'Слухати');
+  $('toggle').setAttribute('aria-label', say(playing ? 'pause' : 'play'));
   root.classList.toggle('is-playing', playing);
   root.classList.toggle('is-loading', loading);
   root.classList.toggle('is-empty', !track);
@@ -64,5 +69,8 @@ if (seek) {
 
 mini.onVisible(visible => root.classList.toggle('is-visible', visible));
 mini.onState(render);
-render(null);
+mini.onLanguage(language => {
+  say = translate(language);
+  render(shown);
+});
 mini.ready();

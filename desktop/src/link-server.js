@@ -22,21 +22,19 @@ export function readCode(code, key) {
   return cleanInitData(Buffer.from(data, 'base64url').toString('latin1'));
 }
 
-const page = nonce => `<!doctype html><html lang="uk"><meta charset="utf-8"><title>Luna</title>
+const page = (nonce, say) => `<!doctype html><html><meta charset="utf-8"><title>Luna</title>
 <style>body{margin:0;height:100vh;display:grid;place-content:center;text-align:center;background:#0b0b10;color:#f4f3f8;font:18px "Segoe UI",sans-serif}p{color:#a3a1b3}</style>
-<body><h1>☾ luna</h1><p id="text">Підключаю…</p>
+<body><h1>☾ luna</h1><p id="text">${say('linkWait')}</p>
 <script nonce="${nonce}">
 const code = location.hash.slice(1);
 history.replaceState(null, '', '/');
 fetch('/connect', { method: 'POST', body: code }).then(r => {
-  document.getElementById('text').textContent = r.ok
-    ? 'Готово! Можна закрити цю вкладку й повернутися в Luna.'
-    : 'Це посилання вже не діє. Натисни «Підключити» в Luna ще раз.';
+  document.getElementById('text').textContent = r.ok ? ${JSON.stringify(say('linkDone'))} : ${JSON.stringify(say('linkExpired'))};
 });
 </script>`;
 
-/** Resolves to `{ port, key, close }`. `onInitData` is called once, with a valid answer. */
-export function startLinkServer(onInitData) {
+/** Resolves to `{ port, key, close }`. `onInitData` is called once, with a valid answer. `say`: see ui/texts.js. */
+export function startLinkServer(onInitData, say) {
   const key = randomBytes(16).toString('hex');
   const server = createServer(async (request, response) => {
     const { port } = server.address();
@@ -50,7 +48,7 @@ export function startLinkServer(onInitData) {
       return send(200, {
         'Content-Type': 'text/html; charset=utf-8',
         'Content-Security-Policy': `default-src 'none'; style-src 'unsafe-inline'; script-src 'nonce-${nonce}'; connect-src 'self'; frame-ancestors 'none'`,
-      }, page(nonce));
+      }, page(nonce, say));
     }
     if (request.method !== 'POST' || request.url !== '/connect') return send(404, {});
     let body = '';

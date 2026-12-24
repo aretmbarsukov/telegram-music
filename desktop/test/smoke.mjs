@@ -5,11 +5,12 @@
 // LUNA_EXE: test an installed Luna.exe instead of the sources.
 import assert from 'node:assert/strict';
 import { spawn, execFileSync } from 'node:child_process';
-import { mkdir, mkdtemp } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { TEXTS } from '../ui/texts.js';
 
 const require = createRequire(import.meta.url);
 const { _electron } = require(process.env.PLAYWRIGHT ?? 'playwright-core');
@@ -28,6 +29,7 @@ async function until(check, what, timeout = 15_000) {
 }
 
 const origin = 'http://127.0.0.1:8791';
+const data = await mkdtemp(join(tmpdir(), 'luna-data-'));
 const server = spawn(process.execPath, [join(root, 'scripts/dev-tgcloud.mjs')], { cwd: root, env: { ...process.env, PORT: '8791' }, stdio: 'inherit' });
 let app;
 try {
@@ -35,7 +37,7 @@ try {
   const { ELECTRON_RUN_AS_NODE: _ignored, ...env } = process.env;
   app = await _electron.launch({
     executablePath: process.env.LUNA_EXE ?? require('electron'),
-    args: [...(process.env.LUNA_EXE ? [] : [join(root, 'desktop')]), `--user-data-dir=${await mkdtemp(join(tmpdir(), 'luna-data-'))}`, ...(process.platform === 'linux' ? ['--no-sandbox'] : [])],
+    args: [...(process.env.LUNA_EXE ? [] : [join(root, 'desktop')]), `--user-data-dir=${data}`, ...(process.platform === 'linux' ? ['--no-sandbox'] : [])],
     env: { ...env, LUNA_ORIGIN: origin },
   });
   await app.context().addInitScript(() => {
@@ -62,6 +64,7 @@ try {
   await connect.waitForLoadState();
   await app.evaluate(({ shell }) => { shell.openExternal = async url => { globalThis.opened = url; }; });
   await connect.screenshot({ path: join(shots, 'connect.png') });
+  assert.equal(await connect.textContent('#start'), TEXTS.ru.connectStart);
   await connect.click('#start');
   const opened = await until(() => app.evaluate(() => globalThis.opened), 'Telegram link');
   const [, port, key] = /start=pc_(\d+)_([\da-f]+)$/.exec(opened);
@@ -97,6 +100,18 @@ try {
   // The page hears whether its window can be seen, so that it draws nothing in vain.
   const pageShown = (value, what) => until(() => page.evaluate(expected => window.windowShown === expected, value), what, 5_000);
   await pageShown(true, 'the page hears after loading that its window is open');
+
+  // Everything follows the language chosen in the page, at once and at the next start.
+  await app.evaluate(({ Menu }) => { Menu.buildFromTemplate = lines => { globalThis.menuLabels = lines.map(({ label }) => label); return { popup() {} }; }; });
+  for (const language of ['fr', 'uk', 'ru']) {
+    const texts = TEXTS[language];
+    await page.click(`[data-set-lang="${language}"]`);
+    await until(() => strip.evaluate(label => document.getElementById('toggle').getAttribute('aria-label') === label, texts.pause), `the strip in ${language}`);
+    await until(() => panel.evaluate(tip => document.getElementById('open').title === tip, texts.open), `the panel in ${language}`);
+    await strip.evaluate(() => window.mini.menu());
+    await until(() => app.evaluate((_electron, label) => globalThis.menuLabels?.includes(label), texts.quit), `the menu in ${language}`);
+    assert.equal(JSON.parse(await readFile(join(data, 'luna.json'), 'utf8')).language, language);
+  }
 
   // Closing the window keeps the music and the mini-player.
   const shown = name => app.evaluate(({ BrowserWindow }, part) => {

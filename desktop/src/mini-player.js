@@ -129,7 +129,11 @@ export function createMiniPlayer({ taskbar, settings, uiDir, preload }) {
       lastState = state;
       for (const win of [strip, panel]) if (!win.isDestroyed()) win.webContents.send('player:state', state);
     },
+    sendLanguage() {
+      for (const win of [strip, panel]) if (!win.isDestroyed()) win.webContents.send('language', settings.get('language'));
+    },
     sendStateTo(contents) {
+      contents.send('language', settings.get('language'));
       if (lastState) contents.send('player:state', lastState);
     },
     /** Whether a full-screen program covers the screen that `win` is on. `win` itself must not have the focus. */
