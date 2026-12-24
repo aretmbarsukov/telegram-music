@@ -125,10 +125,12 @@ try {
     await key('MEDIA_PLAY_PAUSE');
     await until('music again', playing);
   }
-  const title = () => page('document.querySelector(".player-bar").textContent');
-  const before = await title();
+  // Tracks that do not play are skipped, so by now the last one may be on: from the first one again.
+  const title = name => page(`document.querySelector(".player-bar").textContent.includes(${JSON.stringify(name)})`);
+  if (!plays) await key('DPAD_CENTER');
+  await until('the first track', () => title('YouTube Developers Live'));
   await key('MEDIA_NEXT');
-  await until('the next track', async () => await title() !== before);
+  await until('the next track', () => title('Big Buck Bunny'));
   await sleep(4000);
   shot('5-next');
 
