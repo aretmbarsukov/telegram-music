@@ -33,8 +33,8 @@ const call = async (name, input) => {
 };
 
 let socket;
-/** Runs in the page of the app. */
-async function page(expression) {
+/** A command of the DevTools protocol for the page of the app. */
+async function devtools(method, params = {}) {
   if (socket?.readyState !== WebSocket.OPEN) {
     const pid = shell('pidof', APP);
     adb('forward', 'tcp:9333', `localabstract:webview_devtools_remote_${pid}`);
@@ -51,12 +51,31 @@ async function page(expression) {
       clearTimeout(timer);
       socket.removeEventListener('message', listen);
       if (message.result?.exceptionDetails) reject(new Error(message.result.exceptionDetails.exception?.description));
-      else resolve(message.result.result.value);
+      else resolve(message.result);
     };
     socket.addEventListener('message', listen);
-    socket.send(JSON.stringify({ id, method: 'Runtime.evaluate', params: { expression, returnByValue: true, awaitPromise: true } }));
+    socket.send(JSON.stringify({ id, method, params }));
   });
 }
+const page = async expression => (await devtools('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true })).result.value;
+
+/** Stands in for YouTube's player: every video "plays" for three minutes. */
+const FAKE_YOUTUBE = `(() => {
+  if (window !== top) return;
+  class Player {
+    constructor(host, { events }) { host.replaceWith(document.createElement('iframe')); this.events = events; this.time = 0; setInterval(() => { if (this.state === 1) this.time += .25; }, 250); setTimeout(() => events.onReady({ target: this }), 50); }
+    set(state) { this.state = state; this.events.onStateChange({ data: state }); }
+    loadVideoById() { this.time = 0; this.set(3); setTimeout(() => this.set(1), 100); }
+    cueVideoById() { this.time = 0; this.set(5); }
+    playVideo() { this.set(1); }
+    pauseVideo() { if (this.state === 1 || this.state === 3) this.set(2); }
+    seekTo(time) { this.time = time; }
+    getCurrentTime() { return this.time; }
+    getDuration() { return 180; }
+    stopVideo() {} setVolume() {} mute() {} unMute() {} destroy() {}
+  }
+  window.YT = { Player };
+})()`;
 const focused = () => page('(e => (e.getAttribute("aria-label") || e.textContent || e.placeholder || "").trim() + " " + location.hash)(document.activeElement)');
 const inFront = () => new RegExp(`(mResumedActivity|topResumedActivity).*${APP}`).test(shell('dumpsys', 'activity', 'activities'));
 const keepsScreenOn = () => /KEEP_SCREEN_ON/.test(shell('dumpsys', 'window', 'windows').split(/Window #\d+/).find(part => part.includes(`${APP}/`)) ?? '');
@@ -114,21 +133,27 @@ try {
   await key('DPAD_CENTER');
   await until('the track in the bar', () => page('document.querySelector(".player-bar").textContent.includes("YouTube Developers Live")'));
   const playing = () => page('document.documentElement.classList.contains("is-playing")');
-  // YouTube may refuse a computer in a data centre: that is said, not failed.
+  // YouTube may refuse a computer in a data centre. Then a stand-in plays, for the sake of the keys.
   const plays = await until('YouTube to play', playing, 25).catch(() => false);
   console.log(plays ? 'YouTube plays' : 'YouTube does not play here');
-  shot('4-playlist');
-  if (plays) {
-    assert.ok(keepsScreenOn(), 'the screen stays on with music');
-    await key('MEDIA_PLAY_PAUSE');
-    await until('a pause', async () => !await playing());
-    await key('MEDIA_PLAY_PAUSE');
-    await until('music again', playing);
+  if (!plays) {
+    await devtools('Page.enable');
+    await devtools('Page.addScriptToEvaluateOnNewDocument', { source: FAKE_YOUTUBE });
+    await devtools('Page.reload');
+    await sleep(3000);
+    await until('the playlist again', () => page('document.querySelectorAll(".track-row").length === 4'));
+    await page('document.querySelector(".track-row .row-play").focus()');
+    await key('DPAD_CENTER');
+    await until('the stand-in to play', playing);
   }
-  // Tracks that do not play are skipped, so by now the last one may be on: from the first one again.
+  shot('4-playlist');
   const title = name => page(`document.querySelector(".player-bar").textContent.includes(${JSON.stringify(name)})`);
-  if (!plays) await key('DPAD_CENTER');
   await until('the first track', () => title('YouTube Developers Live'));
+  await until('a screen that stays on', keepsScreenOn);
+  await key('MEDIA_PLAY_PAUSE');
+  await until('a pause', async () => !await playing());
+  await key('MEDIA_PLAY_PAUSE');
+  await until('music again', playing);
   await key('MEDIA_NEXT');
   await until('the next track', () => title('Big Buck Bunny'));
   await sleep(4000);
@@ -142,7 +167,7 @@ try {
   launch();
   await until('the app again', inFront);
   await until('the page again', async () => await page('location.hash') === place);
-  if (plays) assert.equal(await playing(), false, 'the music stopped with the picture');
+  assert.equal(await playing(), false, 'the music stopped with the picture');
 
   // Back leads home, asks, and OK closes.
   for (let i = 0; i < 6 && !await page('Boolean(document.querySelector("dialog[open]"))'); i++) await key('BACK');
