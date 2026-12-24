@@ -790,6 +790,19 @@ test('a stranger that does not fit leaves its place to a loved artist', async ()
   assert.equal((await stream({ map: hits, tasteTracks: loved.slice(0, 1), count: 5 })).length, 5, 'better than silence');
 });
 
+test('while the loved artists wait for their turn, only a stranger that fits may fill in', async () => {
+  const loved = Array.from({ length: 16 }, (_, index) => makeTrack(`Любий ${index % 8} - Пісня ${index}`, { liked: true }));
+  const known = Array.from({ length: 40 }, (_, index) => ({ ...makeCandidate(`Любий ${index % 8} - Нова ${index}`), score: 0.3 }));
+  const hits = Array.from({ length: 40 }, (_, index) => ({ ...makeCandidate(`Star ${index} - World Hit`, 0, { views: 9e8 }), score: 1 }));
+  const matches = Array.from({ length: 40 }, (_, index) => ({ ...makeCandidate(`Чужий ${index} - Пісня`), score: 0.8 }));
+  // Eight artists that would all rather return after twelve tracks: four gaps in every round.
+  const options = { tasteTracks: loved, count: 24, own: { every: 99, since: 0 }, random: () => 0.99 };
+  const strangers = async others => (await stream({ map: [...known, ...others], ...options })).filter(entry => entry.kind === 'stranger').map(entry => entry.track.title.split(' ')[0]);
+  assert.deepEqual(await strangers(hits), []);
+  const chosen = await strangers([...hits, ...matches]);
+  assert.ok(chosen.length >= 6 && chosen.every(name => name === 'Чужий'), chosen.join());
+});
+
 test('a song with a loved artist as the guest is one of a loved artist, and the reason names every loved one', async () => {
   const loved = ['Любий 1', 'Любий 2', 'Дует & Пара', 'Король і Шут'].map(name => makeTrack(`${name} - Перша`, { liked: true }));
   const titles = ['Чужий, Любий 1 - Разом', 'Чужий 2 - Пісня (feat. Любий 2)', 'Дует & Пара - Друга', 'Чужий 3 - Сам', 'Чужий 4 і Любий 1 - Удвох', 'Король і Шут - Друга'];

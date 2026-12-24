@@ -499,6 +499,8 @@ export function pickNext(pool, { picked = [], history, session, settings, limit,
     const last = [...picked].reverse().findIndex(entry => entry.kind === kind);
     return (last < 0 ? slot.since + picked.length : last) >= slot.every - 1;
   };
+  /** Without `strangers` a chosen mood or track says what fits. */
+  const matches = ({ kind, score }) => kind !== 'stranger' || !strangers || score >= MATCH;
   const NEW = ['known', 'stranger'];
   const ANY = ['own', ...NEW];
   while (picked.length < limit) {
@@ -510,18 +512,19 @@ export function pickNext(pool, { picked = [], history, session, settings, limit,
       : isDue('own', own) ? [['own'], ANY]
         : !strangers ? [NEW, NEW]
           : !careful && isDue('stranger', strangers) ? [['stranger'], NEW] : [['known'], NEW];
+    // While all loved artists wait for their turn, a stranger that fits fills in. When none fits, one of them comes a little sooner.
     const tries = careful ? [[wanted, ARTIST_GAP], [['known'], 5], [['own'], ARTIST_GAP], [ANY, ARTIST_GAP], [ANY, 5]]
-      : [[wanted, ARTIST_GAP], [instead, ARTIST_GAP], [ANY, ARTIST_GAP], [instead, 5], [ANY, 5]];
+      : [[wanted, ARTIST_GAP, matches], [instead, ARTIST_GAP, matches], [['known'], KNOWN_GAP.least], [instead, ARTIST_GAP], [ANY, ARTIST_GAP], [instead, 5], [ANY, 5]];
     if (repeat) tries.push([ANY, 1], [ANY, 0]);
     const tracksSince = new Map();
     recent.slice(0, ARTIST_GAP).forEach(({ artists }, index) => { for (const artist of artists) if (!tracksSince.has(artist)) tracksSince.set(artist, index); });
-    const find = (kinds, gap) => best(pool.filter(entry => kinds.includes(entry.kind) && isFresh(entry) && !chosen.has(entry.key)
+    const find = (kinds, gap, suits = () => true) => best(pool.filter(entry => kinds.includes(entry.kind) && suits(entry) && isFresh(entry) && !chosen.has(entry.key)
       && !entry.artists.some(artist => tracksSince.get(artist) < (entry.kind === 'stranger' ? gap : Math.min(gap, knownGap(artist))))), value);
     let choice;
-    for (const [kinds, gap] of tries) if ((choice = find(kinds, gap))) break;
+    for (const [kinds, gap, suits] of tries) if ((choice = find(kinds, gap, suits))) break;
     if (wanted[0] === 'stranger' && choice?.kind === 'stranger') {
       const known = find(['known'], ARTIST_GAP);
-      if (known && (choice.score < MATCH || known.score > choice.score + WORSE)) choice = known;
+      if (known?.score > choice.score + WORSE) choice = known;
     }
     if (!choice && repeat) choice = best(pool.filter(entry => !chosen.has(entry.key) && entry.key !== recent[0]?.key), lastPlayed);
     if (!choice) break;
