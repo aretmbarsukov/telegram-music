@@ -31,7 +31,7 @@ export async function buildTv() {
   };
   let html = page.replace(/\r\n/g, '\n');
   html = cut(html, /<!doctype html>/i, '<!doctype html>\n<!-- Made by tv/build.mjs from index.html: change that file or tv/src/, then run "npm run tv:build". -->');
-  html = cut(html, /content="width=device-width[^"]*"/, 'content="width=1920"');
+  html = cut(html, /content="width=device-width[^"]*"/, 'content="width=device-width, initial-scale=1"');
   html = cut(html, / *<script src="https:\/\/telegram\.org[^\n]*\n/);
   html = cut(html, / *<script src="\/js\/theme-boot\.js[^\n]*\n/);
   html = cut(html, / *<link rel="stylesheet" href="css\/tokens[^\n]*\n/);

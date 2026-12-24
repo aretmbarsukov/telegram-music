@@ -80,7 +80,8 @@ try {
   await key('DPAD_CENTER');
   await until('the player', () => page('Boolean(document.querySelector(".quick-tile"))'), 60);
   console.log('WebView', await page('navigator.userAgent.match(/Chrome.[\\d.]+/)[0]'), await page('[innerWidth, innerHeight, devicePixelRatio].join()'));
-  await until('something in focus', () => page('document.activeElement !== document.body'));
+  await until('something in focus', () => page('document.activeElement !== document.body && document.hasFocus()'));
+  assert.ok(Math.abs(await page('visualViewport.width - innerWidth')) < 2 && await page('visualViewport.scale') === 1, 'the whole page is on the screen');
   shot('2-home');
 
   // Arrows and OK: the sidebar, then the search.
@@ -150,6 +151,7 @@ try {
   console.log('All of it works');
 } catch (error) {
   shot('failed');
+  console.log('In focus:', await focused().catch(() => 'no page'));
   throw error;
 } finally {
   server.kill();

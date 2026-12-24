@@ -75,6 +75,8 @@ public class MainActivity extends Activity {
         settings.setUseWideViewPort(true);
         settings.setLoadWithOverviewMode(true);
         settings.setTextZoom(100);
+        settings.setSupportZoom(false);
+        settings.setNeedInitialFocus(false); // The page itself knows what comes first.
         settings.setAllowFileAccess(false);
         settings.setAllowContentAccess(false);
         CookieManager.getInstance().setAcceptThirdPartyCookies(web, true); // YouTube keeps its choices there.
@@ -140,7 +142,8 @@ public class MainActivity extends Activity {
         text.setText(words);
         retry.setVisibility(canRetry ? View.VISIBLE : View.GONE);
         message.setVisibility(View.VISIBLE);
-        web.setVisibility(View.INVISIBLE);
+        // It stays behind the message: a page that loads unseen gets a wrong size in some versions.
+        web.setFocusable(false);
         if (canRetry) retry.requestFocus();
     }
 
@@ -255,9 +258,9 @@ public class MainActivity extends Activity {
         public void onPageFinished(WebView view, String url) {
             if (failed) return;
             ready = true;
-            message.setVisibility(View.GONE);
-            web.setVisibility(View.VISIBLE);
+            web.setFocusable(true);
             web.requestFocus();
+            message.setVisibility(View.GONE);
         }
     }
 
