@@ -13,6 +13,8 @@ jobs:
   build:
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    env:
+      ANDROID_AVD_HOME: ${{ github.workspace }}/../avd
     strategy:
       fail-fast: false
       matrix:
@@ -32,7 +34,8 @@ jobs:
           sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
           for folder in cmdline-tools/latest/bin emulator platform-tools; do echo "$ANDROID_HOME/$folder" >> "$GITHUB_PATH"; done
           image="system-images;android-${{ matrix.api }};android-tv;x86"
-          (yes || true) | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "$image" emulator platform-tools | tr '\r' '\n' | grep -v '%' || true
+          (yes || true) | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "$image" emulator platform-tools > /dev/null
+          mkdir -p "$ANDROID_AVD_HOME"
           echo no | "$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager" create avd -n tv -k "$image" -d tv_1080p
       - name: Start it
         timeout-minutes: 6
@@ -54,4 +57,5 @@ jobs:
         if: always()
         run: |
           timeout 20 adb logcat -d -s AndroidRuntime chromium | tail -30
-          for file in shots/*.png; do ffmpeg -loglevel error -y -i "$file" -vf scale=640:-1 -q:v 8 small.jpg && echo "SHOT $(basename "$file") $(base64 -w0 small.jpg)"; done
+          sudo apt-get install -qq -y imagemagick > /dev/null
+          for file in shots/*.png; do convert "$file" -resize 640 -quality 60 small.jpg && echo "SHOT $(basename "$file") $(base64 -w0 small.jpg)"; done
