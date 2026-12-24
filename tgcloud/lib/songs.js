@@ -18,6 +18,7 @@ export function normalizeText(value) {
   return value
     .normalize('NFKC')
     .toLowerCase()
+    .replace(/(?<=[\p{L}\p{N}])['’ʼ`](?=[\p{L}\p{N}])/gu, '')
     .replace(/[^\p{L}\p{N}]+/gu, ' ')
     .replace(/\s+/g, ' ')
     .trim();

@@ -129,7 +129,7 @@ export async function loadPlays(userId, taste, { playing = null, now }) {
       at: row.played_at,
       pause: end - row.played_at,
       own: row.source === 'vibe' ? saved : null,
-      known: saved || fromLibrary ? null : (since.get(artistKeys({ title: row.title, channel: row.channel_title })[0]) ?? Infinity) < row.played_at,
+      known: saved || fromLibrary ? null : artistKeys({ title: row.title, channel: row.channel_title }).some(artist => since.get(artist) < row.played_at),
       quick: share !== null && !likedNow && (row.heard ?? share * seconds) < QUICK_SKIP,
       outcome: outcomeOf({ liked: likedNow, disliked, share }),
       current: false,

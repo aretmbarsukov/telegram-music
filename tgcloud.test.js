@@ -499,6 +499,7 @@ test('titles tell the artists, the song and the language', async () => {
   assert.equal(songKey({ title: 'ARTIK & ASTI - Лампочки (из альбома)' }), songKey({ title: 'Lampochki', channel: 'ARTIK & ASTI - Topic' }));
   assert.equal(songKey({ title: 'Ноггано ft Гуф & АК 47 - Тем Кто с Нами' }), songKey({ title: 'АК-47 - Тем кто с нами (feat. Гуф & Ноггано)' }));
   assert.notEqual(songKey({ title: 'Баста - Урбан' }), songKey({ title: same[0] }));
+  assert.equal(songKey({ title: "4'K - Если Че" }), songKey({ title: '4К - Если чё' }));
   assert.deepEqual(['Осень (Remix)', 'Song (slowed + reverb)', 'Alive'].map(versionOf), ['remix', 'edit', null]);
   assert.deepEqual(['Song (Karaoke)', '3 часа музыки', 'Echo Sax End [Looped]', 'Playlist', 'Самые популярные русские песни 2016 года', 'Андеграунд бит, Минус для рэпа', '[FREE] Лирический рэп минус'].map(isSong), [false, false, false, false, false, false, false]);
   assert.ok(isSong('плейлист твоего старшего брата') && isSong('Часы'));
@@ -765,6 +766,37 @@ test('new songs of loved artists lead the stream, strangers come in between', as
   assert.ok(tracks.length === 20 && strangers >= 4 && strangers <= 6, `${strangers} of ${tracks.length}`);
 });
 
+test('a stranger that does not fit leaves its place to a loved artist', async () => {
+  const loved = Array.from({ length: 12 }, (_, index) => makeTrack(`Любий ${index} - Перша`, { liked: true }));
+  const known = loved.flatMap((_, artist) => Array.from({ length: 5 }, (_, index) => ({ ...makeCandidate(`Любий ${artist} - Нова ${index}`), score: 0.3 })));
+  // YouTube has such hits in every list, in a language the listener has nothing in.
+  const hits = Array.from({ length: 40 }, (_, index) => ({ ...makeCandidate(`Star ${index} - World Hit`, 0, { views: 9e8 }), score: 1 }));
+  const tracks = await stream({ map: [...known, ...hits], tasteTracks: loved, count: 24 });
+  assert.deepEqual(tracks.filter(entry => entry.kind === 'stranger').map(entry => entry.track.title), []);
+  assert.equal((await stream({ map: hits, tasteTracks: loved.slice(0, 1), count: 5 })).length, 5, 'better than silence');
+});
+
+test('a song with a loved artist as the guest is one of a loved artist, and the reason names every loved one', async () => {
+  const loved = ['Любий 1', 'Любий 2', 'Дует & Пара'].map(name => makeTrack(`${name} - Перша`, { liked: true }));
+  const titles = ['Чужий, Любий 1 - Разом', 'Чужий 2 - Пісня (feat. Любий 2)', 'Дует & Пара - Друга', 'Чужий 3 - Сам'];
+  const tracks = await stream({ map: titles.map(title => ({ ...makeCandidate(title), score: 0.5 })), tasteTracks: loved, count: 4, own: { every: 99, since: 0 } });
+  assert.deepEqual(new Map(tracks.map(entry => [entry.track.title, `${entry.kind}: ${entry.reason}`])), new Map([
+    [titles[0], 'known: Бо ти слухаєш Любий 1'], [titles[1], 'known: Бо ти слухаєш Любий 2'], [titles[2], 'known: Бо ти слухаєш Дует & Пара'], [titles[3], 'stranger: Нове для тебе'],
+  ]));
+});
+
+test('how many strangers come is a matter of the usual taste, not of the last few tracks or this hour', async () => {
+  const { learn } = await import('./tgcloud/lib/listening.js');
+  const { ownEvery, strangerEvery } = await import('./tgcloud/lib/wave.js');
+  const now = Date.UTC(2026, 5, 10, 22);
+  const plays = (count, hoursAgo, kind, outcome, current = false) => Array.from({ length: count }, (_, index) => ({ at: now - hoursAgo * 3_600_000 - index * 200_000, outcome, current, features: [[kind, 1]] }));
+  const usual = [...plays(30, 60, 'known:false', -0.8), ...plays(30, 58, 'known:true', 0.6), ...plays(20, 84, 'own:true', -0.6), ...plays(20, 82, 'own:false', 0.4)].sort((a, b) => a.at - b.at);
+  const lately = [...plays(3, 1, 'known:false', 2, true), ...plays(3, 0, 'known:true', -1, true), ...plays(2, 2, 'own:true', 2, true)].sort((a, b) => a.at - b.at);
+  const [before, after] = [learn(usual, now), learn([...usual, ...lately], now)];
+  assert.ok(strangerEvery(before) >= 8 && strangerEvery(after) >= 8, `${strangerEvery(before)} ${strangerEvery(after)}`);
+  assert.ok(ownEvery(before) >= 8 && ownEvery(after) >= 8, `${ownEvery(before)} ${ownEvery(after)}`);
+});
+
 test('after skips in a row only the artists the listener loves are left', async () => {
   const loved = Array.from({ length: 12 }, (_, index) => makeTrack(`Любий ${index} - Перша`, { liked: true }));
   const map = [
@@ -777,16 +809,15 @@ test('after skips in a row only the artists the listener loves are left', async 
   assert.equal(others.length, 6, 'strangers are better than silence');
 });
 
-test('an artist heard often lately gives way to the other loved ones', async () => {
-  const others = Array.from({ length: 30 }, (_, index) => `Любий ${index}`);
-  const loved = [...Array.from({ length: 8 }, (_, index) => makeTrack(`Зірка - Хіт ${index}`, { liked: true })), ...others.map(name => makeTrack(`${name} - Перша`, { liked: true }))];
-  const map = [
-    ...Array.from({ length: 20 }, (_, index) => ({ ...makeCandidate(`Зірка - Нова ${index}`), score: 0.8 })),
-    ...others.flatMap(name => Array.from({ length: 6 }, (_, index) => ({ ...makeCandidate(`${name} - Нова ${index}`), score: 0.3 }))),
-  ];
-  const tracks = await stream({ map, tasteTracks: loved, count: 48 });
-  const star = tracks.filter(entry => !entry.familiar && entry.track.title.startsWith('Зірка')).length;
-  assert.ok(star >= 3 && star <= 5, `${star} of 48`);
+test('the most loved artists lead, but leave room for the other loved ones', async () => {
+  // Nine stars are enough to fill the stream alone: an artist may return after eight tracks.
+  const stars = Array.from({ length: 9 }, (_, index) => `Зірка ${index}`);
+  const others = Array.from({ length: 20 }, (_, index) => `Любий ${index}`);
+  const loved = [...stars.flatMap(name => [1, 2, 3, 4].map(number => makeTrack(`${name} - Хіт ${number}`, { liked: true }))), ...others.map(name => makeTrack(`${name} - Перша`, { liked: true }))];
+  const map = [...stars, ...others].flatMap(name => Array.from({ length: 10 }, (_, index) => ({ ...makeCandidate(`${name} - Нова ${index}`), score: 0.5 })));
+  const tracks = (await stream({ map, tasteTracks: loved, count: 60, own: { every: 99, since: 0 } })).slice(20);
+  const ofStars = tracks.filter(entry => entry.track.title.startsWith('Зірка')).length;
+  assert.ok(ofStars >= 20 && ofStars <= 32, `${ofStars} of 40`);
 });
 
 test('a song of a stranger hardly anyone knows waits, unless such songs are the taste', async () => {
