@@ -13,6 +13,7 @@ import { initializeTelegramWebApp, applyTelegramTheme } from './telegram-bridge.
 import { createApiClient, fetchHealth } from './api.js';
 import { cleanVibeSettings, renderVibe, updateVibe } from './vibe-view.js';
 import { dress, trackLook } from './track-colours.js';
+import { createTurns } from './turns.js';
 import { escapeHtml as esc, formatDuration, formatTime, icon, paletteFor, parsePlaylistId, parseVideoId, safeThumbnail } from './format.js';
 
 const SETTINGS_KEY = 'luna:settings-v1';
@@ -75,7 +76,7 @@ let lastRecorded = null;
 // The play going on: { saved, meter, duration, halfway }, `saved` resolves to its id in the history.
 let play = null;
 let reported = Promise.resolve();
-let vibeRequest = 0;
+const vibeTurns = createTurns();
 let vibeSettingsTimer = null;
 let failedInARow = 0;
 let toastTimer = null;
@@ -239,10 +240,10 @@ async function loadPlaylist(id, { force = false } = {}) {
 
 /**
  * Asks the server what My Vibe plays next. `session`: the ids already played in
- * this run. Null when a newer request replaced this one.
+ * this run. Null when a newer answer was there first or something else is wanted.
  */
 async function fetchVibe(session = []) {
-  const request = ++vibeRequest;
+  const turn = vibeTurns.take();
   const { vibe } = state;
   vibe.loading = true;
   renderWave();
@@ -251,17 +252,17 @@ async function fetchVibe(session = []) {
       method: 'POST',
       body: JSON.stringify({ settings: vibe.settings, session: session.slice(-50), utcOffset: -new Date().getTimezoneOffset(), ...(vibe.start ? { trackId: vibe.start.id } : {}) }),
     });
-    if (request !== vibeRequest) return null;
+    if (!vibeTurns.use(turn)) return null;
     for (const row of data.tracks) vibe.reasons[rememberTrack(row)] = row.reason;
     vibe.notice = data.notice || '';
     vibe.coldStart = data.coldStart;
     return data.tracks.map(row => row.videoId);
   } catch (error) {
-    if (request !== vibeRequest) return null;
+    if (!vibeTurns.isLast(turn)) return null;
     vibe.notice = tr('vibeFailed', { message: error.message });
     return [];
   } finally {
-    if (request === vibeRequest) vibe.loading = false;
+    if (vibeTurns.isLast(turn)) vibe.loading = false;
     renderWave();
   }
 }
@@ -378,15 +379,20 @@ function finishPlay() {
 // My Vibe is rebuilt after every track, like and dislike: what the server
 // chooses now replaces everything that was waiting in the queue.
 async function rebuildVibe({ advance = false } = {}) {
+  const played = () => queue.snapshot().items.slice(0, queue.index + 1);
+  const { index } = queue;
   await reported;
   if (!isVibe()) return;
-  const ids = await fetchVibe(queue.snapshot().items.slice(0, queue.index + 1));
-  if (!ids || !isVibe()) return;
-  if (ids.length) queue.replaceUpcoming(ids);
-  if (!advance) return;
+  const ids = await fetchVibe(played());
+  if (!isVibe()) return;
+  // Someone who skips quickly was already further when the answer came.
+  const heard = new Set(played());
+  const upcoming = (ids ?? []).filter(id => !heard.has(id));
+  if (upcoming.length) queue.replaceUpcoming(upcoming);
+  if (!advance || queue.index !== index) return;
   const id = queue.next('manual');
   if (id) startTrack(id);
-  else notify(state.vibe.notice || tr('nothingToPlay'));
+  else if (ids) notify(state.vibe.notice || tr('nothingToPlay'));
 }
 
 /** Play with nothing chosen starts My Vibe. */
@@ -426,7 +432,7 @@ function changeVibe(settingsPatch, start = null) {
   Object.assign(vibe.settings, settingsPatch);
   vibe.start = start;
   vibe.next = [];
-  vibeRequest++; // An answer for the old settings is of no use.
+  vibeTurns.forget(); // An answer for the old settings is of no use.
   saveSettings();
   renderWave();
   clearTimeout(vibeSettingsTimer);
