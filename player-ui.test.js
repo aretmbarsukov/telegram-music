@@ -20,7 +20,7 @@ test('Mini App has the desktop layout: sidebar, main view, queue pane and sticky
   assert.match(html, /<input id="seek"[^>]*type="range"/);
   assert.match(html, /<input id="volume"[^>]*type="range"/);
   assert.doesNotMatch(html, /<iframe|<audio/i, 'audio elements and the fallback player are created by script');
-  assert.match(html, /src="\/js\/main\.js\?v=37"/);
+  assert.match(html, /src="\/js\/main\.js\?v=42"/);
 });
 
 test('a phone gets a menu within reach of the thumb, a player over the whole screen and sheets from below', async () => {

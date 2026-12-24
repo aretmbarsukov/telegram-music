@@ -18,12 +18,15 @@ export function connectMiniPlayer(bridge, commands) {
 }
 
 /**
- * `?pc=<port>.<key>`: the Windows app asked the bot to sign it in. Returns the
- * address on this computer that takes the answer, and the code to paste by hand.
+ * The Windows app asked to be signed in: with `?pc=<port>.<key>` through a
+ * button of the bot, or with the start parameter `pc_<port>_<key>_<device>`.
+ * Returns the address on this computer that takes the answer, the code to paste
+ * by hand, and the `device`, by which this page knows the app again.
  */
-export function readPcLink(search, initData) {
-  const [, port, key] = /^(\d{4,5})\.([\da-f]{32})$/.exec(new URLSearchParams(search).get('pc') ?? '') ?? [];
+export function readPcLink(search, initData, startParam = '') {
+  const [, port, key, device] = /^(\d{4,5})\.([\da-f]{32})$/.exec(new URLSearchParams(search).get('pc') ?? '')
+    ?? /^pc_(\d{4,5})_([\da-f]{32})_([\w-]{22})$/.exec(startParam) ?? [];
   if (!port || !initData || Number(port) > 65_535) return null;
   const code = `${key}.${btoa(initData).replaceAll('+', '-').replaceAll('/', '_').replaceAll('=', '')}`;
-  return { url: `http://127.0.0.1:${port}/#${code}`, code };
+  return { url: `http://127.0.0.1:${port}/#${code}`, code, device };
 }

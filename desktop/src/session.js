@@ -16,6 +16,11 @@ export function cleanInitData(value) {
   }
 }
 
+/** When Telegram signed it, in milliseconds. */
+export const signedAt = initData => Number(new URLSearchParams(initData).get('auth_date')) * 1_000;
+/** The Telegram id of its person. */
+export const userOf = initData => JSON.parse(new URLSearchParams(initData).get('user')).id;
+
 export function createSession({ file, safeStorage }) {
   let initData = null;
   return {

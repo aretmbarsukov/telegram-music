@@ -1,6 +1,6 @@
 const { contextBridge, ipcRenderer } = require('electron');
 
 contextBridge.exposeInMainWorld('connect', {
-  start: () => ipcRenderer.invoke('connect:start'),
+  start: viaChat => ipcRenderer.invoke('connect:start', viaChat),
   paste: code => ipcRenderer.invoke('connect:paste', code),
 });
