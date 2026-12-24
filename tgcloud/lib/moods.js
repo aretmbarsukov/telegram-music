@@ -13,6 +13,15 @@ const SCALE_OF = { energetic: { drive: 1 }, calm: { drive: -1 }, happy: { joy: 1
 /** The mood an activity asks for, because few titles or tags name an activity. */
 export const MOOD_OF = { wake: 'happy', road: 'energetic', work: 'calm', workout: 'energetic', sleep: 'calm' };
 
+/** How well a song goes with an activity alone, when no mood is chosen next to it. */
+const FIT_FOR = {
+  wake: ({ drive, joy }) => joy - 0.2 * Math.abs(drive), // A gentle start.
+  road: ({ drive, joy }) => (drive + joy) / 2, // Lively, and never sad.
+  work: ({ drive, joy }) => 0.2 * joy - 0.8 * drive, // Sad songs come last.
+  workout: ({ drive, joy }) => 0.9 * drive + 0.1 * joy,
+  sleep: ({ drive }) => -drive,
+};
+
 /** A song with this fit (see moodFit) has the mood. */
 export const FITS = 0.4;
 
@@ -22,7 +31,9 @@ const DOUBT = { artist: 2, list: 1, song: 0.5 };
 const HEARSAY = 0.5;
 
 const SLOWED = /slowed|reverb|acoustic|акуст|(?<!\p{L})piano(?!\p{L})|lo-?fi/iu;
-const DRIVEN = /sped[\s-]*up|speed[\s-]*up|nightcore|bass\s*boost|phonk|hardstyle|remix|ремикс|ремікс|mash-?up|мэшап|мешап/iu;
+const DRIVEN = /sped[\s-]*up|speed[\s-]*up|nightcore|bass\s*boost|remix|ремикс|ремікс|mash-?up|мэшап|мешап/iu;
+/** Genres that are never calm, not even slowed. */
+const HARD = /phonk|фонк|hardstyle/iu;
 const VERSION_SHIFT = 0.6;
 
 /** The average of `[weight, { drive, joy }]`, drawn towards zero by `doubt`. */
@@ -61,10 +72,11 @@ function knownMood(track) {
   return null;
 }
 
-/** A slowed version is calmer than the song, a remix livelier. */
+/** A slowed version is calmer than the song, also a slowed remix; other remixes are livelier. */
 function ofVersion(mood, title) {
   const plain = title.normalize('NFKC');
-  const shift = DRIVEN.test(plain) ? VERSION_SHIFT : SLOWED.test(plain) ? -VERSION_SHIFT : 0;
+  if (HARD.test(plain)) mood = { drive: Math.max(VERSION_SHIFT, mood?.drive ?? 0), joy: mood?.joy ?? 0 };
+  const shift = SLOWED.test(plain) ? -VERSION_SHIFT : DRIVEN.test(plain) ? VERSION_SHIFT : 0;
   if (!shift) return mood;
   return { drive: Math.min(1, Math.max(-1, (mood?.drive ?? 0) + shift)), joy: mood?.joy ?? 0 };
 }
@@ -95,9 +107,10 @@ export function moodReader(tracks, near) {
 /** How well a mood fits the wish, from -1 to 1, or null when it is not known. Mood and activity both have to fit, unless they contradict each other: then the mood counts. */
 export function moodFit(song, { mood = null, activity = null }) {
   if (!song) return null;
+  if (activity && !mood) return FIT_FOR[activity](song);
   const wished = { ...SCALE_OF[MOOD_OF[activity]], ...SCALE_OF[mood] };
   const fits = Object.entries(wished).map(([scale, way]) => way * song[scale]);
-  // An angry song is not what "sad" means.
-  if (wished.joy === -1 && !wished.drive) fits.push(1 - song.drive);
+  // An angry song is not what "sad" means, and one to dance to even less.
+  if (wished.joy === -1 && !wished.drive) fits.push(1 - 1.5 * song.drive);
   return Math.min(...fits);
 }

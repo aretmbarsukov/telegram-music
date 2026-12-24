@@ -831,6 +831,9 @@ test('the mood of a well-known song is known for every upload of it', async () =
   for (const [title, channel] of uploads) assert.deepEqual(moodOf({ title, channel }), { drive: -1, joy: -1 }, title);
   assert.equal(moodOf({ title: 'Невідомий - Обійми', channel: 'Невідомий' }), null, 'another song of the same name');
   const drives = version => moodOf({ title: `Кино - Группа крови${version}` }).drive;
+  assert.ok(drives(' (slowed remix)') < -0.4, 'a slowed remix is slow');
+  const phonk = version => moodOf({ title: `Невідомий - Siren / wicked phonk${version}` }).drive;
+  assert.ok(phonk('') > 0.4 && Math.abs(phonk(' (super slowed)')) < 0.2, 'slowed phonk is not calm');
   assert.ok(drives(' (slowed + reverb)') < -0.4 && drives(' (ｓｌｏｗｅｄ)') < -0.4 && Math.abs(drives('')) < 0.1 && drives(' (sped up)') > 0.4);
 });
 
@@ -884,8 +887,18 @@ test('an activity asks for a mood, and both together have to fit', async () => {
   assert.deepEqual(fitting({ activity: 'sleep' }), ['lullaby', 'ballad']);
   assert.deepEqual(fitting({ activity: 'work', mood: 'sad' }), ['ballad']);
   assert.deepEqual(fitting({ mood: 'sad' }), ['ballad'], 'an angry song is not a sad one');
+  assert.ok(moodFit({ drive: 1, joy: 0 }, { mood: 'sad' }) < -0.2, 'nor is a song to dance to, which is the opposite');
   assert.deepEqual(fitting({ activity: 'workout', mood: 'sad' }), ['anger'], 'unless it has to drive');
   assert.deepEqual(fitting({ activity: 'sleep', mood: 'energetic' }), ['party', 'anger'], 'the mood wins');
+  const signs = { '-': -1, 0: 0, '+': 1 };
+  const order = activity => Object.entries({ party: '++', drive: '+0', anger: '+-', smile: '0+', neutral: '00', tears: '0-', tender: '-+', quiet: '-0', ballad: '--' })
+    .map(([name, [drive, joy]]) => [name, moodFit({ drive: signs[drive], joy: signs[joy] }, { activity })])
+    .filter(([, fit]) => fit >= 0.4).sort((a, b) => b[1] - a[1]).map(([name]) => name);
+  assert.deepEqual(order('wake'), ['smile', 'party', 'tender'], 'a gentle start');
+  assert.deepEqual(order('road').sort(), ['drive', 'party', 'smile'], 'lively and never sad');
+  assert.deepEqual(order('workout'), ['party', 'drive', 'anger']);
+  assert.deepEqual(order('work'), ['tender', 'quiet', 'ballad'], 'calm, and sad songs last');
+  assert.deepEqual(order('sleep').sort(), ['ballad', 'quiet', 'tender']);
   assert.equal(moodFit(null, { mood: 'calm' }), null);
 });
 
