@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { randomBytes } from 'node:crypto';
 import { request } from 'node:http';
 import { mkdtemp, readdir, readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -7,7 +8,7 @@ import { join } from 'node:path';
 import { readPcLink } from '../../public/js/desktop-bridge.js';
 import { readCode, startLinkServer } from '../src/link-server.js';
 import { coversScreen, miniBounds, panelBounds } from '../src/placement.js';
-import { cleanInitData, createSession } from '../src/session.js';
+import { cleanInitData, createSession, signedAt, userOf } from '../src/session.js';
 import { TEXTS, textsIn } from '../ui/texts.js';
 
 const initData = new URLSearchParams({ user: JSON.stringify({ id: 7, first_name: 'Міра' }), auth_date: '1798000000', hash: 'ab12' }).toString();
@@ -37,12 +38,31 @@ test('signing in: the Mini App answers the link the Windows app opened', async t
   assert.deepEqual(received, [initData]);
 });
 
+test('signing in again: the start parameter names this computer, and the Mini App gets its place back', async t => {
+  const received = [];
+  const device = randomBytes(16).toString('base64url');
+  const link = await startLinkServer(value => received.push(value), textsIn('uk'), 'https://luna.example');
+  t.after(link.close);
+  const start = `pc_${link.port}_${link.key}_${device}`;
+  assert.ok(start.length <= 64, 'fits a Telegram start parameter');
+  const answer = readPcLink('', initData, start);
+  assert.equal(answer.device, device);
+  assert.ok((await fetch(answer.url).then(response => response.text())).includes('"https://luna.example/?pc=done"'));
+  const { origin, hash } = new URL(`${answer.url}.back`);
+  assert.equal((await fetch(`${origin}/connect`, { method: 'POST', body: hash.slice(1) })).status, 204);
+  assert.deepEqual(received, [initData]);
+});
+
 test('the Mini App offers to connect only for a well-formed link', () => {
   const key = 'a'.repeat(32);
   assert.equal(readPcLink('', initData), null);
   assert.equal(readPcLink(`?pc=5000.${key}`, ''), null);
   assert.equal(readPcLink(`?pc=99999.${key}`, initData), null);
   assert.equal(readPcLink(`?pc=evil.example.${key}`, initData), null);
+  assert.equal(readPcLink('', initData, `5000_${key}`), null);
+  assert.equal(readPcLink('', initData, `pc_5000_${key}_short`), null);
+  assert.equal(readPcLink('', initData, undefined), null);
+  assert.equal(readPcLink(`?pc=5000.${key}`, initData).device, undefined, 'the button of the bot');
   assert.equal(readCode(readPcLink(`?pc=5000.${key}`, initData).code, key), initData);
 });
 
@@ -62,6 +82,8 @@ test('the session is stored encrypted and checked when read', async () => {
   await session.clear();
   assert.equal(await createSession({ file, safeStorage }).load(), null);
   assert.equal(cleanInitData('user=%7B%7D&hash=1&auth_date=1'), null);
+  assert.equal(signedAt(initData), 1_798_000_000_000);
+  assert.equal(userOf(initData), 7);
 });
 
 const screen = { x: 0, y: 0, width: 1920, height: 1080 };

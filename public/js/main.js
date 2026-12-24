@@ -27,6 +27,8 @@ const CONTROLLED_KEY = 'luna:controlled';
 /** So many tracks go to another player at once, and so many of its queue come back. */
 const SENT_TRACKS = 50;
 const TOLD_TRACKS = 15;
+/** The Luna for Windows that was confirmed on this computer, see connectPc(). */
+const PC_KEY = 'luna:pc';
 const VIBE_STALE_MS = 15 * 60_000;
 /** A television builds a long list in parts: all at once would take it seconds. */
 const TV_ROWS = 60;
@@ -236,8 +238,6 @@ async function bootstrap() {
   const playId = deepLink.get('play');
   if (playId) void playPlaylist(playId);
   $('#pc-app').hidden = Boolean(desktop || tv) || !navigator.userAgent.includes('Windows');
-  const pcLink = readPcLink(location.search, telegram?.initData);
-  if (pcLink) connectPcModal(pcLink);
   const tvId = readTvId(location.search);
   if (tvId && telegram?.initData) void connectTvModal(tvId);
 }
@@ -548,6 +548,8 @@ function tellPhone() {
 /** Joins the remote control: a phone looks for players, everything else lets itself be controlled. */
 function joinRemote() {
   if (!health?.serverless || !state.me) return;
+  // A page that only signs the PC app in closes in a moment: it is no player.
+  if (readPcLink(location.search, telegram?.initData, telegram?.initDataUnsafe?.start_param)) return;
   if (isHandheld) {
     $('#devices-button').hidden = false;
     renderDevice();
@@ -1138,15 +1140,39 @@ function pcAppModal() {
   });
 }
 
-/** Opened from the bot to sign in Luna for Windows: nothing leaves this page before the button is pressed. */
-function connectPcModal({ url, code }) {
+/**
+ * Luna for Windows asked Telegram to sign it in. A computer that was confirmed
+ * here before gets its answer at once: it asks again about once a day, because
+ * Telegram's server accepts the signed data only for so long.
+ */
+function connectPc(link) {
+  let known = null;
+  try { known = localStorage.getItem(PC_KEY); } catch { /* Telegram in a browser may keep nothing. */ }
+  if (link.device && known === link.device && telegram.platform === 'tdesktop') answerPc(link);
+  else connectPcModal(link);
+}
+
+/**
+ * Telegram Desktop shows the page of the PC app in place of this one, and that
+ * page comes back here as `?pc=done`. It refuses a fetch to the own computer.
+ * Elsewhere a browser has to bring the answer.
+ */
+function answerPc({ url }) {
+  if (telegram?.platform === 'tdesktop') location.replace(`${url}.back`);
+  else if (telegram?.openLink) telegram.openLink(url);
+  else window.open(url, '_blank', 'noopener');
+}
+
+/** Nothing leaves this page before the button is pressed. */
+function connectPcModal(link) {
+  const { code, device } = link;
   openModal({
     title: tr('pcConnectTitle'),
     body: `<p class="modal-copy">${esc(tr('pcConnectCopy'))}</p><button type="button" class="button ghost" id="pc-copy">${esc(tr('pcCopyCode'))}</button><p class="notice">${esc(tr('pcCodeWarning'))}</p>`,
     submit: tr('pcConnect'),
     onSubmit: async () => {
-      if (telegram?.openLink) telegram.openLink(url);
-      else window.open(url, '_blank', 'noopener');
+      try { if (device) localStorage.setItem(PC_KEY, device); } catch { /* It will ask again next time. */ }
+      answerPc(link);
       return false; // The code stays at hand in case the browser does not open.
     },
   });
@@ -2071,6 +2097,12 @@ state.route = parseRoute();
 render();
 onRouteChange();
 void bootstrap();
+if (new URLSearchParams(location.search).get('pc') === 'done') {
+  telegram?.close();
+} else {
+  const pcLink = readPcLink(location.search, telegram?.initData, telegram?.initDataUnsafe?.start_param);
+  if (pcLink) connectPc(pcLink);
+}
 
 window.Luna = Object.freeze({ queue, engine, unmount });
 
