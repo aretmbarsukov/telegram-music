@@ -549,13 +549,28 @@ async function toggleFavorite(id) {
     await api(`/api/favorites/${encodeURIComponent(id)}`, { method: wasFavorite ? 'DELETE' : 'POST' });
     state.favorites = wasFavorite ? state.favorites.filter(item => item !== id) : [id, ...state.favorites];
     renderNowPlaying();
-    renderView();
+    // A list of a thousand rows is not built anew for one heart, unless the list itself changes.
+    if (['favorites', 'playlists', 'vibe'].includes(state.route.name)) renderView();
+    else renderHeart(id);
     if (isVibe() && id === queue.current) {
       if (!wasFavorite) pulseWave();
       void rebuildVibe();
     }
   } catch (error) {
     notify(tr('favoriteFailed', { message: error.message }));
+  }
+}
+
+/** Fills or empties the heart of a track in the list on the page. */
+function renderHeart(id) {
+  const liked = state.favorites.includes(id), label = tr(liked ? 'removeFavorite' : 'addFavorite');
+  for (const row of $$('.track-row')) {
+    if (row.dataset.id !== id) continue;
+    const heart = row.querySelector('.heart');
+    heart.classList.toggle('is-active', liked);
+    heart.setAttribute('aria-pressed', String(liked));
+    heart.setAttribute('aria-label', label);
+    heart.title = label;
   }
 }
 
@@ -1360,6 +1375,13 @@ document.addEventListener('click', event => {
   }
 }, { signal });
 for (const dialog of dialogs) dialog.addEventListener('close', syncBackButton, { signal });
+// A long press on a row does the same as its dots.
+document.addEventListener('contextmenu', event => {
+  const row = event.target.closest('.track-row');
+  if (!row || hasMouse.matches) return;
+  event.preventDefault();
+  openRowMenu(row);
+}, { signal });
 // Only the parts that follow the layout: another width, another way to open things.
 phone.addEventListener('change', () => {
   void openPlayer(false);
