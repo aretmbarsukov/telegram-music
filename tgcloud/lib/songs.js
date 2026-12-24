@@ -1,3 +1,5 @@
+import { isoDurationToSeconds } from './util.js';
+
 /** What a YouTube title says about a song: artists, version, language. Pure text rules. */
 
 /** The stream looks at the same titles many times while it is built, so every answer is kept. */
@@ -47,17 +49,41 @@ const FEATURED = /(?<![\p{L}\p{N}])(?:feat|ft|featuring)(?![\p{L}\p{N}])\.?\s*([
 const NAME_SEPARATOR = /\s*[,&+/;]\s*|\s+[xх×]\s+|\s+(?:feat|ft|featuring)\.?\s+/iu;
 /** "HammAli & Navai" is two artists. */
 export const splitNames = names => names.split(NAME_SEPARATOR).map(name => name.trim()).filter(name => normalizeText(name).length >= 2);
+/** "Баста и Бумбокс" may be two artists, but "Король и Шут" is one: the key of the name, then those of its parts. */
+export function nameParts(key) {
+  const parts = key.split(/ (?:i|and) /);
+  return parts.length > 1 ? [key, ...parts] : parts;
+}
+
+/** YouTube's channels for songs without an artist and for collections. */
+const NOBODY = /^(?:release|various artists)\s*-\s*topic$/i;
+/** On an artist's own "- Topic" channel the title is only the song: "Доедешь - пиши" is by nobody called "Доедешь". */
+const isTopic = channel => /\s-\s*topic$/i.test(channel ?? '') && !NOBODY.test(channel);
+
+/** Whose channel it is. */
+function ownersOf(channel) {
+  if (!channel || NOBODY.test(channel)) return [];
+  const names = splitNames(cleanChannelName(channel));
+  return isTopic(channel) ? names : names.slice(0, 1);
+}
+
+/** The names before the dash of "Artist - Song". */
+function namesBefore(text, channel) {
+  const names = splitNames(/^(.{2,80}?)\s+[-–—|]\s+.+$/u.exec(text)?.[1] ?? '');
+  if (!isTopic(channel)) return names;
+  const owners = ownersOf(channel).map(nameKey);
+  return names.some(name => owners.includes(nameKey(name))) ? names : [];
+}
 
 /**
  * Every artist of a track, the main one first: "A, B - Song (feat. C)" is A, B
  * and C. Without "Artist - Song" in the title it is the channel, minus its
- * "- Topic"/"VEVO" decorations.
+ * "- Topic"/"VEVO" decorations. Empty when nothing names one.
  */
 export const artistNames = memo(({ title, channel }) => {
   const text = cleanTitle(title ?? '');
-  const before = /^(.{2,80}?)\s+[-–—|]\s+.+$/u.exec(text)?.[1];
-  const names = splitNames(before ?? '');
-  if (!names.length && channel) names.push(...splitNames(cleanChannelName(channel)).slice(0, 1));
+  const names = namesBefore(text, channel);
+  if (!names.length) names.push(...ownersOf(channel));
   names.push(...splitNames(FEATURED.exec(text)?.[1].split(/\s+[-–—]\s+/)[0] ?? ''));
   return names.filter((name, index) => names.findIndex(other => nameKey(other) === nameKey(name)) === index);
 }, byTitle);
@@ -72,6 +98,13 @@ const VERSION_WORDS = new Set([
   'ремикс', 'ремікс', 'кавер', 'песни', 'пісні', 'трека', 'треку',
 ]);
 
+/** The words of a song's name, without the artists and what names the upload. */
+const songWords = memo(({ title, channel }) => {
+  const text = cleanTitle(title ?? '').replace(/\([^)]*\)|\[[^\]]*\]|【[^】]*】/g, ' ').split(/\s+\|+\s+|\s+\/\/\s+/)[0].trim();
+  const song = isTopic(channel) && !namesBefore(text, channel).length ? text : songPart(text);
+  return normalizeText(song.replace(FEATURED, ' ')).split(' ').filter(word => word && !VERSION_WORDS.has(word) && !/^(?:19|20)\d\d$/.test(word)).map(nameKey);
+}, byTitle);
+
 /**
  * The same song for every upload of it: "Artist - Song (Official Video)" and
  * "Artist - Song [Lyrics]" share a key, so the stream does not play both. A
@@ -79,12 +112,35 @@ const VERSION_WORDS = new Set([
  * about which of the artists comes first.
  */
 export const songKey = memo(track => {
-  const title = cleanTitle(track.title ?? '').replace(/\([^)]*\)|\[[^\]]*\]|【[^】]*】/g, ' ').split(/\s+\|+\s+|\s+\/\/\s+/)[0].trim();
-  const song = songPart(title).replace(FEATURED, ' ');
-  const words = normalizeText(song).split(' ').filter(word => word && !VERSION_WORDS.has(word) && !/^(?:19|20)\d\d$/.test(word)).map(nameKey);
+  const words = songWords(track);
   const artist = words.length >= 3 ? '' : artistKeys(track)[0] ?? '';
   return `${artist}|${words.join(' ') || nameKey(track.title ?? '')}`;
 }, byTitle);
+
+/** The lengths of two uploads of one recording differ by no more than this, in seconds. */
+const SAME_LENGTH = 2;
+
+/** Whether the title or an artist's own channel says who sings. */
+const isSigned = memo(({ title, channel }) => isTopic(channel) || namesBefore(cleanTitle(title ?? ''), channel).length > 0, byTitle);
+
+/**
+ * A songKey that also knows the songs of `tracks` from an upload that does not
+ * say who sings: with the same name and length it is the same recording.
+ */
+export function songKeysOf(tracks) {
+  const describe = track => ({ name: songWords(track).join(' '), seconds: isoDurationToSeconds(track.duration), signed: isSigned(track) });
+  const byName = new Map();
+  for (const track of tracks) {
+    const { name, ...details } = describe(track);
+    if (name && details.seconds > 0) byName.set(name, [...byName.get(name) ?? [], { key: songKey(track), ...details }]);
+  }
+  return track => {
+    const key = songKey(track);
+    const { name, seconds, signed } = describe(track);
+    const copies = (byName.get(name) ?? []).filter(other => other.key === key || (!(signed && other.signed) && Math.abs(other.seconds - seconds) <= SAME_LENGTH));
+    return copies.length && copies.every(other => other.key !== key) ? copies[0].key : key;
+  };
+}
 
 const VERSIONS = {
   edit: /nightcore|sped[\s-]*up|speed[\s-]*up|slowed|reverb|bass\s*boost/iu,

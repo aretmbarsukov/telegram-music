@@ -1,7 +1,7 @@
 import { db, sql } from 'sdk/db';
 import { describeArtists, loadArtists } from './artists.js';
 import { outcomeOf, SEASON, YEAR } from './listening.js';
-import { artistKeys } from './songs.js';
+import { artistKeys, nameParts } from './songs.js';
 import { getUser } from './users.js';
 import { DAY, isoDurationToSeconds, MINUTE } from './util.js';
 
@@ -129,7 +129,7 @@ export async function loadPlays(userId, taste, { playing = null, now }) {
       at: row.played_at,
       pause: end - row.played_at,
       own: row.source === 'vibe' ? saved : null,
-      known: saved || fromLibrary ? null : artistKeys({ title: row.title, channel: row.channel_title }).some(artist => since.get(artist) < row.played_at),
+      known: saved || fromLibrary ? null : artistKeys({ title: row.title, channel: row.channel_title }).flatMap(nameParts).some(artist => since.get(artist) < row.played_at),
       quick: share !== null && !likedNow && (row.heard ?? share * seconds) < QUICK_SKIP,
       outcome: outcomeOf({ liked: likedNow, disliked, share }),
       current: false,

@@ -370,7 +370,7 @@ test('the named artists lead the stream of a new listener, and what is in every 
     row('Всюду - Мелькает ы', 0), ...Array.from({ length: 12 }, (_, number) => row(`Сосед${index}${number} - Песня ы`, number + 1)),
   ]]));
   const found = ['Раз', 'Два', 'Три'].flatMap(name => Array.from({ length: 10 }, (_, index) => row(`${name} - Былое${index}`, index)));
-  const map = tasteMap({ anchors, lists, found, owned: new Set(), profile, common: new Map([['Всюду - Мелькает ы', 1]]) });
+  const map = tasteMap({ anchors, lists, found, owned: [], profile, common: new Map([['Всюду - Мелькает ы', 1]]) });
   const session = [];
   for (let index = 0; index < 20; index++) {
     const pool = buildPool({ candidates: [], seeds: [], tasteTracks: [], map, profile, history: [], session, settings: {}, strict: false, random: () => 0.5 });
@@ -500,6 +500,13 @@ test('titles tell the artists, the song and the language', async () => {
   assert.equal(songKey({ title: 'Ноггано ft Гуф & АК 47 - Тем Кто с Нами' }), songKey({ title: 'АК-47 - Тем кто с нами (feat. Гуф & Ноггано)' }));
   assert.notEqual(songKey({ title: 'Баста - Урбан' }), songKey({ title: same[0] }));
   assert.equal(songKey({ title: "4'K - Если Че" }), songKey({ title: '4К - Если чё' }));
+  // On an artist's "- Topic" channel the title is only the song, and "Release" is nobody's name.
+  assert.deepEqual(artistKeys({ title: 'Доедешь - пиши (feat. Rigos)', channel: 'Брутто - Topic' }), ['brutto', 'rigos']);
+  assert.equal(songKey({ title: 'Доедешь - пиши', channel: 'Брутто - Topic' }), songKey({ title: 'Брутто - Доедешь - пиши' }));
+  assert.equal(songKey({ title: 'MACAN - Падаю', channel: 'MACAN - Topic' }), songKey({ title: 'MACAN - Падаю' }));
+  assert.deepEqual(artistKeys({ title: 'Птичка', channel: 'HammAli & Navai - Topic' }), ['hammali', 'navai']);
+  assert.deepEqual(artistKeys({ title: 'Падаю', channel: 'Release - Topic' }), []);
+  assert.deepEqual(artistKeys({ title: 'Кино - Пачка сигарет', channel: 'Various Artists - Topic' }), ['kino']);
   assert.deepEqual(['Осень (Remix)', 'Song (slowed + reverb)', 'Alive'].map(versionOf), ['remix', 'edit', null]);
   assert.deepEqual(['Song (Karaoke)', '3 часа музыки', 'Echo Sax End [Looped]', 'Playlist', 'Самые популярные русские песни 2016 года', 'Андеграунд бит, Минус для рэпа', '[FREE] Лирический рэп минус'].map(isSong), [false, false, false, false, false, false, false]);
   assert.ok(isSong('плейлист твоего старшего брата') && isSong('Часы'));
@@ -550,7 +557,7 @@ test('the taste map ranks what fits many loved tracks over what YouTube shows ev
     row(`Случайный ${index} - Раз`, 10),
     row('Мой 1 - Песня (Lyrics)', 11),
   ]]));
-  const map = tasteMap({ anchors, lists, found: [row('Мой 2 - Другая', 0)], owned: new Set(['moi 1|pesnia']), profile: buildPreferenceProfile(anchors) });
+  const map = tasteMap({ anchors, lists, found: [row('Мой 2 - Другая', 0)], owned: anchors, profile: buildPreferenceProfile(anchors) });
   const place = title => map.findIndex(song => song.title === title);
   assert.ok(place('Близкий - Первая') < place('Sting - Evergreen'));
   assert.ok(place('Мой 2 - Другая') >= 0 && place('Мой 1 - Песня (Lyrics)') === -1, 'songs of loved artists, but not the ones already there');
@@ -777,12 +784,46 @@ test('a stranger that does not fit leaves its place to a loved artist', async ()
 });
 
 test('a song with a loved artist as the guest is one of a loved artist, and the reason names every loved one', async () => {
-  const loved = ['Любий 1', 'Любий 2', 'Дует & Пара'].map(name => makeTrack(`${name} - Перша`, { liked: true }));
-  const titles = ['Чужий, Любий 1 - Разом', 'Чужий 2 - Пісня (feat. Любий 2)', 'Дует & Пара - Друга', 'Чужий 3 - Сам'];
-  const tracks = await stream({ map: titles.map(title => ({ ...makeCandidate(title), score: 0.5 })), tasteTracks: loved, count: 4, own: { every: 99, since: 0 } });
+  const loved = ['Любий 1', 'Любий 2', 'Дует & Пара', 'Король і Шут'].map(name => makeTrack(`${name} - Перша`, { liked: true }));
+  const titles = ['Чужий, Любий 1 - Разом', 'Чужий 2 - Пісня (feat. Любий 2)', 'Дует & Пара - Друга', 'Чужий 3 - Сам', 'Чужий 4 і Любий 1 - Удвох', 'Король і Шут - Друга'];
+  const tracks = await stream({ map: titles.map(title => ({ ...makeCandidate(title), score: 0.5 })), tasteTracks: loved, count: 6, own: { every: 99, since: 0 } });
   assert.deepEqual(new Map(tracks.map(entry => [entry.track.title, `${entry.kind}: ${entry.reason}`])), new Map([
     [titles[0], 'known: Бо ти слухаєш Любий 1'], [titles[1], 'known: Бо ти слухаєш Любий 2'], [titles[2], 'known: Бо ти слухаєш Дует & Пара'], [titles[3], 'stranger: Нове для тебе'],
+    [titles[4], 'known: Бо ти слухаєш Любий 1'], [titles[5], 'known: Бо ти слухаєш Король і Шут'],
   ]));
+});
+
+test('a stranger that is no match at all waits even when the loved artists have only weaker songs left', async () => {
+  const loved = Array.from({ length: 12 }, (_, index) => makeTrack(`Любий ${index} - Перша`, { liked: true, views: 5e7 }));
+  // The loved artists have only remixes, which this listener does not collect.
+  const known = loved.map((_, artist) => ({ ...makeCandidate(`Любий ${artist} - Нова (Remix)`), score: 0.05 }));
+  const strangers = score => Array.from({ length: 20 }, (_, index) => ({ ...makeCandidate(`Чужий ${index} - Пісня`, 0, { views: 2e6 }), score }));
+  const count = async score => (await stream({ map: [...known, ...strangers(score)], tasteTracks: loved, count: 10, own: { every: 99, since: 0 } })).filter(entry => entry.kind === 'stranger').length;
+  assert.deepEqual([await count(0.05), await count(0.6)], [0, 2]);
+});
+
+test('a copy of a saved song under another name is not new', async () => {
+  const { buildPool, tasteMap } = await import('./tgcloud/lib/wave.js');
+  const { buildPreferenceProfile } = await import('./tgcloud/lib/recommendations.js');
+  const tasteTracks = [makeTrack('Любий, Друг - Падаю', { liked: true, duration: 'PT2M32S' }), makeTrack('Любий - Інша', { liked: true, duration: 'PT3M' })];
+  const copy = makeCandidate('Падаю', 0, { artist: 'Release - Topic', duration: 'PT2M33S' });
+  // Another song of the name: by someone else, or of another length.
+  const others = [['Чужий - Topic', 'PT2M33S'], ['Release - Topic', 'PT3M20S']].map(([artist, duration], index) => ({ ...makeCandidate('Падаю', index, { artist, duration }), youtubeVideoId: `other ${index}` }));
+  const profile = buildPreferenceProfile(tasteTracks);
+  const map = [copy, ...others].map(candidate => ({ ...candidate, score: 0.9 }));
+  const pool = buildPool({ candidates: [], seeds: [], tasteTracks, map, profile, history: [], session: [], settings: {}, strict: false, random: () => 0.5 });
+  assert.deepEqual(pool.filter(entry => !entry.familiar).map(entry => entry.track.videoId).sort(), ['other 0', 'other 1']);
+  const built = tasteMap({ anchors: tasteTracks, lists: new Map([[tasteTracks[1].videoId, [copy, ...others]]]), found: [], owned: tasteTracks, profile });
+  assert.deepEqual(built.map(song => song.youtubeVideoId), ['other 0', 'other 1']);
+});
+
+test('songs of strangers in a language the listener does not have leave room on the taste map for the others', async () => {
+  const { tasteMap } = await import('./tgcloud/lib/wave.js');
+  const { buildPreferenceProfile } = await import('./tgcloud/lib/recommendations.js');
+  const anchors = Array.from({ length: 12 }, (_, index) => makeTrack(`Любий ${index} - Перша`, { liked: true }));
+  const lists = new Map(anchors.map((anchor, index) => [anchor.videoId, [makeCandidate(`Star ${index} - Hit`, 0), makeCandidate(`Сусід ${index} - Пісня`, 30)]]));
+  const map = tasteMap({ anchors, lists, found: [], owned: [], profile: buildPreferenceProfile(anchors), size: 12 });
+  assert.deepEqual(map.filter(song => song.title.startsWith('Star')).map(song => song.title), []);
 });
 
 test('how many strangers come is a matter of the usual taste, not of the last few tracks or this hour', async () => {
@@ -841,7 +882,7 @@ test('the taste map has many songs of every loved artist, none that was just pla
     ...Array.from({ length: 10 }, (_, number) => makeCandidate(`Чужий - Пісня ${number}`, number)), makeCandidate(`Сусід ${index} - Раз`, 12),
   ]]));
   const found = Array.from({ length: 30 }, (_, number) => makeCandidate(`Любий 3 - Нова ${number}`, number));
-  const map = tasteMap({ anchors, lists, found, owned: new Set(), heard: new Set([songKey({ title: 'Любий 3 - Нова 7' })]), profile: buildPreferenceProfile(anchors) });
+  const map = tasteMap({ anchors, lists, found, owned: [], heard: new Set([songKey({ title: 'Любий 3 - Нова 7' })]), profile: buildPreferenceProfile(anchors) });
   const count = name => map.filter(song => song.title.startsWith(name)).length;
   assert.equal(count('Любий 3'), 29);
   assert.ok(count('Чужий') <= 5 && count('Сусід') === 10, `${count('Чужий')} ${count('Сусід')}`);
@@ -856,7 +897,7 @@ test('what is in a third of all lists is a match for loved artists, but an everg
     ...(index < 9 ? [makeCandidate('Сусід - Усюди', 1), makeCandidate('Любий 3 - Нова', 2)] : []),
     ...(index < 4 ? [makeCandidate('Близький - Пісня', 3)] : []),
   ]]));
-  const map = tasteMap({ anchors, lists, found: [], owned: new Set(), profile: buildPreferenceProfile(anchors) });
+  const map = tasteMap({ anchors, lists, found: [], owned: [], profile: buildPreferenceProfile(anchors) });
   assert.deepEqual(map.map(song => song.title), ['Любий 3 - Нова', 'Близький - Пісня', 'Сусід - Усюди']);
 });
 

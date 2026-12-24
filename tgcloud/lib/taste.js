@@ -161,10 +161,9 @@ export async function buildTaste(userId, { first = true, now = Date.now(), budge
 
   const lists = new Map([...all.keys()].map(id => [id, []]));
   for (const candidate of loaded) if (!isFound(candidate)) lists.get(candidate.sourceKey.slice('similar:'.length)).push(candidate);
-  const owned = new Set(music.filter(track => track.title).map(songKey));
   const heard = new Set(history.slice(0, TRACK_GAP.discovery).filter(track => track.title).map(songKey));
   const common = done || !row ? await loadCommon() : row.candidates.common ?? [];
-  const map = tasteMap({ anchors: [...all.values()], lists, found: loaded.filter(isFound), owned, heard, profile, common: new Map(common) });
+  const map = tasteMap({ anchors: [...all.values()], lists, found: loaded.filter(isFound), owned: music.filter(track => track.title), heard, profile, common: new Map(common) });
   const near = {};
   const wanted = new Set([...map.map(candidate => candidate.youtubeVideoId), ...history.slice(0, NEAR_PLAYS).map(track => track.videoId)]);
   for (const [id, list] of lists) {
