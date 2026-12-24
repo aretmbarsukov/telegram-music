@@ -106,7 +106,7 @@ try {
 
   // A playlist, a track, the media keys.
   await key('BACK');
-  await page('document.querySelector(".library-panel a, .sidebar .playlist-link").focus()');
+  await page('document.querySelector("#sidebar-playlists a").focus()');
   await key('DPAD_CENTER');
   await until('the playlist', () => page('document.querySelectorAll(".track-row").length === 4'));
   await key('DPAD_RIGHT');
