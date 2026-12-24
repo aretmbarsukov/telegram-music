@@ -18,7 +18,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        api: [30, 34]
+        api: [31, 34]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -42,11 +42,14 @@ jobs:
         run: |
           nohup emulator -avd tv -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -memory 3072 > emulator.log 2>&1 &
           for _ in $(seq 60); do
-            [ "$(timeout 5 adb shell getprop sys.boot_completed 2> /dev/null | tr -d '\r')" = 1 ] && sleep 10 && exit 0
+            [ "$(timeout 5 adb shell getprop sys.boot_completed 2> /dev/null | tr -d '\r')" = 1 ] && ready=1 && break
             pgrep -f 'avd tv' > /dev/null || break
             sleep 4
           done
-          adb devices; tail -40 emulator.log; exit 1
+          if [ "$ready" != 1 ]; then adb devices; tail -40 emulator.log; exit 1; fi
+          # A new television updates its Google services at once, and Android closes every app that uses them.
+          adb shell pm disable-user com.android.vending
+          sleep 60
       - name: The app under a remote control
         run: timeout 600 node tv/android/test.mjs luna-tv-test.apk shots
       - uses: actions/upload-artifact@v4
