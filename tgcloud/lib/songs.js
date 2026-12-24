@@ -42,7 +42,8 @@ export function cleanChannelName(channel) {
     .trim();
 }
 
-const cleanTitle = title => title.replace(/#[\p{L}\p{N}_]+/gu, ' ').replace(/^\s*\d{1,2}[.)]\s+/, '').trim();
+/** Without hashtags and a number in front; the first dash of "Artist- Song" gets its space. */
+const cleanTitle = title => title.replace(/#[\p{L}\p{N}_]+/gu, ' ').replace(/^\s*\d{1,2}[.)]\s+/, '').replace(/^([^-–—]*[\p{L}\p{N})])([-–—]\s)/u, '$1 $2').trim();
 /** "Artist - Song" without the artist. */
 const songPart = title => /^.{2,80}?\s+[-–—]\s+(.+)$/u.exec(title)?.[1] ?? title;
 const FEATURED = /(?<![\p{L}\p{N}])(?:feat|ft|featuring)(?![\p{L}\p{N}])\.?\s*([^()[\]|]+)/iu;
