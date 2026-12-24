@@ -36,6 +36,11 @@ export function trackWeight(track) {
     + FINISH_WEIGHT * Math.min(4, track.finishes ?? 0) + SKIP_WEIGHT * Math.min(4, skips);
 }
 
+/** An artist counts as known from this affinity on: a liked song or two heard to the end (see buildPreferenceProfile). */
+export const KNOWN = 0.1;
+/** A song with fewer views than this is one hardly anyone knows. */
+export const RARE_VIEWS = 1_000_000;
+
 export const isFamiliar = track => track.liked || track.inPlaylist || track.finishes >= 2 || (track.plays ?? 0) - (track.skips ?? 0) >= 4;
 
 /**
@@ -122,6 +127,7 @@ export function buildPreferenceProfile(tracks, { chosen = [], locale = null } = 
   }
 
   const isNew = loved.length < 10;
+  const viewed = loved.filter(track => track.views);
   const all = [...artists.values()].map(artist => ({ ...artist, channelId: artist.channelId ?? channelByArtist.get(artist.key) ?? homeChannel(artist.key, channels.get(artist.key) ?? new Map()) }));
   const languages = loved.length >= 3 ? languageShares(loved) : null;
   const spoken = mainLanguage(languages) ?? mostOf(chosen.map(artist => artist.language).filter(Boolean)) ?? spokenLanguage(locale);
@@ -130,6 +136,8 @@ export function buildPreferenceProfile(tracks, { chosen = [], locale = null } = 
     artists: all.filter(artist => artist.weight > 0).sort((a, b) => b.weight - a.weight || a.key.localeCompare(b.key)),
     artistAffinity: affinity(all),
     versions: shares(loved.map(track => versionOf(track.title) ?? 'original')),
+    /** The share of songs hardly anyone knows, or null when too little is known. */
+    rare: viewed.length < 10 ? null : viewed.filter(track => track.views < RARE_VIEWS).length / viewed.length,
     // A few tracks tell the main language, but not how much of the others is welcome.
     languages: isNew ? ASSUMED_LANGUAGES[spoken] : languages,
     spoken,

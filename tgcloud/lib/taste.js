@@ -9,19 +9,22 @@ import { artistSeed, buildPreferenceProfile, findChannel, latestSeed, popularSee
 import { LAST_WAVE_MS, loadSeedCandidates } from './seeds.js';
 import { artistKeys, isSong, songKey } from './songs.js';
 import { chunks, DAY } from './util.js';
-import { similarSeed, tasteAnchors, tasteMap } from './wave.js';
+import { HUB_SHARE, similarSeed, tasteAnchors, tasteMap, TRACK_GAP } from './wave.js';
 import { getVideos, hasSpareQuota, looksLikeMusic } from './youtube.js';
 
 /** The taste map of a listener: built in the background once a day, kept among the seeds. */
 
 const tasteKey = userId => `taste:${userId}`;
 const BUILD_BUDGET = { lookups: 6, searches: 1 };
-const MAP_ARTISTS = 24;
+const MAP_ARTISTS = 40;
 /** An artist with fewer songs found than this is searched for, but only the first few artists: a search is expensive. */
 const ENOUGH_SONGS = 5;
 const SEARCHED_ARTISTS = 4;
 /** Played songs to place among the lists, the last played first. */
 const NEAR_PLAYS = 500;
+
+/** A map made by older rules serves until the new one is built, which starts at once. */
+const RULES = 2;
 
 export const NO_TASTE = { map: [], near: {}, genres: null, notMusic: [], common: [] };
 
@@ -34,7 +37,7 @@ export const NO_TASTE = { map: [], near: {}, genres: null, notMusic: [], common:
 export async function loadTasteMap(userId, now) {
   const row = await db.select().from(recommendationSeeds).where(eq(recommendationSeeds.sourceKey, tasteKey(userId))).get();
   // Ten minutes are plenty for a build, and a lost task is asked for again.
-  if (!(row?.expiresAt > now) && await cache.incr(`taste-build:${userId}`, 1, { ttl: 600 }) === 1) await queueBuild(userId);
+  if (!(row?.expiresAt > now && row.candidates.rules === RULES) && await cache.incr(`taste-build:${userId}`, 1, { ttl: 600 }) === 1) await queueBuild(userId);
   return { ...NO_TASTE, ...row?.candidates };
 }
 
@@ -80,11 +83,11 @@ async function describeLoved(taste, now) {
   };
 }
 
-/** What YouTube shows everyone: `[video id, share]` of the videos in at least half of the stored lists of similar tracks. */
+/** What YouTube shows everyone: `[video id, share]` of the videos in many of the stored lists of similar tracks. */
 async function loadCommon() {
   const rows = await db.all(sql`WITH lists AS (SELECT candidates FROM recommendation_seeds WHERE source_key LIKE 'similar:%' ORDER BY expires_at DESC LIMIT 200)
     SELECT json_extract(c.value, '$.youtubeVideoId') AS video_id, count(*) * 1.0 / (SELECT count(*) FROM lists) AS share
-    FROM lists, json_each(lists.candidates) c WHERE (SELECT count(*) FROM lists) >= 20 GROUP BY video_id HAVING share >= 0.5`);
+    FROM lists, json_each(lists.candidates) c WHERE (SELECT count(*) FROM lists) >= 20 GROUP BY video_id HAVING share >= ${HUB_SHARE}`);
   return rows.map(row => [row.video_id, row.share]);
 }
 
@@ -158,9 +161,9 @@ export async function buildTaste(userId, { first = true, now = Date.now(), budge
 
   const lists = new Map([...all.keys()].map(id => [id, []]));
   for (const candidate of loaded) if (!isFound(candidate)) lists.get(candidate.sourceKey.slice('similar:'.length)).push(candidate);
-  const owned = new Set(music.filter(track => track.title).map(songKey));
+  const heard = new Set(history.slice(0, TRACK_GAP.discovery).filter(track => track.title).map(songKey));
   const common = done || !row ? await loadCommon() : row.candidates.common ?? [];
-  const map = tasteMap({ anchors: [...all.values()], lists, found: loaded.filter(isFound), owned, profile, common: new Map(common) });
+  const map = tasteMap({ anchors: [...all.values()], lists, found: loaded.filter(isFound), owned: music.filter(track => track.title), heard, profile, common: new Map(common) });
   const near = {};
   const wanted = new Set([...map.map(candidate => candidate.youtubeVideoId), ...history.slice(0, NEAR_PLAYS).map(track => track.videoId)]);
   for (const [id, list] of lists) {
@@ -169,7 +172,7 @@ export async function buildTaste(userId, { first = true, now = Date.now(), budge
     }
   }
   // Without searches the map may miss an artist, so it is built again sooner.
-  const next = { candidates: { map, near, genres, notMusic, common }, expiresAt: now + (spare && !notice ? DAY : DAY / 4) };
+  const next = { candidates: { rules: RULES, map, near, genres, notMusic, common }, expiresAt: now + (spare && !notice ? DAY : DAY / 4) };
   await db.insert(recommendationSeeds).values({ sourceKey: tasteKey(userId), ...next })
     .onConflictDoUpdate({ target: recommendationSeeds.sourceKey, set: next }).run();
   return !notice && !done;

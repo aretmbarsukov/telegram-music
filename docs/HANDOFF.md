@@ -9,6 +9,7 @@
 - The bar is a panel with the track's glow. The seek line runs across the whole bar and shows the time under the pointer; buttons are 44 px; the wheel over the volume changes it by 5; the cover and title open the playlist or My Vibe that plays; ▶ and Space with nothing chosen start My Vibe (a track chosen while it loads keeps playing). Below 900 px the volume opens above its button (by finger: the first tap opens it, the next one mutes), below 760 px the bar has two rows. Signs are drawn in a sprite in `index.html` (`icon()` in `format.js`), because Windows shows ⏮ ⏭ 🔊 as coloured emoji.
 - Do not put `backdrop-filter` on what lies over the light: near the lower edge it takes in the white of the light theme, and it is work for every picture.
 - Checked in Chromium at 360 to 1280 px in both themes, and in Edge on the owner's PC with real tracks: 36 pictures a second, longest gap 29 ms, 15 % of the graphics card with the video playing. Small text on the light has at least 4.9 to 1 with 33 colour sets around the colour wheel, the big title at least 2.7 to 1 without its shadow.
+- Live since the same day, 23:03 UTC, with the PC sign-in of PR #21 (merge commit 5dfd98a, revision 11); later deploys have to contain that commit. Front end only, so pushing 0ed5939 brings the old look back. All 20 files under `public/` were compared with it and the live page opens without script errors. Not checked: the look inside Telegram on the owner's account.
 
 ## Living light behind My Vibe — 2026-12-23
 
