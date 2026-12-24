@@ -1,6 +1,7 @@
 import { fetch, kv } from 'sdk';
 import { getYouTubeApiKey, YOUTUBE_DAILY_QUOTA_LIMIT } from './config.js';
 import { YouTubeError } from './errors.js';
+import { isOwnSong } from './songs.js';
 import { isoDurationToSeconds } from './util.js';
 
 // Official YouTube Data API v3 client. Every request reserves its cost from a
@@ -115,6 +116,8 @@ function videoDetail(item) {
     privacyStatus: item.status?.privacyStatus ?? null,
     liveBroadcastContent: item.snippet?.liveBroadcastContent ?? null,
     categoryId: item.snippet?.categoryId ?? null,
+    language: item.snippet?.defaultAudioLanguage ?? item.snippet?.defaultLanguage ?? null,
+    published: Date.parse(item.snippet?.publishedAt) || null,
     views: Number(item.statistics?.viewCount) || 0,
     // "https://en.wikipedia.org/wiki/Hip_hop_music" -> "Hip_hop_music"; plain "Music" says nothing.
     genres: (item.topicDetails?.topicCategories ?? []).map(url => url.split('/').at(-1)).filter(genre => genre !== 'Music'),
@@ -194,8 +197,8 @@ export function isPlayable(video, { minSeconds, maxSeconds }) {
   return seconds >= minSeconds && seconds <= maxSeconds;
 }
 
-/** "Artist - Song" */
-export const hasSongTitle = ({ title }) => /\s[-–—]\s/.test(title);
+/** "Artist - Song", on the artist's own channel also "Artist | Song" */
+export const hasSongTitle = ({ title, channel }) => /\s[-–—]\s/.test(title) || (/\s\|\s/.test(title) && isOwnSong({ title, channel }));
 
 /** Music by its category or by its title: some artists file their songs under other categories. */
 export const looksLikeMusic = video => !video.categoryId || video.categoryId === '10' || hasSongTitle(video);

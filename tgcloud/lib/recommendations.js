@@ -151,13 +151,14 @@ export function buildPreferenceProfile(tracks, { chosen = [], locale = null } = 
 export const isColdStart = profile => !profile.artists.length;
 
 /** The language to search in for someone whose Telegram speaks `locale`. */
-export const spokenLanguage = locale => ({ uk: 'uk', ru: 'ru', be: 'ru', kk: 'ru' })[locale?.slice(0, 2)] ?? 'en';
+export const spokenLanguage = locale => ({ uk: 'uk', ru: 'ru', be: 'ru', kk: 'ru', es: 'es' })[locale?.slice(0, 2)] ?? 'en';
 
 /** Shares of the languages for someone new, by the main one: a mild preference. */
 const ASSUMED_LANGUAGES = {
   uk: { uk: 1, cyrillic: 1, ru: 0.2, latin: 0.2, other: 0 },
   ru: { ru: 1, cyrillic: 1, uk: 0.2, latin: 0.2, other: 0 },
   en: { latin: 1, uk: 0.1, ru: 0.1, cyrillic: 0.1, other: 0 },
+  es: { latin: 1, uk: 0.1, ru: 0.1, cyrillic: 0.1, other: 0 },
 };
 
 function mainLanguage(languages) {
@@ -171,16 +172,21 @@ function mostOf(values) {
   return Object.keys(counts).sort((a, b) => counts[b] - counts[a])[0];
 }
 
-/** 'uk', 'ru' or 'en': the language to search in for this listener, or for the one chosen in the settings. */
+/** 'uk', 'ru', 'es' or 'en': the language to search in for this listener, or for the one chosen in the settings. */
 export function searchLanguage({ spoken }, chosen = null) {
   if (!chosen) return spoken ?? 'en';
-  return chosen === 'uk' || chosen === 'ru' ? chosen : 'en';
+  return ['uk', 'ru', 'es'].includes(chosen) ? chosen : 'en';
 }
 
-/** The music chart of the listener's part of the world. */
-export function trendingSeed(profile) {
-  const regionCode = searchLanguage(profile) === 'en' ? 'US' : RECOMMENDATIONS_REGION;
-  return { sourceKey: `trending:${regionCode}`, kind: 'trending', regionCode, weight: 0.5 };
+/** The countries whose music charts a language has. */
+const CHARTS = { uk: [RECOMMENDATIONS_REGION], ru: [RECOMMENDATIONS_REGION], en: ['US'], es: ['ES', 'MX', 'AR', 'CO'] };
+
+/** The music charts of the listener's part of the world, or of the chosen language. */
+export function chartSeeds(profile, chosen = null) {
+  const language = searchLanguage(profile, chosen);
+  return CHARTS[language].map((regionCode, index) => ({
+    sourceKey: `trending:${regionCode}`, kind: 'trending', regionCode, weight: index ? 0.35 : 0.5, ...(language === 'es' ? { language } : {}),
+  }));
 }
 
 export function artistSeed(name, weight = 1) {
@@ -196,6 +202,7 @@ export const latestSeed = ({ channelId }) => ({ sourceKey: `latest:${channelId}`
 const CURATED_QUERIES = {
   uk: ['українські пісні', 'український реп', 'нова українська музика', 'український рок', 'українські хіти'],
   ru: ['русские песни', 'русский рэп', 'новинки русской музыки', 'русский рок', 'русские хиты'],
+  es: ['canciones en español', 'reggaetón nuevo', 'pop en español', 'éxitos latinos', 'rap en español', 'rock en español'],
   en: ['pop hits', 'indie pop', 'hip hop hits', 'dance hits', 'alternative rock', 'chill hits', 'r&b hits', 'electronic music', 'soul music', 'synthwave'],
 };
 
@@ -205,7 +212,7 @@ const CURATED_QUERIES = {
  * language, then the chart.
  */
 export function fallbackTiers(profile, language = null) {
-  const trending = [trendingSeed(profile)];
+  const trending = chartSeeds(profile, language);
   const groups = (seeds, size = 2) => Array.from({ length: Math.ceil(seeds.length / size) }, (_, index) => seeds.slice(index * size, (index + 1) * size));
   const curated = groups(CURATED_QUERIES[searchLanguage(profile, language)].map(query => ({ sourceKey: `curated:${query}`, kind: 'curated', query, weight: 0.4 })));
   if (isColdStart(profile)) return [trending, ...curated];

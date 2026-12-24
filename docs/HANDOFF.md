@@ -1,5 +1,41 @@
 # Handoff — 2026-12-22
 
+## What is live
+
+- Since 2026-12-24, 10:44 UTC the bot runs merge commit 275c7a9 (revision 12): this branch up to fa2f333 (loved artists first, the layout for phones) with the PC sign-in and PC app of PR #21. The next version has to contain it; pushing 5dfd98a brings revision 11 back.
+- Waiting for the owner's go-ahead: one language at a time, My Vibe in Spanish, moods and activities that know the songs. No change of the database. After that push run `npx tgcloud run tasks/setup "{}"` once.
+
+## One language at a time — 2026-12-24
+
+- Owner report: the app was in Russian, but My Vibe said «Під твої налаштування». Whatever came from the server was in Ukrainian: the captions of tracks, the notes of My Vibe, errors, and the whole bot.
+- The server sends no words to the app any more, only codes: `why` of a track (`{ code, names | title }`), `note` of My Vibe, and `code` in the parameters of an `EndpointError` (the list is `ERRORS` in `tgcloud/lib/errors.js`; its English messages are for the log). The words are in `public/i18n.js` as `why_…`, `note_…` and `error_…` in Russian, Ukrainian and French. A new code needs its words there; tests compare both sides, and look for texts written straight into the code. An unknown code (of a server newer than the page) shows nothing, or "something went wrong" for an error.
+- The fields got new names on purpose (`reason` and `notice` before): a page still open from the version before shows no caption instead of "[object Object]".
+- `main.js` keeps what stays on the page as an error or as `[key, vars]` and puts it into words when it draws (`inWords`), so a change of the language is seen at once, also in the middle of a track.
+- The bot has its texts in `tgcloud/lib/texts.js`. It writes in `users.language`: the app tells its language with `getMe` when it opens and when it is changed there. Before somebody opens the app, the bot takes the language of their Telegram (Russian for others than these three). `lib/chat-menu.js` then sets the commands and the button beside the message field for that one chat and remembers in the cache that it did. What Telegram shows to everybody else comes from `tasks/setup`: after a change of the commands run `npx tgcloud run tasks/setup "{}"` once.
+- The app itself still starts in Russian for new people, whatever language their Telegram has.
+- Checked in Chromium, at 1280 px and as a phone, with marks around every translation: no text without marks is left except names, titles and links. Titles that YouTube gives to missing videos ("Deleted video") are translated, too.
+
+## My Vibe in Spanish, new popular songs first — 2026-12-24
+
+- Owner request: "a Spanish My Vibe, so that new popular songs come out there". It is one more language in the settings of My Vibe. Somebody whose Telegram is in Spanish gets its charts and searches without a choice.
+- New hits lead: the music charts of Spain, Mexico, Argentina and Colombia (kept for a day), the latest songs of ten of the 78 Spanish-speaking artists with a known channel (`artists.js`; others after every track and at every start), then the latest and the most viewed songs of whoever is in the charts (`hitTiers` in `my-vibe.js`). `hitValue` in `wave.js` ranks by views a month and by age. The next song is drawn by lot from the eight best (`LOT`), because the biggest hit was first in 24 of 26 starts before.
+- Whether a song is Spanish: the language YouTube tells, a list of singers and the words of the title vote (`spanish.js`). Names of artists are no words, or "Lana Del Rey" would be Spanish. In a chart only what speaks against Spanish counts.
+- With a mood or an activity (`moodHitTiers`): the same charts next to the latest and most viewed songs of artists who usually sing like that. A new song is in no list of moods, so its singer and the words of its title have to do (`TITLE_SAYS` in `moods.js`: 88 % of the known Spanish songs with a word like "olvidar" or "soledad" are sad), and less is asked of it (`LIKELY`) than of an old song (`FITS`). By the known songs, about two of three let in that way have the mood. After every old song a new one has its turn (`isNew` in `pickNext`): by the score alone the old ones, whose mood is known, won nearly always, and "happy" had no new song at all.
+- Searches for sad or calm songs of the last months are no source: lyric copies, shorts and lullabies.
+- Checked three times read-only with the real YouTube. Without a mood 39 of the 40 songs in eight starts were new, all Spanish, with six different first songs. With moods and activities 32 of 60 were new, the moods mostly right by title; about half of the new calm ones are acoustic or orchestral versions of older songs. A request took 190 to 800 ms.
+- The channel IDs were looked up by handle and checked by the most viewed songs. Ivan Cornejo, Xavi, Rels B, Álvaro de Luna, Marco Antonio Solís, Cris MJ, El Alfa, L-Gante and Oscar Maydon have none, because only strangers were found under their names.
+
+## Moods and activities know the songs — 2026-12-24
+
+- YouTube has no word for the mood of a song, and its search for one brings whatever has the word in its title. So `tgcloud/lib/song-moods.js` holds 3367 well-known songs of 414 artists (1900 of them in Spanish), labelled by hand on two scales: calm or energetic, sad or happy. `moods.js` reads it. Every upload of a song gets its label; a slowed version counts as calmer, a remix as livelier. For the other songs the labelled ones of the same artist speak, and those in the same lists of similar tracks (`near` of the taste map).
+- With a mood or an activity the stream is now the usual one, but only with songs that fit: new songs of loved artists, about every 7th the listener's own. When fewer than 12 artists could play, the popular songs of the offered artists in the listener's language come in (2 quota units each, only those known to fit), and only then the searches of before (100 units each). What only a search found plays when nothing better is there, and what is known to be the opposite never does, not even when the wish gets wider.
+- "Sad" alone leaves out angry songs; together with "workout" it means just those.
+- An activity without a mood has its own idea of what fits (`FIT_FOR` in `moods.js`): waking up wants happy and neither loud nor sleepy, the road lively and never sad, work calm with the sad songs last, a workout energy, sleep calm. Before, each was just one of the four moods: the road and a workout "energetic", work and sleep "calm".
+- Children's songs and white noise are no songs for the stream (`NOT_A_SONG`).
+- To check a change on the real library without a deploy: `npx tgcloud run tasks/tryVibe "{ settings: { mood: 'calm' }, count: 20 }"` runs the local code and returns the reason, title and channel of what would play for the listener with the most plays. It records no plays.
+- Of 189 songs the owner really played, 25 % have a label and 30 % more get a mood from their artist alone. Moods are not used without a wish: in 218 first plays a song in the mood of the last liked one was not liked more often than another.
+- A new well-known song needs one entry in `song-moods.js`; a test checks its form.
+
 ## A layout for phones, and the playing track of My Vibe — 2026-12-24
 
 - Owner requests on the evening of 23 December: another look for the block under the pause, a smoother background, a time line that moves smoothly, and every phone version usable "with all problems in mind". The last one ends the rule "computers only" of 12 December; the background tricks removed then stay removed, and `player-ui.test.js` still forbids them.
@@ -22,7 +58,7 @@
 - The settings: "unfamiliar" leaves out every loved artist, and the broad searches follow the chosen language.
 - The player takes any answer that is still useful (`public/js/turns.js`). With quick skips the answers used to be thrown away, because a newer request had already begun, and the old queue played on.
 - Checked four times on the owner's real library without a deploy: of the first 100 tracks 77 to 84 were new songs of loved artists, 11 to 13 the listener's own, 5 to 10 of strangers; no copies, no foreign strangers; a request took about 170 ms, as before. In "unfamiliar" no loved artist came, but only about the first seven of twenty fitted well, and a chosen language other than the usual one was hardly checked. In the made-up world with 96 listeners it is better than the live version by 0.13 ± 0.04 (value 0.78 against 0.67). Both say nothing certain about real people: watch the share of skips.
-- Known leftovers: "calm", "sleep" and "workout" still bring odd finds (a lullaby for children, a training video), because YouTube knows no moods.
+- The owner's first 12 tracks in it (24 December, 10:48 to 11:27 UTC): 8 new songs of loved artists, 5 of them liked, 1 of the owner's own, and 3 of strangers, all left within 15 seconds. Before, 29 % of the new songs were liked. The three strangers came in a row from the search for "songs for the road", which the version with known moods replaces.
 
 ## Colours of the track and a new player bar — 2026-12-23
 

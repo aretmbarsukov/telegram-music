@@ -1,6 +1,9 @@
 import { describeTrack } from './listening.js';
+import { FITS, LIKELY, MOOD_OF } from './moods.js';
 import { isFamiliar, KNOWN, RARE_VIEWS, searchLanguage, trackWeight } from './recommendations.js';
-import { artistKeys, isHolidaySong, isSong, nameParts, scriptOf, seasonOf, songKey, songKeysOf, versionOf } from './songs.js';
+import { artistKeys, isHolidaySong, isReissue, isSong, nameParts, scriptOf, seasonOf, songKey, songKeysOf, versionOf } from './songs.js';
+import { isSpanish } from './spanish.js';
+import { DAY } from './util.js';
 
 /**
  * My Vibe, the endless stream: which seeds to look at and which tracks play
@@ -13,7 +16,7 @@ export const SETTINGS = {
   activity: ['wake', 'road', 'work', 'workout', 'sleep'],
   character: ['favorite', 'unfamiliar', 'popular'],
   mood: ['energetic', 'happy', 'calm', 'sad'],
-  language: ['uk', 'ru', 'foreign', 'instrumental'],
+  language: ['uk', 'ru', 'es', 'foreign', 'instrumental'],
 };
 
 export function cleanSettings(input) {
@@ -26,6 +29,7 @@ const popularity = views => Math.min(1, Math.max(0, (Math.log10(Math.max(1, view
 const fromCandidate = candidate => ({
   videoId: candidate.youtubeVideoId, title: candidate.title, channel: candidate.artist, channelId: candidate.channelId,
   thumbnail: candidate.thumbnailUrl, duration: candidate.duration, views: candidate.views, genres: candidate.genres,
+  language: candidate.language, published: candidate.published,
 });
 
 // ---------- seeds ----------
@@ -43,20 +47,22 @@ const WORDS = {
     wake: 'утренние', road: 'в дорогу', work: 'для работы', workout: 'для тренировки', sleep: 'для сна',
     energetic: 'энергичные', happy: 'весёлые', calm: 'спокойные', sad: 'грустные',
   },
+  es: {
+    wake: 'para despertar', road: 'para viajar', work: 'para trabajar', workout: 'para entrenar', sleep: 'para dormir',
+    energetic: 'energéticas', happy: 'alegres', calm: 'tranquilas', sad: 'tristes',
+  },
 };
 const NOUNS = {
   en: { any: 'songs', Hip_hop_music: 'rap songs', Rock_music: 'rock songs', Electronic_music: 'electronic music' },
   uk: { any: 'українські пісні', Hip_hop_music: 'український реп', Rock_music: 'український рок', Electronic_music: 'український електропоп' },
   ru: { any: 'русские песни', Hip_hop_music: 'русский рэп', Rock_music: 'русский рок', Electronic_music: 'русский электропоп' },
+  es: { any: 'canciones', Hip_hop_music: 'rap', Rock_music: 'rock', Electronic_music: 'electrónica' },
 };
-/** "спокойные" (песни) -> "спокойный" (рэп), "спокійні" -> "спокійний"; other words stay. */
-const singular = word => word?.replace(/е$/u, 'й').replace(/і$/u, 'ий');
+/** "спокойные" (песни) -> "спокойный" (рэп), "спокійні" -> "спокійний", "tristes" -> "triste"; other words stay. */
+const singular = word => word?.replace(/е$/u, 'й').replace(/і$/u, 'ий').replace(/as$/, 'o').replace(/es$/, 'e');
 
 /** The genre at least 40 % of the loved tracks share, or 'any'. */
 const mainGenre = genres => Object.keys(genres ?? {}).find(genre => genres[genre] >= 0.4 && NOUNS.en[genre]) ?? 'any';
-
-/** The mood an activity asks for, because few titles or tags name an activity. */
-const MOOD_OF = { wake: 'happy', road: 'energetic', work: 'calm', workout: 'energetic', sleep: 'calm' };
 
 /**
  * The searches behind the chosen activity, mood and language, in the
@@ -74,18 +80,20 @@ export function topicTiers({ activity, mood, language }, profile, genres) {
     const query = parts.filter(Boolean).join(' ');
     return { sourceKey: `mood:${short ? 'short:' : ''}${query}`, kind: 'topic', query, short, language: spoken, weight };
   };
+  // In Spanish every word follows the noun.
+  const phrase = (before, name, after) => (spoken === 'es' ? [noun(name), before, after, 'en español'] : [before, noun(name), after]);
   const pair = (before, after, weight) => [
-    seed([words[before], noun('any'), words[after]], weight),
-    ...(genre === 'any' ? [] : [seed([singular(words[before]), noun(genre), singular(words[after])], 0.9 * weight)]),
+    seed(phrase(words[before], 'any', words[after]), weight),
+    ...(genre === 'any' ? [] : [seed(phrase(singular(words[before]), genre, singular(words[after])), 0.9 * weight)]),
   ];
   const tiers = mood && activity ? [pair(mood, null, 1), pair(null, activity, 0.8)]
     : activity ? [pair(null, activity, 1), pair(MOOD_OF[activity], null, 0.7)]
       : [pair(mood, null, 1)];
-  tiers.push([seed([words[mood ?? MOOD_OF[activity]], noun('any')], 0.6, false)]);
+  tiers.push([seed(phrase(words[mood ?? MOOD_OF[activity]], 'any'), 0.6, false)]);
   return tiers;
 }
 
-/** Tracks similar to a video. `label` names it in the reason shown to the listener. */
+/** Tracks similar to a video. `label` names it in the caption shown to the listener. */
 export function similarSeed(track, weight = 1) {
   return { sourceKey: `similar:${track.videoId}`, kind: 'similar', videoId: track.videoId, label: track.title ?? '', weight };
 }
@@ -95,6 +103,9 @@ function hash(text) {
   for (let index = 0; index < text.length; index++) value = Math.imul(value ^ text.charCodeAt(index), 16777619);
   return (value >>> 0) / 2 ** 32;
 }
+
+/** `count` of the values, others for every `moment`. */
+export const someOf = (values, count, moment) => values.map(value => [hash(`${moment}:${value}`), value]).sort(([a], [b]) => a - b).slice(0, count).map(([, value]) => value);
 
 /** A weighted choice of loved tracks to start from: stable within a day, new every day. */
 export function dailyAnchors(tasteTracks, day, count = 4) {
@@ -198,14 +209,15 @@ export function tasteMap({ anchors, lists, found, owned, heard = new Set(), prof
 const INSTRUMENTAL = /\b(?:instrumental|no vocals?|piano cover|guitar cover)\b|інструментал|инструментал|без слів|без слов/iu;
 
 /**
- * Whether a track fits the language, judged by the letters of its title.
- * `origin` settles unclear titles: 'topic' for a result of the search in that
- * language, 'similar' for a track similar to such a result.
+ * Whether a track fits the language, judged by the letters of its title; for
+ * Spanish see lib/spanish.js. `origin` settles unclear titles: 'topic' for a
+ * source of songs in that language, 'similar' for a track similar to such a one.
  */
 export function fitsLanguage(track, language, origin = null) {
   if (!language) return true;
   const text = `${track.title ?? ''} ${track.channel ?? ''}`;
   if (language === 'instrumental') return Boolean(origin) || INSTRUMENTAL.test(text);
+  if (language === 'es') return isSpanish(track, origin === 'topic');
   const cyrillic = /\p{Script=Cyrillic}/u.test(text);
   const ukrainian = /[іїєґ]/iu.test(text);
   const russian = /[ыэъё]/iu.test(text);
@@ -235,7 +247,27 @@ const KNOWN_ARTIST_PLAYS = 5;
 const USUAL_SHARE = 0.15;
 const USUAL_LANGUAGE = 0.35;
 
-const originOf = seed => (seed.kind === 'topic' ? 'topic' : seed.topic ? 'similar' : null);
+/** A song known to have the wished mood goes before what only the search for it found. */
+const MOOD_WEIGHT = 1.5;
+/** All songs of a channel or a chart come with these seeds, so with a mood only those that have it are let in. */
+const FIT_NEEDED = { popular: FITS, latest: LIKELY, trending: LIKELY };
+
+/** What many people play now goes first where the charts lead the stream, and what is new. Half of the newness is gone after so many days. */
+const HIT_WEIGHT = 2;
+const NEW_WEIGHT = 0.8;
+const NEW_DAYS = 90;
+/** The age of a song nobody knows the date of. */
+const LONG_AGO = 730;
+/** A song is new for so many days, see `isNew` in pickNext. */
+const NEW_FOR = 365;
+/** Hits are drawn by lot from so many of the best ones, as long as they are no more than this worse than the very best: or every start would play the same biggest one first. */
+const LOT = { songs: 8, worse: 1 };
+
+const ageOf = (track, now) => (track.published && !isReissue(track.title) ? Math.max(3, (now - track.published) / DAY) : LONG_AGO);
+const hitValue = (track, age) => HIT_WEIGHT * popularity(30 * track.views / age) + NEW_WEIGHT * 2 ** (-age / NEW_DAYS);
+
+/** A seed with a language, like a chart, is a source of songs in it. */
+const originOf = seed => (seed.kind === 'topic' || seed.language ? 'topic' : seed.topic ? 'similar' : null);
 const cap = (value, max) => Math.min(max, Math.max(-max, value));
 
 /** Seeds whose tracks were skipped in this session fade, seeds of liked ones grow. */
@@ -252,21 +284,22 @@ function sessionSeedWeights(candidates, session, taste) {
 
 function partOfDay(time) {
   const hour = new Date(time).getUTCHours();
-  return hour < 5 || hour > 22 ? 'вночі' : hour < 11 ? 'вранці' : hour < 17 ? 'вдень' : 'ввечері';
+  return hour < 5 || hour > 22 ? 'night' : hour < 11 ? 'morning' : hour < 17 ? 'day' : 'evening';
 }
 
 /** From this effect of the hour on, it is what speaks for a track. */
 const TELLING = 0.4;
 
+/** Why a track plays, for the app to put into words: a `code` and the names that belong to it, see `why_…` in public/i18n.js. */
 function reasonFor(entry, profile, now, strict) {
-  if (entry.familiar) return entry.taste?.liked ? 'З улюбленого' : 'З твоєї музики';
-  if (entry.seed?.kind === 'topic') return 'Під твої налаштування';
-  if (entry.moment > TELLING) return `Ти любиш таке ${partOfDay(now)}`;
+  if (entry.familiar) return { code: entry.taste?.liked ? 'liked' : 'own' };
+  if (entry.seed?.kind === 'topic' || entry.fitting) return { code: 'settings' };
+  if (entry.moment > TELLING) return { code: partOfDay(now) };
   const names = strict ? [] : entry.loved.map(key => profile.artists.find(artist => artist.key === key)?.label).filter(Boolean);
-  if (names.length) return `Бо ти слухаєш ${names.slice(0, 2).join(' & ')}`;
+  if (names.length) return { code: 'artists', names: names.slice(0, 2).join(' & ') };
   const label = entry.seed?.kind === 'similar' ? entry.seed.label : entry.label;
-  if (label) return `Схоже на «${label.slice(0, 80)}»`;
-  return entry.seed?.kind === 'trending' ? 'Популярне зараз' : 'Нове для тебе';
+  if (label) return { code: 'similar', title: label.slice(0, 80) };
+  return { code: entry.seed?.kind === 'trending' ? 'chart' : entry.seed?.kind === 'latest' ? 'latest' : 'new' };
 }
 
 /** From 10 December to the old New Year on 14 January. */
@@ -311,10 +344,11 @@ function strangerFit(track, profile, settings) {
  * session: video ids already played in this run, oldest first
  * model: what the plays say about what fits now (see learn in lib/listening.js); near: see describeTrack there
  * strict: only tracks of the seeds fit (a mood, an activity or a start track is
- *   chosen, see isStrict in lib/my-vibe.js)
+ *   chosen, see isStrict in lib/my-vibe.js), and those known to have the mood
+ * fitOf: tells how well a track has the wished mood, see moodFit in lib/moods.js; null when none is wished
  * now: the listener's local time
  */
-export function buildPool({ candidates, seeds, tasteTracks, map = [], genres = null, common = new Map(), profile, history, session, settings, strict, model = null, near = new Map(), now = Date.now(), random = Math.random }) {
+export function buildPool({ candidates, seeds, tasteTracks, map = [], genres = null, common = new Map(), profile, history, session, settings, strict, model = null, near = new Map(), fitOf = null, now = Date.now(), random = Math.random }) {
   const taste = new Map(tasteTracks.map(track => [track.videoId, track]));
   const factors = sessionSeedWeights(candidates, new Set(session), taste);
   const seedByKey = new Map(seeds.map(seed => [seed.sourceKey, seed]));
@@ -339,6 +373,10 @@ export function buildPool({ candidates, seeds, tasteTracks, map = [], genres = n
     if (!lastPlayed.has(songKey(track))) lastPlayed.set(songKey(track), index);
   });
 
+  const suits = track => fitOf?.(track) >= FITS;
+  // Whoever chose Spanish wants what is new and popular, with a mood as well.
+  const hits = settings.language === 'es' && (!strict || Boolean(fitOf));
+
   const pool = new Map();
   const add = (track, details) => {
     const key = keyOf(track);
@@ -346,23 +384,23 @@ export function buildPool({ candidates, seeds, tasteTracks, map = [], genres = n
     return pool.get(key);
   };
   // The listener's own upload of a song goes first, so it wins over a stranger's.
-  if (!strict || settings.character === 'favorite') {
-    for (const [, track] of owned) if (track.available) add(track, { base: 0.2 });
-  }
+  for (const [, track] of owned) if (track.available && (!strict || settings.character === 'favorite' || suits(track))) add(track, { base: 0.2 });
   for (const candidate of candidates) {
     const seed = seedByKey.get(candidate.sourceKey);
     if (!seed || !isSong(candidate.title) || (seed.kind === 'topic' && !isOnlyMusic(candidate.genres))) continue;
+    if (strict && fitOf && FIT_NEEDED[seed.kind] && !(fitOf(fromCandidate(candidate)) >= FIT_NEEDED[seed.kind])) continue;
     const hub = seed.kind === 'similar' ? hubFactor(common.get(candidate.youtubeVideoId) ?? 0) : 1;
     const value = hub * seed.weight * (factors.get(candidate.sourceKey) ?? 1) * (1 - Math.min(candidate.position, 49) / 100);
     const entry = add(fromCandidate(candidate));
     // Seeds that agree on a song add up, each next one a little less.
     entry.base = Math.max(entry.base, value) + 0.3 * Math.min(entry.base, value);
     if (!entry.seed || value > entry.best) Object.assign(entry, { best: value, seed });
+    entry.needed = Math.min(entry.needed ?? FITS, FIT_NEEDED[seed.kind] ?? FITS);
     if (entry.origin !== 'topic') entry.origin = originOf(seed) ?? entry.origin;
   }
   for (const candidate of map) {
     const track = fromCandidate(candidate);
-    if (strict && !pool.has(keyOf(track))) continue;
+    if (strict && !pool.has(keyOf(track)) && !suits(track)) continue;
     Object.assign(add(track), { closeness: candidate.score, label: candidate.label });
   }
 
@@ -377,12 +415,18 @@ export function buildPool({ candidates, seeds, tasteTracks, map = [], genres = n
     if (!fitsLanguage(track, settings.language, entry.origin ?? (ownLanguage === settings.language ? 'similar' : null))) continue;
     if ((!strict || hasTopic) && !isHolidayTime(now) && isHolidaySong(track.title)) continue;
     if (settings.character === 'favorite' && !entry.familiar) continue;
+    const fits = fitOf?.(track) ?? 0;
+    if (fits <= -FITS / 2) continue; // Known to be the opposite.
+    entry.fitting = fits >= FITS;
+    entry.sure = !strict || !fitOf || fits >= (entry.needed ?? FITS);
     entry.loved = lovedOf(profile, entry.artists);
     const known = entry.loved.length > 0;
     if (settings.character === 'unfamiliar' && (entry.familiar || known || lastPlayed.has(key) || (plays.get(entry.artists[0]) ?? 0) > KNOWN_ARTIST_PLAYS)) continue;
 
     const [main = 0, ...others] = affinityOf(profile, entry.artists);
     entry.kind = entry.familiar ? 'own' : known ? 'known' : 'stranger';
+    const age = ageOf(track, now);
+    entry.isNew = hits && age <= NEW_FOR;
     const version = versionOf(track.title);
     // Next to a chosen mood, a song that is only similar to a find of the search
     // must not win by general taste, or every mood would play the same songs.
@@ -391,19 +435,21 @@ export function buildPool({ candidates, seeds, tasteTracks, map = [], genres = n
     entry.score = entry.base + (offTopic ? 0.4 : known ? 0.6 : 1) * entry.closeness - (offTopic ? 0.4 : 0)
       + Object.values(effects).reduce((sum, effect) => sum + effect, 0)
       + (settings.character === 'unfamiliar' ? Math.min(0, main) : main) + 0.3 * Math.max(0, ...others)
+      + MOOD_WEIGHT * fits
       + 0.2 * seasonFit(track.title, now)
       + SURPRISE * random()
       + (entry.familiar
         // Among the loved tracks, those not heard for a while go first.
         ? 0.2 * cap(trackWeight(entry.taste), 4) + 0.4 * Math.min(1, (lastPlayed.get(key) ?? 300) / 300)
         : 0.5 * genreFit(track.genres, genres)
+          + (hits ? hitValue(track, age) : 0)
           + (version ? 0.7 * fit(profile.versions[version] ?? 0) : 0)
           + (settings.character === 'popular' ? 3 : 0) * popularity(track.views)
           + (known ? 0 : strangerFit(track, profile, settings)));
     entry.skipped = !entry.familiar && skippedSongs.has(key);
     entry.direction = entry.seed?.sourceKey ?? entry.label ?? null;
     entry.moment = effects.moment;
-    entry.reason = reasonFor(entry, profile, now, strict);
+    entry.why = reasonFor(entry, profile, now, strict);
     entries.push(entry);
   }
   return entries.sort((a, b) => b.score - a.score);
@@ -439,7 +485,7 @@ function tally(values) {
 /** Songs and artists played last, the latest first. */
 function recentPlays(pool, history, session) {
   const known = new Map(history.map(track => [track.videoId, { key: songKey(track), artists: artistKeys(track) }]));
-  for (const { track, key, artists, direction } of pool) known.set(track.videoId, { key, artists, direction });
+  for (const { track, key, artists, direction, isNew } of pool) known.set(track.videoId, { key, artists, direction, isNew });
   const videos = new Set([...[...session].reverse(), ...history.slice(0, TRACK_GAP.discovery).map(track => track.videoId)]);
   return [...videos].map(id => known.get(id) ?? { key: id, artists: [] });
 }
@@ -451,12 +497,12 @@ function freshness(recent) {
   return entry => !entry.skipped && (heard.get(entry.key) ?? Infinity) >= TRACK_GAP[entry.familiar ? 'familiar' : 'discovery'];
 }
 
-/** Artists that could play right now without repeating anything: is the pool rich enough? */
+/** Artists that could play right now without repeating anything: is the pool rich enough? What is only similar to a song with the wished mood does not count. */
 export function freshArtists(pool, history, session) {
   const recent = recentPlays(pool, history, session);
   const isFresh = freshness(recent);
   const artists = new Set(recent.slice(0, ARTIST_GAP).flatMap(play => play.artists));
-  return new Set(pool.filter(entry => isFresh(entry) && !artists.has(entry.artists[0])).map(entry => entry.artists[0])).size;
+  return new Set(pool.filter(entry => (entry.sure || entry.origin === 'topic') && isFresh(entry) && !artists.has(entry.artists[0])).map(entry => entry.artists[0])).size;
 }
 
 /**
@@ -483,6 +529,13 @@ export function pickNext(pool, { picked = [], history, session, settings, limit,
     }
     return top;
   };
+  const byLot = (entries, rate) => {
+    const rated = entries.map(entry => ({ entry, value: rate(entry) })).sort((a, b) => b.value - a.value).slice(0, LOT.songs);
+    const good = rated.filter(({ value }) => value >= rated[0].value - LOT.worse);
+    return good[Math.floor(random() * good.length)]?.entry;
+  };
+  // Only where hits are wanted something is marked as new.
+  const hits = pool.some(entry => entry.isNew);
   const lastPlayed = entry => {
     const index = recent.findIndex(({ key }) => key === entry.key);
     return index < 0 ? recent.length : index;
@@ -500,7 +553,7 @@ export function pickNext(pool, { picked = [], history, session, settings, limit,
     return (last < 0 ? slot.since + picked.length : last) >= slot.every - 1;
   };
   /** Without `strangers` a chosen mood or track says what fits. */
-  const matches = ({ kind, score }) => kind !== 'stranger' || !strangers || score >= MATCH;
+  const matches = ({ kind, score, sure }) => sure !== false && (kind !== 'stranger' || !strangers || score >= MATCH);
   const NEW = ['known', 'stranger'];
   const ANY = ['own', ...NEW];
   while (picked.length < limit) {
@@ -515,10 +568,12 @@ export function pickNext(pool, { picked = [], history, session, settings, limit,
     // While all loved artists wait for their turn, a stranger that fits fills in. When none fits, one of them comes a little sooner.
     const tries = careful ? [[wanted, ARTIST_GAP], [['known'], 5], [['own'], ARTIST_GAP], [ANY, ARTIST_GAP], [ANY, 5]]
       : [[wanted, ARTIST_GAP, matches], [instead, ARTIST_GAP, matches], [['known'], KNOWN_GAP.least], [instead, ARTIST_GAP], [ANY, ARTIST_GAP], [instead, 5], [ANY, 5]];
+    // Where hits are wanted, a new song has its turn after every old one: of old ones the mood is known, so by the score alone hardly a new one would come.
+    if (hits && !careful && !recent[0]?.isNew) tries.unshift(...[wanted, instead].map(kinds => [kinds, ARTIST_GAP, entry => entry.isNew && matches(entry)]));
     if (repeat) tries.push([ANY, 1], [ANY, 0]);
     const tracksSince = new Map();
     recent.slice(0, ARTIST_GAP).forEach(({ artists }, index) => { for (const artist of artists) if (!tracksSince.has(artist)) tracksSince.set(artist, index); });
-    const find = (kinds, gap, suits = () => true) => best(pool.filter(entry => kinds.includes(entry.kind) && suits(entry) && isFresh(entry) && !chosen.has(entry.key)
+    const find = (kinds, gap, suits = () => true) => (hits ? byLot : best)(pool.filter(entry => kinds.includes(entry.kind) && suits(entry) && isFresh(entry) && !chosen.has(entry.key)
       && !entry.artists.some(artist => tracksSince.get(artist) < (entry.kind === 'stranger' ? gap : Math.min(gap, knownGap(artist))))), value);
     let choice;
     for (const [kinds, gap, suits] of tries) if ((choice = find(kinds, gap, suits))) break;
@@ -536,7 +591,7 @@ export function pickNext(pool, { picked = [], history, session, settings, limit,
 }
 
 /** What the Mini App gets for a picked entry of the pool. */
-export const toTrack = ({ track, reason, familiar }) => ({
+export const toTrack = ({ track, why, familiar }) => ({
   videoId: track.videoId,
   title: track.title,
   channel: track.channel ?? null,
@@ -545,5 +600,5 @@ export const toTrack = ({ track, reason, familiar }) => ({
   duration: track.duration ?? null,
   availability: 'AVAILABLE',
   familiar,
-  reason,
+  why,
 });

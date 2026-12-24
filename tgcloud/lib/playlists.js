@@ -11,7 +11,7 @@ export const DEFAULT_TITLE = 'YouTube playlist';
 /** The playlist row if it belongs to the user, else an AppError. */
 export async function ownPlaylist(userId, playlistId) {
   const playlist = await db.select().from(playlists).where(and(eq(playlists.id, playlistId), eq(playlists.userId, userId))).get();
-  if (!playlist) throw new AppError('Playlist not found', 'NOT_FOUND');
+  if (!playlist) throw new AppError('NOT_FOUND');
   return playlist;
 }
 
@@ -112,7 +112,7 @@ export async function addTrack(userId, playlistId, { videoId, title }) {
     position: (last?.position ?? -1) + 1,
     createdAt: Date.now(),
   }).onConflictDoNothing().returning({ id: playlistItems.id });
-  if (!added.length) throw new AppError('Track already exists in this playlist', 'DUPLICATE');
+  if (!added.length) throw new AppError('DUPLICATE');
   await touchPlaylist(playlistId);
   return { id: added[0].id, videoId, origin: 'LOCAL' };
 }
@@ -122,7 +122,7 @@ export async function removeTrack(userId, playlistId, itemId) {
   const [removed] = await db.delete(playlistItems)
     .where(and(eq(playlistItems.id, itemId), eq(playlistItems.playlistId, playlistId)))
     .returning({ position: playlistItems.position });
-  if (!removed) throw new AppError('Track not found', 'NOT_FOUND');
+  if (!removed) throw new AppError('TRACK_NOT_FOUND');
   await db.update(playlistItems).set({ position: sql`position - 1` })
     .where(and(eq(playlistItems.playlistId, playlistId), gt(playlistItems.position, removed.position))).run();
   await touchPlaylist(playlistId);
@@ -171,10 +171,10 @@ export const uniqueTracks = items => [...new Map(items.filter(item => item.video
 
 export async function importPlaylist(userId, url) {
   const link = parseYouTubeUrl(url);
-  if (link?.kind !== 'playlist') throw new AppError('A YouTube playlist link is required');
+  if (link?.kind !== 'playlist') throw new AppError('PLAYLIST_LINK');
   const existing = await db.select().from(youtubeSources)
     .where(and(eq(youtubeSources.ownerId, userId), eq(youtubeSources.youtubeId, link.id))).get();
-  if (existing) throw new AppError('This YouTube playlist is already in your library', 'DUPLICATE');
+  if (existing) throw new AppError('PLAYLIST_DUPLICATE');
 
   const [remote, items, user] = await Promise.all([fetchPlaylist(link.id), getPlaylistItems(link.id), getUser(userId)]);
   const tracks = uniqueTracks(items);
@@ -187,7 +187,7 @@ export async function importPlaylist(userId, url) {
       id: newId(), playlistId, ownerId: userId, youtubeId: remote.id, cachedTitle: remote.title, cachedThumbnailUrl: remote.thumbnail,
       metadataStatus: 'FRESH', metadataAt: now, status: 'SUCCESS', intervalMins, lastSuccessAt: now, nextSyncAt: now + intervalMins * MINUTE,
     }).onConflictDoNothing().returning({ id: youtubeSources.id });
-    if (!source.length) throw new AppError('This YouTube playlist is already in your library', 'DUPLICATE');
+    if (!source.length) throw new AppError('PLAYLIST_DUPLICATE');
     await saveMetadata(tracks, now);
     await writeSyncedItems(playlistId, tracks, now);
   } catch (error) {

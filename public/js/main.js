@@ -12,12 +12,12 @@ import { bindMediaSession } from './media-keys.js';
 import { createPlayLine } from './play-line.js';
 import { bindReorder, bindSwipe } from './gestures.js';
 import { initializeTelegramWebApp, applyTelegramTheme } from './telegram-bridge.js';
-import { createApiClient, fetchHealth } from './api.js';
+import { createApiClient, errorText, fetchHealth } from './api.js';
 import { connectMiniPlayer, desktop, readPcLink } from './desktop-bridge.js';
 import { cleanVibeSettings, renderVibe, updateVibe } from './vibe-view.js';
 import { dress, trackLook } from './track-colours.js';
 import { createTurns } from './turns.js';
-import { escapeHtml as esc, formatDuration, formatTime, icon, paletteFor, parsePlaylistId, parseVideoId, safeThumbnail } from './format.js';
+import { escapeHtml as esc, formatDuration, formatTime, icon, paletteFor, parsePlaylistId, parseVideoId, safeThumbnail, titleText } from './format.js';
 
 const SETTINGS_KEY = 'luna:settings-v1';
 const VIBE_STALE_MS = 15 * 60_000;
@@ -30,10 +30,23 @@ const $$ = selector => [...document.querySelectorAll(selector)];
 const phone = window.matchMedia('(max-width: 760px), (max-height: 500px) and (hover: none)');
 const hasMouse = window.matchMedia('(hover: hover)');
 const likesCalm = window.matchMedia('(prefers-reduced-motion: reduce)');
-const tr = (key, vars) => {
+/** The language of the app. */
+const lang = () => window.LunaI18n?.getLang?.() ?? 'ru';
+/** A text of public/i18n.js in it. An error among `vars` is put into words, too. */
+const tr = (key, vars = {}) => {
   let text = window.LunaI18n?.t?.(key) || key;
-  if (vars) for (const [name, value] of Object.entries(vars)) text = text.replaceAll(`{${name}}`, String(value));
+  for (const [name, value] of Object.entries(vars)) text = text.replaceAll(`{${name}}`, () => (value instanceof Error ? errorText(value, tr) : value));
   return text;
+};
+/**
+ * What stays on the page is kept as `told` and put into words when it is drawn,
+ * so that it follows a change of the language: an error, or [key, vars] for tr().
+ */
+const inWords = told => {
+  if (!told) return '';
+  if (told instanceof Error) return errorText(told, tr);
+  const text = tr(...told);
+  return text === told[0] ? '' : text; // A code of a server newer than this page.
 };
 
 // ---------- settings ----------
@@ -65,11 +78,12 @@ const state = {
   tracks: {},
   favorites: [],
   recent: [],
-  // start: { id, title } of the track the vibe is built around; next: ids loaded ahead of Play.
-  vibe: { settings: settings.vibe, start: null, next: [], reasons: {}, notice: '', loading: false, starting: false, fetchedAt: 0, tuning: false, picking: false, artists: null },
-  search: { query: '', status: 'idle', results: [], error: '' },
+  // start: { id, title } of the track the vibe is built around; next: ids loaded ahead of Play;
+  // reasons: { id: why it plays }, see whyText(); note: see inWords().
+  vibe: { settings: settings.vibe, start: null, next: [], reasons: {}, note: null, loading: false, starting: false, fetchedAt: 0, tuning: false, picking: false, artists: null },
+  search: { query: '', status: 'idle', results: [], error: null },
   route: { name: 'home', id: null },
-  connection: { status: 'loading', message: '' },
+  connection: { status: 'loading', told: null },
   queueOpen: false,
   playerOpen: false, // Only on phones: over the whole screen.
   playback: { playing: false, loading: false, currentTime: 0, duration: 0 },
@@ -101,7 +115,7 @@ const api = createApiClient({
   telegram,
   localApi,
   getHealth,
-  setConnection: (message, status) => setConnection(status, message),
+  setConnection: error => setConnection('error', error),
 });
 
 const queue = new PlayerQueue();
@@ -113,9 +127,11 @@ function rememberTrack(row) {
   const id = row?.videoId || row?.id;
   if (!id) return null;
   const previous = state.tracks[id] || {};
+  const name = row.title || previous.name || 'YouTube video';
   state.tracks[id] = {
     id,
-    title: row.title || previous.title || 'YouTube',
+    name,
+    get title() { return titleText(name, tr); },
     channel: row.channel || previous.channel || 'YouTube',
     thumbnail: row.thumbnail || previous.thumbnail || '',
     duration: row.duration || previous.duration || '',
@@ -133,13 +149,19 @@ function notify(message) {
   toastTimer = setTimeout(() => toast.classList.remove('show'), 2800);
 }
 
-function setConnection(status, message = '') {
-  state.connection = { status, message };
+/** `told`: see inWords(). */
+function setConnection(status, told = null) {
+  state.connection = { status, told };
+  renderConnection();
+}
+
+function renderConnection() {
   const badge = $('#connection-banner');
   if (!badge) return;
+  const { status, told } = state.connection;
   badge.hidden = status === 'ready';
   badge.dataset.status = status;
-  badge.querySelector('span').textContent = message;
+  badge.querySelector('span').textContent = inWords(told);
 }
 
 function cover(art, seed, className = '') {
@@ -161,22 +183,25 @@ function trackCountLabel(count) {
 }
 
 // ---------- data loading ----------
+/** The bot writes in the language of the app, so the server has to know it. */
+const introduce = () => api(`/api/me?language=${lang()}`);
+
 async function bootstrap() {
-  setConnection('loading', tr('connecting'));
+  setConnection('loading', ['connecting']);
   const ready = await getHealth();
   if (!ready) {
-    setConnection('error', tr('apiUnavailable'));
+    setConnection('error', ['error_OFFLINE']);
     render();
     return;
   }
   if (!telegram?.initData && !desktop && !(localApi && health.devAuthEnabled)) {
-    setConnection('error', tr('openInTelegram'));
+    setConnection('error', ['error_NO_USER']);
     render();
     return;
   }
   try {
     const [me, playlists, history, favorites] = await Promise.all([
-      api('/api/me'),
+      introduce(),
       api('/api/playlists'),
       api('/api/history'),
       api('/api/favorites'),
@@ -188,7 +213,7 @@ async function bootstrap() {
     state.favorites = favorites.map(rememberTrack).filter(Boolean);
     setConnection('ready');
   } catch (error) {
-    setConnection('error', tr('libraryFailed', { message: error.message }));
+    setConnection('error', ['libraryFailed', { message: error }]);
   }
   render();
   const deepLink = new URLSearchParams(location.search);
@@ -266,13 +291,13 @@ async function fetchVibe(session = []) {
       body: JSON.stringify({ settings: vibe.settings, session: session.slice(-50), utcOffset: -new Date().getTimezoneOffset(), ...(vibe.start ? { trackId: vibe.start.id } : {}) }),
     });
     if (!vibeTurns.use(turn)) return null;
-    for (const row of data.tracks) vibe.reasons[rememberTrack(row)] = row.reason;
-    vibe.notice = data.notice || '';
+    for (const row of data.tracks) vibe.reasons[rememberTrack(row)] = row.why;
+    vibe.note = data.note ? [`note_${data.note}`] : null;
     vibe.coldStart = data.coldStart;
     return data.tracks.map(row => row.videoId);
   } catch (error) {
     if (!vibeTurns.isLast(turn)) return null;
-    vibe.notice = tr('vibeFailed', { message: error.message });
+    vibe.note = ['vibeFailed', { message: error }];
     return [];
   } finally {
     if (vibeTurns.isLast(turn)) vibe.loading = false;
@@ -297,15 +322,15 @@ async function runSearch(query) {
     notify(tr('searchMinQuery'));
     return;
   }
-  state.search = { query: text, status: 'loading', results: [], error: '' };
+  state.search = { query: text, status: 'loading', results: [], error: null };
   renderView();
   try {
     const data = await api(`/api/youtube/search?q=${encodeURIComponent(text)}`);
     const results = (data?.tracks || []).filter(row => row.videoId);
     for (const row of results) rememberTrack(row);
-    state.search = { query: text, status: results.length ? 'results' : 'empty', results, error: '' };
+    state.search = { query: text, status: results.length ? 'results' : 'empty', results, error: null };
   } catch (error) {
-    state.search = { query: text, status: 'error', results: [], error: error.message };
+    state.search = { query: text, status: 'error', results: [], error };
   }
   if (state.route.name === 'search') renderView();
 }
@@ -340,7 +365,7 @@ async function playPlaylist(id, { shuffle = false } = {}) {
     if (shuffle) queue.setShuffle(true);
     playIds(detail.ids, null, { type: 'playlist', id });
   } catch (error) {
-    notify(tr('playlistFailed', { message: error.message }));
+    notify(tr('playlistFailed', { message: error }));
   }
 }
 
@@ -405,7 +430,7 @@ async function rebuildVibe({ advance = false } = {}) {
   if (!advance || queue.index !== index) return;
   const id = queue.next('manual');
   if (id) startTrack(id);
-  else if (ids) notify(state.vibe.notice || tr('nothingToPlay'));
+  else if (ids) notify(inWords(state.vibe.note) || tr('nothingToPlay'));
 }
 
 /** Play with nothing chosen starts My Vibe. */
@@ -432,7 +457,7 @@ async function startVibe({ restart = false } = {}) {
   const ids = vibe.next;
   vibe.next = [];
   if (!ids.length) {
-    notify(vibe.notice || tr('nothingToPlay'));
+    notify(inWords(vibe.note) || tr('nothingToPlay'));
     return;
   }
   queue.setShuffle(false);
@@ -462,7 +487,7 @@ async function openArtists() {
     vibe.artists = { groups, chosen: new Set(chosen), max, saving: false };
   } catch (error) {
     vibe.picking = false;
-    notify(tr('vibeFailed', { message: error.message }));
+    notify(tr('vibeFailed', { message: error }));
   }
   renderWave();
 }
@@ -483,7 +508,7 @@ async function saveArtists() {
     vibe.picking = false;
     changeVibe({});
   } catch (error) {
-    notify(tr('vibeFailed', { message: error.message }));
+    notify(tr('vibeFailed', { message: error }));
   }
   vibe.artists.saving = false;
   renderWave();
@@ -561,7 +586,7 @@ async function toggleFavorite(id) {
       void rebuildVibe();
     }
   } catch (error) {
-    notify(tr('favoriteFailed', { message: error.message }));
+    notify(tr('favoriteFailed', { message: error }));
   }
 }
 
@@ -594,7 +619,7 @@ async function addToPlaylist(playlistId, videoId) {
     renderSidebar();
     renderView();
   } catch (error) {
-    notify(/already/i.test(error.message) ? tr('alreadyInPlaylist') : error.message);
+    notify(errorText(error, tr));
   }
 }
 
@@ -687,7 +712,7 @@ function openModal({ title, body, submit, onSubmit, danger = false }) {
       const result = await onSubmit({ setSubmitLabel: label => { submitButton.textContent = label; } });
       if (result !== false) dialog.close();
     } catch (failure) {
-      error.textContent = failure instanceof Error ? failure.message : String(failure);
+      error.textContent = errorText(failure, tr);
       error.hidden = false;
     } finally {
       submitButton.disabled = false;
@@ -870,7 +895,7 @@ async function removeFromPlaylist(playlistId, videoId) {
     renderView();
     notify(tr('removed'));
   } catch (error) {
-    notify(error.message);
+    notify(errorText(error, tr));
   }
 }
 
@@ -882,7 +907,7 @@ async function syncPlaylist(id) {
     renderView();
     notify(tr('synced', { added: result.added ?? 0, removed: result.removed ?? 0 }));
   } catch (error) {
-    notify(tr('syncFailed', { message: error.message }));
+    notify(tr('syncFailed', { message: error }));
   }
 }
 
@@ -910,7 +935,7 @@ function onRouteChange() {
     const hadCache = playlistDetails.has(state.route.id);
     const id = state.route.id;
     loadPlaylist(id, { force: true }).then(() => { if (state.route.id === id) { renderSidebar(); renderView(); } }).catch(error => {
-      if (!hadCache && state.route.id === id) $('#view').innerHTML = emptyState(tr('playlistFailed', { message: error.message }));
+      if (!hadCache && state.route.id === id) $('#view').innerHTML = emptyState(tr('playlistFailed', { message: error }));
     });
   }
   if (state.route.name === 'home' || state.route.name === 'playlists') void refreshPlaylists();
@@ -1004,7 +1029,7 @@ function renderView() {
   const { name, id } = state.route;
   const crumb = $('#crumb');
   if (state.connection.status === 'error' && !state.playlists.length && name !== 'search') {
-    view.innerHTML = pageHeader({ eyebrow: 'LUNA', title: tr('welcome') }) + emptyState(state.connection.message);
+    view.innerHTML = pageHeader({ eyebrow: 'LUNA', title: tr('welcome') }) + emptyState(inWords(state.connection.told));
     if (crumb) crumb.textContent = tr('home');
     return;
   }
@@ -1051,6 +1076,7 @@ function renderWave() {
   const id = queue.current;
   updateVibe($('#view'), {
     vibe: state.vibe,
+    note: inWords(state.vibe.note),
     track: id ? { ...state.tracks[id], id } : null,
     trackArt: id ? cover(state.tracks[id]?.thumbnail, id, 'art-now') : '',
     look: state.look,
@@ -1069,7 +1095,7 @@ function pulseWave() {
 function renderSearchResults() {
   const search = state.search;
   if (search.status === 'loading') return `<div class="skeleton" aria-label="${esc(tr('loading'))}">${'<i></i>'.repeat(6)}</div>`;
-  if (search.status === 'error') return emptyState(search.error);
+  if (search.status === 'error') return emptyState(errorText(search.error, tr));
   if (search.status === 'empty') return emptyState(tr('noResults'));
   if (search.status === 'idle') return emptyState(tr('searchHint'));
   return trackTable(search.results.map(row => row.videoId), { context: { type: 'search' }, showAdd: true });
@@ -1095,12 +1121,12 @@ function renderPlaylists() {
 function renderPlaylist(id) {
   const summary = state.playlists.find(p => p.id === id);
   const detail = playlistDetails.get(id);
-  if (!summary && !detail) return emptyState(state.connection.status === 'loading' ? tr('loading') : tr('playlistMissing'));
+  if (!summary && !detail) return emptyState(state.connection.status === 'loading' ? tr('loading') : tr('error_NOT_FOUND'));
   const name = detail?.name || summary?.name || '';
   const youtube = detail?.youtube || summary?.youtube;
   const count = detail ? detail.ids.length : summary.trackCount;
   const meta = [esc(trackCountLabel(count))];
-  if (youtube?.lastSuccessAt) meta.push(esc(tr('lastSync', { date: new Date(youtube.lastSuccessAt).toLocaleString() })));
+  if (youtube?.lastSuccessAt) meta.push(esc(tr('lastSync', { date: new Date(youtube.lastSuccessAt).toLocaleString(lang()) })));
   const header = pageHeader({
     eyebrow: youtube ? tr('youtubePlaylist') : tr('playlist'),
     title: name,
@@ -1612,7 +1638,11 @@ if (desktop) {
 window.addEventListener('hashchange', onRouteChange, { signal });
 // Coming back to the Telegram window (e.g. after adding tracks on YouTube): refresh the library.
 window.addEventListener('focus', () => { void refreshPlaylists({ includeCurrent: true }); }, { signal });
-window.addEventListener('luna:lang', () => render(), { signal });
+window.addEventListener('luna:lang', () => {
+  render();
+  renderConnection();
+  if (state.me && state.me.language !== lang()) introduce().then(me => { state.me = me; }).catch(() => {});
+}, { signal });
 
 const backButtonHandler = () => {
   if (uncover()) return;

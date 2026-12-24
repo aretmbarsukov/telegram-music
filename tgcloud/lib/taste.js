@@ -137,12 +137,12 @@ export async function buildTaste(userId, { first = true, now = Date.now(), budge
   // Late in the day only the searches stop: a lookup costs next to nothing.
   const left = { lookups: budget.lookups, searches: spare ? budget.searches : 0, until };
   const loaded = [];
-  let notice;
+  let note;
   const known = new Set();
   const load = async seeds => {
     const result = await loadSeedCandidates(seeds.filter(({ sourceKey }) => !known.has(sourceKey) && known.add(sourceKey)), left, now);
     loaded.push(...result.candidates);
-    notice ??= result.notice;
+    note ??= result.note;
     return result.left === 0;
   };
   const ofChannels = (seed, list = artists) => list.filter(artist => artist.channelId).map(artist => seed(artist));
@@ -172,8 +172,8 @@ export async function buildTaste(userId, { first = true, now = Date.now(), budge
     }
   }
   // Without searches the map may miss an artist, so it is built again sooner.
-  const next = { candidates: { rules: RULES, map, near, genres, notMusic, common }, expiresAt: now + (spare && !notice ? DAY : DAY / 4) };
+  const next = { candidates: { rules: RULES, map, near, genres, notMusic, common }, expiresAt: now + (spare && !note ? DAY : DAY / 4) };
   await db.insert(recommendationSeeds).values({ sourceKey: tasteKey(userId), ...next })
     .onConflictDoUpdate({ target: recommendationSeeds.sourceKey, set: next }).run();
-  return !notice && !done;
+  return !note && !done;
 }

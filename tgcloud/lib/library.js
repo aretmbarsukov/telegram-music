@@ -64,7 +64,7 @@ export async function addSignal(userId, videoId, signal) {
 /** What a pasted YouTube link points to. */
 export async function previewLink(url) {
   const link = parseYouTubeUrl(url);
-  if (!link) throw new AppError('Unsupported YouTube link');
+  if (!link) throw new AppError('LINK');
   if (link.kind === 'playlist') return { kind: 'playlist', ...await getPlaylist(link.id) };
   try {
     const video = await getVideo(link.id);
