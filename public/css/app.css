@@ -387,6 +387,27 @@ button:disabled { cursor: default; opacity: .45; }
 .volume-box { display: flex; align-items: center; }
 .player-bar.is-empty :is(#shuffle-toggle, #prev-button, #next-button, #repeat-toggle, .progress-row) { opacity: .45; pointer-events: none; }
 
+/* Another player is controlled from here (js/remote.js). */
+.devices-button { flex: none; font-size: 20px; }
+.top-actions { margin-left: auto; }
+.devices-button.is-active { color: var(--color-accent-strong); }
+.main:has(.wave) .devices-button { color: #fff; }
+.main:has(.wave) .devices-button.is-active { color: #c3b6ff; }
+.device-chip { display: inline-flex; align-items: center; gap: 8px; min-width: 0; min-height: 44px; padding: 0 12px; border: 0; border-radius: var(--radius-pill); background: none; color: var(--color-muted); font-size: 14px; font-weight: 600; }
+.device-chip .icon { flex: none; width: 21px; height: 21px; }
+.device-chip span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.device-chip.is-active { background: color-mix(in srgb, var(--color-text) 12%, transparent); color: var(--color-text); }
+.is-remote .device-chip span { display: none; }
+.on-device { margin-right: 7px; color: var(--bar-ink); font-weight: 700; }
+.on-device .icon { width: 14px; height: 14px; margin-right: 4px; vertical-align: -2px; }
+#elsewhere:not(:empty) { padding: 12px 24px 0; }
+.elsewhere { display: flex; align-items: center; gap: 12px; width: 100%; padding: 10px 14px 10px 10px; border: 1px solid var(--color-line); border-radius: 16px; background: linear-gradient(100deg, color-mix(in srgb, var(--color-accent) 30%, var(--color-panel)), var(--color-panel)); text-align: left; }
+.elsewhere .title-text { flex: 1; }
+.elsewhere-go { flex: none; padding: 8px 14px; border-radius: var(--radius-pill); background: var(--color-text); color: var(--color-bg); font-size: 13px; font-weight: 700; }
+.sheet-line > span { display: grid; min-width: 0; }
+.sheet-line small { overflow: hidden; color: var(--color-muted); font-size: 13px; font-weight: 400; text-overflow: ellipsis; white-space: nowrap; }
+.sheet-line.is-chosen, .sheet-line.is-chosen .icon { color: var(--color-accent-strong); }
+
 /* Range sliders: a line filled up to --fill, thicker under the pointer; the whole height takes clicks. */
 .slider { -webkit-appearance: none; appearance: none; display: block; height: 22px; margin: 0; background: none; cursor: pointer; --fill: 0%; --line: 5px; --paint: linear-gradient(90deg, var(--bar-a), var(--bar-b)); }
 .slider.volume { width: 118px; margin: 0 6px 0 2px; flex: none; }
@@ -514,7 +535,7 @@ button:disabled { cursor: default; opacity: .45; }
   .track-row:not(.is-playing) .index-eq i { animation-play-state: paused; }
 }
 @media (hover: none) {
-  .volume-box { display: none; } /* The phone has its own buttons for it. */
+  .player-bar:not(.is-remote) .volume-box { display: none; } /* The phone has its own buttons for it, but not for the one it controls. */
   .app { min-height: 0; }
   /* A long press opens a menu of ours or nothing. */
   .app, .sheet { -webkit-touch-callout: none; user-select: none; -webkit-user-select: none; }
@@ -537,6 +558,7 @@ button:disabled { cursor: default; opacity: .45; }
   .crumb { font-size: 20px; letter-spacing: -.02em; transition: opacity .2s; }
   .top-actions { display: none; }
   .settings-button { display: inline-grid; font-size: 20px; }
+  .devices-button { margin-left: auto; }
   .connection-banner { top: calc(var(--topbar-height) + 4px); left: 12px; right: 12px; }
   /* These pages begin with their own title, which the bar takes over once it is gone. */
   .main:has(.art-header, .home-hero) .topbar:not(.is-scrolled) { background: none; backdrop-filter: none; }
@@ -596,7 +618,13 @@ button:disabled { cursor: default; opacity: .45; }
   .is-open :is(#prev-button, #next-button) { font-size: 27px; }
   .is-open .play-toggle { width: 72px; height: 72px; margin: 0; font-size: 40px; }
   .is-open .player-extras { grid-row: 6; justify-content: space-between; margin: 0 -10px; }
-  .is-open #queue-toggle { order: 2; margin-left: auto; font-size: 21px; }
+  .is-open #queue-toggle { order: 3; margin-left: auto; font-size: 21px; }
+  .is-open .device-chip { order: 2; margin-left: auto; }
+  /* The buttons of the phone change its own volume, so another player needs the slider. Its name stands beside the artist. */
+  .is-open.is-remote .volume-box { flex: 1; min-width: 0; }
+  .is-open.is-remote .slider.volume { flex: 1; width: auto; min-width: 0; height: 44px; }
+  .is-open.is-remote .device-chip { margin-left: 10px; }
+  .is-open.is-remote #queue-toggle { margin-left: 0; }
   .is-open .slider.volume { width: 150px; }
 
   /* The queue over everything */
@@ -621,11 +649,12 @@ button:disabled { cursor: default; opacity: .45; }
   .empty-state { margin: 12px 16px; padding: 18px; }
 
   .view:has(.home-hero) { display: flex; flex-direction: column; }
-  .home-hero { margin-top: calc(-1 * var(--topbar-height)); padding: calc(var(--safe-top) + 10px) 64px 14px 16px; background: none; }
+  .home-hero { margin-top: calc(-1 * var(--topbar-height)); padding: calc(var(--safe-top) + 10px) 108px 14px 16px; background: none; }
   .home-hero h1 { margin: 0; font-size: 26px; }
   .home-hero p, .vibe-shelf .shelf-head { display: none; }
   .vibe-shelf { order: -1; padding: 0; }
-  .home-hero { order: -2; }
+  .home-hero, #elsewhere { order: -2; }
+  .view #elsewhere { padding: 4px 16px 8px; }
   .vibe-banner { gap: 14px; margin: 0 16px; padding: 16px; border-radius: 20px; }
   .vibe-banner small { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
   .vibe-orb { width: 48px; height: 48px; }

@@ -1,5 +1,14 @@
 # Handoff — 2026-12-22
 
+## The phone as a remote control — 2026-12-24
+
+- Owner request: control Luna on the television and on the laptop from the phone, because the TV's remote is not always handy and the laptop may be far away.
+- Luna on a phone or tablet (`isHandheld` in `main.js`) shows the player it controls in the place of its own: `queue.mirror()`, `state.playback` and `sound` come from there, and every action asks `remote.send(…)` first, which is false when nothing is controlled. **A new action of the player needs the same line**, and its name in `COMMANDS` (`tgcloud/lib/remote.js`) and `remoteCommands`. Its own queue comes back with "Here" in the list of devices.
+- Televisions, the Windows app and the Mini App on computers report to `reportPlayer` every 5 s (10 s after ten idle minutes, 1 s while a phone looks) and get the commands with the answer. Everything lies in `cache`, so there is no migration. The platform documents neither pushes nor limits for requests; ntfy.sh allows too few messages a day for this.
+- A command carries an id; `done` in the report says which was the last. Until then the phone keeps showing what it asked for. After 30 s of silence a player counts as closed. Commands older than 30 s are dropped.
+- These calls are `quiet`: they never ask to sign in and show no banner. After a 401 a player stops them until `bootstrap()` runs again.
+- Checked in Chromium with a television, a computer and a phone, a small phone, a phone held sideways and a tablet next to each other on the local server, with a stand-in for YouTube: "next" arrived in under half a second. **Not checked: real devices, the real server and its delays, the page inside Telegram.** The Mini App on a computer may answer late, or drop out of the list, while its window is hidden and silent, because browsers slow such pages down.
+
 ## Luna for televisions — 2026-12-24
 
 - Owner request: a TV app that installs on LG through Developer Mode and on Android TV as an APK, a version made for televisions with every function; the interface may change for televisions only.
