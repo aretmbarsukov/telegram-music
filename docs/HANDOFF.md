@@ -1,5 +1,17 @@
 # Handoff — 2026-12-22
 
+## My Vibe plays loved artists first — 2026-12-24
+
+- Owner report: "My Vibe" chose terribly after the last change, only skips. The owner's plays say why. New songs by artists they love are liked in 36 to 45 % of the first plays, songs by unknown artists in 13 to 18 %, and 77 % of the unknown ones in My Vibe were skipped within ten seconds. Yet the learning version played more and more strangers: every play lowered an artist (`fatigue`), each skip pushed the loved artists further down, and a stranger with a loose link to one loved song could win. Plays do not wear a loved artist out: those heard often in the last 40 tracks were liked as much as the others.
+- `wave.js` now fills the stream by kind. The rule is a new song of a loved artist; about every 7th track is one of the listener's own and about every 7th a stranger (`OWN_EVERY`, `STRANGER_EVERY`; what the listener usually likes moves both between every 2nd and every 12th). A stranger's song plays only with a real match (`MATCH`): similar to several loved songs, in a language and genre the listener has, and known to people. After four quick skips in a row (`CAREFUL_AFTER` in `my-vibe.js`) no strangers come until something is heard.
+- An artist returns after 6 to 12 tracks, drawn anew each time, a stranger after 25. The last 5 tracks push the next one towards other directions, the last 40 only slightly towards other artists.
+- The taste map takes 40 artists (24 before). A map with other rules is built anew (`RULES` in `taste.js`).
+- Names and copies (`songs.js`): "Баста и Бумбокс" are two artists; an upload that does not say who sings is the same recording as another with the same name and length (2 seconds apart at most); a "Topic" channel names the artist, "Release" and "Various Artists" name nobody.
+- The settings: "unfamiliar" leaves out every loved artist, and the broad searches follow the chosen language.
+- The player takes any answer that is still useful (`public/js/turns.js`). With quick skips the answers used to be thrown away, because a newer request had already begun, and the old queue played on.
+- Checked three times on the owner's real library without a deploy: of the first 100 tracks 84 were new songs of loved artists, 11 the listener's own, 5 of strangers; no copies, no foreign strangers; a request took about 170 ms, as before. In the made-up world with 96 listeners it is better than the live version by 0.13 ± 0.04 (value 0.78 against 0.67). Both say nothing certain about real people: watch the share of skips.
+- Known leftovers: "calm", "sleep" and "workout" still bring odd finds (a lullaby for children, a training video), because YouTube knows no moods.
+
 ## Colours of the track and a new player bar — 2026-12-23
 
 - Owner requests, on a picture of the new background: a nicer pause, "not one colour but depending on the track and its vibe", and a bottom bar that is more stylish, more practical and comfortable to use.

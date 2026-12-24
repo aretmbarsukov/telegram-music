@@ -66,7 +66,7 @@ const MOOD_OF = { wake: 'happy', road: 'energetic', work: 'calm', workout: 'ener
  */
 export function topicTiers({ activity, mood, language }, profile, genres) {
   if (!activity && !mood && !language) return [];
-  const spoken = language === 'uk' || language === 'ru' ? language : language ? 'en' : searchLanguage(profile);
+  const spoken = searchLanguage(profile, language);
   const words = WORDS[spoken];
   const genre = language === 'instrumental' ? 'any' : mainGenre(genres);
   const noun = name => (language === 'instrumental' ? 'instrumental music' : NOUNS[spoken][name]);
@@ -217,8 +217,8 @@ export function fitsLanguage(track, language, origin = null) {
 // ---------- the next tracks ----------
 
 const ARTIST_GAP = 25;
-/** New songs of loved artists are liked far more often than those of strangers, so these artists come round sooner. */
-const KNOWN_GAP = 8;
+/** New songs of loved artists are liked far more often than those of strangers, so these artists come round sooner: after so many tracks at least and at most, or the most loved one would come like clockwork. */
+const KNOWN_GAP = { least: 6, most: 12 };
 /** Every play of an artist among so many last ones makes room for the others, and so does every one from the same direction. */
 const ARTIST_MEMORY = 40;
 const ARTIST_FATIGUE = 0.2;
@@ -377,11 +377,11 @@ export function buildPool({ candidates, seeds, tasteTracks, map = [], genres = n
     if (!fitsLanguage(track, settings.language, entry.origin ?? (ownLanguage === settings.language ? 'similar' : null))) continue;
     if ((!strict || hasTopic) && !isHolidayTime(now) && isHolidaySong(track.title)) continue;
     if (settings.character === 'favorite' && !entry.familiar) continue;
-    if (settings.character === 'unfamiliar' && (entry.familiar || lastPlayed.has(key) || (plays.get(entry.artists[0]) ?? 0) > KNOWN_ARTIST_PLAYS)) continue;
-
-    const [main = 0, ...others] = affinityOf(profile, entry.artists);
     entry.loved = lovedOf(profile, entry.artists);
     const known = entry.loved.length > 0;
+    if (settings.character === 'unfamiliar' && (entry.familiar || known || lastPlayed.has(key) || (plays.get(entry.artists[0]) ?? 0) > KNOWN_ARTIST_PLAYS)) continue;
+
+    const [main = 0, ...others] = affinityOf(profile, entry.artists);
     entry.kind = entry.familiar ? 'own' : known ? 'known' : 'stranger';
     const version = versionOf(track.title);
     // Next to a chosen mood, a song that is only similar to a find of the search
@@ -413,7 +413,7 @@ export function buildPool({ candidates, seeds, tasteTracks, map = [], genres = n
 const OWN_EVERY = 7;
 const STRANGER_EVERY = 7;
 /** What is new is worth something, but a stranger's song must reach this score, and may only be so much worse than the best one of a loved artist. */
-const MATCH = 0.5;
+const MATCH = 0.4;
 const WORSE = 0.8;
 
 /**
@@ -470,7 +470,7 @@ export function freshArtists(pool, history, session) {
  *   fits well enough; without it they compete with the known ones by the score
  * careful: the listener skips one track after the other: no strangers now
  */
-export function pickNext(pool, { picked = [], history, session, settings, limit, own = { every: OWN_EVERY, since: session.length }, strangers = null, careful = false, repeat = false }) {
+export function pickNext(pool, { picked = [], history, session, settings, limit, own = { every: OWN_EVERY, since: session.length }, strangers = null, careful = false, repeat = false, random = Math.random }) {
   const recent = [...[...picked].reverse(), ...recentPlays(pool, history, session)];
   const chosen = new Set(picked.map(entry => entry.key));
   const isFresh = freshness(recent);
@@ -486,6 +486,12 @@ export function pickNext(pool, { picked = [], history, session, settings, limit,
   const lastPlayed = entry => {
     const index = recent.findIndex(({ key }) => key === entry.key);
     return index < 0 ? recent.length : index;
+  };
+
+  const gaps = new Map();
+  const knownGap = artist => {
+    if (!gaps.has(artist)) gaps.set(artist, KNOWN_GAP.least + Math.floor(random() * (KNOWN_GAP.most - KNOWN_GAP.least + 1)));
+    return gaps.get(artist);
   };
 
   picked = [...picked];
@@ -507,12 +513,10 @@ export function pickNext(pool, { picked = [], history, session, settings, limit,
     const tries = careful ? [[wanted, ARTIST_GAP], [['known'], 5], [['own'], ARTIST_GAP], [ANY, ARTIST_GAP], [ANY, 5]]
       : [[wanted, ARTIST_GAP], [instead, ARTIST_GAP], [ANY, ARTIST_GAP], [instead, 5], [ANY, 5]];
     if (repeat) tries.push([ANY, 1], [ANY, 0]);
-    const find = (kinds, gap) => {
-      const near = new Set(recent.slice(0, gap).flatMap(({ artists }) => artists));
-      const nearest = new Set(recent.slice(0, Math.min(gap, KNOWN_GAP)).flatMap(({ artists }) => artists));
-      return best(pool.filter(entry => kinds.includes(entry.kind) && isFresh(entry) && !chosen.has(entry.key)
-        && !entry.artists.some(artist => (entry.kind === 'stranger' ? near : nearest).has(artist))), value);
-    };
+    const tracksSince = new Map();
+    recent.slice(0, ARTIST_GAP).forEach(({ artists }, index) => { for (const artist of artists) if (!tracksSince.has(artist)) tracksSince.set(artist, index); });
+    const find = (kinds, gap) => best(pool.filter(entry => kinds.includes(entry.kind) && isFresh(entry) && !chosen.has(entry.key)
+      && !entry.artists.some(artist => tracksSince.get(artist) < (entry.kind === 'stranger' ? gap : Math.min(gap, knownGap(artist))))), value);
     let choice;
     for (const [kinds, gap] of tries) if ((choice = find(kinds, gap))) break;
     if (wanted[0] === 'stranger' && choice?.kind === 'stranger') {

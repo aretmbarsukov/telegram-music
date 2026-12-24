@@ -171,8 +171,11 @@ function mostOf(values) {
   return Object.keys(counts).sort((a, b) => counts[b] - counts[a])[0];
 }
 
-/** 'uk', 'ru' or 'en': the language to search in for this listener. */
-export const searchLanguage = ({ spoken }) => spoken ?? 'en';
+/** 'uk', 'ru' or 'en': the language to search in for this listener, or for the one chosen in the settings. */
+export function searchLanguage({ spoken }, chosen = null) {
+  if (!chosen) return spoken ?? 'en';
+  return chosen === 'uk' || chosen === 'ru' ? chosen : 'en';
+}
 
 /** The music chart of the listener's part of the world. */
 export function trendingSeed(profile) {
@@ -196,11 +199,11 @@ const CURATED_QUERIES = {
   en: ['pop hits', 'indie pop', 'hip hop hits', 'dance hits', 'alternative rock', 'chill hits', 'r&b hits', 'electronic music', 'soul music', 'synthwave'],
 };
 
-/** What comes after the similar tracks: songs of the favourite artists, then broad searches, then the chart. */
-export function fallbackTiers(profile) {
+/** What comes after the similar tracks: songs of the favourite artists, then broad searches in the chosen language, then the chart. */
+export function fallbackTiers(profile, language = null) {
   const trending = [trendingSeed(profile)];
   const groups = (seeds, size = 2) => Array.from({ length: Math.ceil(seeds.length / size) }, (_, index) => seeds.slice(index * size, (index + 1) * size));
-  const curated = groups(CURATED_QUERIES[searchLanguage(profile)].map(query => ({ sourceKey: `curated:${query}`, kind: 'curated', query, weight: 0.4 })));
+  const curated = groups(CURATED_QUERIES[searchLanguage(profile, language)].map(query => ({ sourceKey: `curated:${query}`, kind: 'curated', query, weight: 0.4 })));
   if (isColdStart(profile)) return [trending, ...curated];
   const weight = artist => 0.3 + 0.5 * profile.artistAffinity.get(artist.key);
   const artists = profile.artists.slice(0, 12);
