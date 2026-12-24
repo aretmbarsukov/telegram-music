@@ -1,4 +1,4 @@
-// Luna player for Telegram on computers and phones, and Luna for Windows.
+// Luna player for Telegram on computers and phones, Luna for Windows and Luna on televisions (tv/).
 // One long-lived YouTube player + PlayerQueue sit outside the views, so moving
 // between Home, Vibe, Search and playlists never interrupts playback. Views are
 // re-rendered as HTML strings; all interaction goes through a handful of
@@ -14,6 +14,8 @@ import { bindReorder, bindSwipe } from './gestures.js';
 import { initializeTelegramWebApp, applyTelegramTheme } from './telegram-bridge.js';
 import { createApiClient, fetchHealth } from './api.js';
 import { connectMiniPlayer, desktop, readPcLink } from './desktop-bridge.js';
+import { tv } from './tv-bridge.js';
+import { deriveLink, readTvSecret, seal } from './tv-link.js';
 import { cleanVibeSettings, renderVibe, updateVibe } from './vibe-view.js';
 import { dress, trackLook } from './track-colours.js';
 import { createTurns } from './turns.js';
@@ -21,13 +23,15 @@ import { escapeHtml as esc, formatDuration, formatTime, icon, paletteFor, parseP
 
 const SETTINGS_KEY = 'luna:settings-v1';
 const VIBE_STALE_MS = 15 * 60_000;
+/** A television builds a long list in parts: all at once would take it seconds. */
+const TV_ROWS = 60;
 
-const telegram = desktop ? null : window.Telegram?.WebApp;
+const telegram = desktop || tv ? null : window.Telegram?.WebApp;
 const localApi = ['localhost', '127.0.0.1'].includes(location.hostname);
 const $ = selector => document.querySelector(selector);
 const $$ = selector => [...document.querySelectorAll(selector)];
-/** The layout with the menu at the bottom, see app.css: phones, and windows as narrow as one. */
-const phone = window.matchMedia('(max-width: 760px), (max-height: 500px) and (hover: none)');
+/** The layout with the menu at the bottom, see app.css: phones, and windows as narrow as one. A television opens its player and sheets the same way. */
+const phone = window.matchMedia(tv ? 'all' : '(max-width: 760px), (max-height: 500px) and (hover: none)');
 const hasMouse = window.matchMedia('(hover: hover)');
 const likesCalm = window.matchMedia('(prefers-reduced-motion: reduce)');
 const tr = (key, vars) => {
@@ -44,13 +48,15 @@ function loadSettings() {
       theme: ['light', 'dark', 'system'].includes(saved.theme) ? saved.theme : 'system',
       volume: Number.isFinite(saved.volume) ? Math.min(100, Math.max(0, saved.volume)) : 80,
       muted: Boolean(saved.muted),
+      clip: Boolean(saved.clip), // Only on televisions: the video instead of the cover.
       vibe: cleanVibeSettings(saved.vibe),
     };
   } catch {
-    return { theme: 'system', volume: 80, muted: false, vibe: cleanVibeSettings() };
+    return { theme: 'system', volume: 80, muted: false, clip: false, vibe: cleanVibeSettings() };
   }
 }
 const settings = loadSettings();
+if (tv && settings.theme === 'system') settings.theme = 'dark'; // A television does not say which one it prefers.
 function saveSettings() {
   try {
     const previous = JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{}') || {};
@@ -169,7 +175,7 @@ async function bootstrap() {
     render();
     return;
   }
-  if (!telegram?.initData && !desktop && !(localApi && health.devAuthEnabled)) {
+  if (!telegram?.initData && !desktop && !tv && !(localApi && health.devAuthEnabled)) {
     setConnection('error', tr('openInTelegram'));
     render();
     return;
@@ -196,9 +202,11 @@ async function bootstrap() {
   else if (state.route.name === 'vibe' && state.me) void preloadVibe();
   const playId = deepLink.get('play');
   if (playId) void playPlaylist(playId);
-  $('#pc-app').hidden = Boolean(desktop) || !navigator.userAgent.includes('Windows');
+  $('#pc-app').hidden = Boolean(desktop || tv) || !navigator.userAgent.includes('Windows');
   const pcLink = readPcLink(location.search, telegram?.initData);
   if (pcLink) connectPcModal(pcLink);
+  const tvSecret = readTvSecret(location.search);
+  if (tvSecret && telegram?.initData) void connectTvModal(tvSecret);
 }
 
 function mapPlaylistSummary(p) {
@@ -727,7 +735,7 @@ function importModal() {
   let preview = null;
   openModal({
     title: tr('importPlaylist'),
-    body: `<p class="modal-copy">${esc(tr('importCopy'))}</p><label class="field-label" for="playlist-url">${esc(tr('playlistLink'))}</label><input class="field" id="playlist-url" placeholder="https://youtube.com/playlist?list=…"><p class="notice" id="import-preview"></p>`,
+    body: `<p class="modal-copy">${esc(tr('importCopy'))}</p><label class="field-label" for="playlist-url">${esc(tr('playlistLink'))}</label><input class="field" id="playlist-url" placeholder="https://youtube.com/playlist?list=…"><p class="notice" id="import-preview"></p>${tv?.phoneHint() ?? ''}`,
     submit: tr('check'),
     onSubmit: async ({ setSubmitLabel }) => {
       const url = $('#playlist-url').value.trim();
@@ -756,7 +764,7 @@ function importModal() {
 function addTrackModal(playlistId) {
   openModal({
     title: tr('addTrack'),
-    body: `<label class="field-label" for="video-url">${esc(tr('videoLink'))}</label><input class="field" id="video-url" placeholder="https://youtu.be/…"><label class="field-label" for="target-playlist">${esc(tr('playlist'))}</label><select class="field" id="target-playlist">${playlistOptions(playlistId)}</select>`,
+    body: `<label class="field-label" for="video-url">${esc(tr('videoLink'))}</label><input class="field" id="video-url" placeholder="https://youtu.be/…"><label class="field-label" for="target-playlist">${esc(tr('playlist'))}</label><select class="field" id="target-playlist">${playlistOptions(playlistId)}</select>${tv?.phoneHint() ?? ''}`,
     submit: tr('add'),
     onSubmit: async () => {
       const url = $('#video-url').value.trim();
@@ -774,6 +782,10 @@ function addTrackModal(playlistId) {
 
 function addToPlaylistModal(videoId) {
   if (!state.playlists.length) return notify(tr('createPlaylistFirst'));
+  if (tv) {
+    openMenu({ title: tr('addToPlaylist'), note: state.tracks[videoId]?.title, lines: state.playlists.map(p => ({ sign: cover(playlistArt(p), p.id, 'art-sm'), label: p.name, run: () => addToPlaylist(p.id, videoId) })) });
+    return;
+  }
   openModal({
     title: tr('addToPlaylist'),
     body: `<p class="modal-copy">${esc(state.tracks[videoId]?.title || '')}</p><label class="field-label" for="target-playlist">${esc(tr('playlist'))}</label><select class="field" id="target-playlist">${playlistOptions()}</select>`,
@@ -819,6 +831,21 @@ function connectPcModal({ url, code }) {
       modalError(tr('pcCopyFailed'));
     }
   };
+}
+
+/** Opened from the bot to sign in Luna on a television: the signed data goes there encrypted, see tv-link.js. */
+async function connectTvModal(secret) {
+  const link = await deriveLink(secret);
+  openModal({
+    title: tr('tvConnectTitle'),
+    body: `<p class="modal-copy">${esc(tr('tvConnectCopy'))}</p><p class="tv-code">${esc(link.code)}</p>`,
+    submit: tr('pcConnect'),
+    onSubmit: async () => {
+      const box = await seal(link, { initData: telegram.initData, lang: window.LunaI18n?.getLang?.() });
+      await api('/api/tv', { method: 'POST', body: JSON.stringify({ topic: link.topic, box }) });
+      notify(tr('tvConnected'));
+    },
+  });
 }
 
 function renamePlaylistModal(id) {
@@ -916,7 +943,7 @@ function onRouteChange() {
   if (state.route.name === 'home' || state.route.name === 'playlists') void refreshPlaylists();
   if (state.route.name === 'vibe' && state.me && !isVibe() && !state.vibe.loading && Date.now() - state.vibe.fetchedAt > VIBE_STALE_MS) void preloadVibe();
   // On a phone the keyboard would cover half of the page before anybody asked for it.
-  if (state.route.name === 'search' && hasMouse.matches) setTimeout(() => $('#search-input')?.focus(), 0);
+  if (state.route.name === 'search' && hasMouse.matches && !tv) setTimeout(() => $('#search-input')?.focus(), 0);
 }
 
 // ---------- rendering ----------
@@ -961,7 +988,7 @@ function trackTable(ids, { context, playlistId = null, showAdd = false } = {}) {
   state.rowsContext = context;
   if (!ids.length) return '';
   const current = queue.current;
-  const rows = ids.map((id, index) => {
+  const rowOf = (id, index) => {
     const track = state.tracks[id] || { title: id, channel: 'YouTube' };
     const unavailable = track.availability === 'UNAVAILABLE' || queue.isUnavailable(id);
     const favorite = state.favorites.includes(id);
@@ -979,11 +1006,25 @@ function trackTable(ids, { context, playlistId = null, showAdd = false } = {}) {
       </span>
       <span class="col-duration" role="cell">${esc(formatDuration(track.duration))}</span>
     </div>`;
-  }).join('');
+  };
+  state.rowOf = rowOf;
+  const rows = (tv ? ids.slice(0, rowsShown.get(location.hash) ?? TV_ROWS) : ids).map(rowOf).join('');
   return `<div class="track-table" role="table" aria-label="${esc(tr('tracks'))}">
     <div class="track-head" role="row"><span role="columnheader">#</span><span role="columnheader">${esc(tr('title'))}</span><span role="columnheader" class="sr-only">${esc(tr('actions'))}</span><span role="columnheader" class="col-duration">${icon('clock')}</span></div>
     ${rows}
   </div>`;
+}
+
+/** How many rows of a page a television has built, by the address of the page. */
+const rowsShown = new Map();
+
+/** Builds the next rows of a long list on a television. */
+function moreRows() {
+  const table = $('.track-table');
+  const shown = $$('.track-row').length;
+  if (!table || shown >= state.rows.length) return;
+  rowsShown.set(location.hash, shown + TV_ROWS);
+  table.insertAdjacentHTML('beforeend', state.rows.slice(shown, shown + TV_ROWS).map((id, at) => state.rowOf(id, shown + at)).join(''));
 }
 
 function pageHeader({ eyebrow, title, meta = '', art = '', seed = title, actions = '', tone }) {
@@ -1309,7 +1350,7 @@ cleanups.push(queue.subscribe(() => renderQueue()));
 cleanups.push(engine.on('blocked', ({ blocked }) => {
   const stage = document.getElementById(engine.hostId);
   stage.classList.toggle('is-needed', blocked);
-  stage.dataset.hint = tr('tapVideo');
+  stage.dataset.hint = tr(tv ? 'tvPressOk' : 'tapVideo');
   stage.setAttribute('aria-hidden', String(!blocked));
 }));
 
@@ -1383,6 +1424,12 @@ function handleAction(button, event) {
     case 'theme': chooseTheme(button.dataset.theme); break;
     case 'settings': $('#settings-sheet').showModal(); syncBackButton(); break;
     case 'player-close': void openPlayer(false); break;
+    case 'player-open': if (queue.current) void openPlayer(true); break;
+    case 'clip': settings.clip = !settings.clip; saveSettings(); tv?.showClip(settings.clip); break;
+    case 'sign-out':
+      $('#settings-sheet').close();
+      openModal({ title: tr('signOut'), body: `<p class="modal-copy">${esc(tr('signOutCopy'))}</p>`, submit: tr('signOut'), danger: true, onSubmit: () => tv.signOut() });
+      break;
     case 'track-menu': openTrackMenu(queue.current); break;
     case 'row-menu': openRowMenu(row); break;
     case 'playlist-menu': openMenu({ title: state.playlists.find(({ id }) => id === state.route.id)?.name ?? tr('playlist'), lines: linesOf($$('.action-bar .button')) }); break;
@@ -1660,3 +1707,6 @@ onRouteChange();
 void bootstrap();
 
 window.Luna = Object.freeze({ queue, engine, unmount });
+
+/** For the remote control of a television, see tv/src/. */
+export const app = Object.freeze({ state, settings, queue, engine, tr, bootstrap, navigate, uncover, openPlayer, openModal, openRowMenu, togglePlay, step, aim, seekThere, moreRows });

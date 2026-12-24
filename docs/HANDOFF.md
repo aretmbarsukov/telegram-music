@@ -1,5 +1,14 @@
 # Handoff — 2026-12-22
 
+## Luna for televisions — 2026-12-24
+
+- Owner request: a TV app that installs on LG through Developer Mode and on Android TV as an APK, a version made for televisions with every function; the interface may change for televisions only.
+- Everything is in `tv/`; read `tv/README.md` first. Both apps are thin and open `/tv.html` of the hosting, which `npm run tv:build` makes from `public/` and `tv/src/`. **After a change in `public/index.html`, `public/js/` or `public/i18n.js` run it and commit the result**, or `tv.test.js` fails.
+- `main.js` knows a television only as `tv` (`tv-bridge.js`): it takes the layout of a phone (menus, the big player), draws long lists 60 rows at a time, and exports `app` for the remote control.
+- Signing in: QR code, bot, Mini App, then the encrypted Telegram data through ntfy.sh, because the platform answers nothing without Telegram's signature. `connectTv` is the new endpoint; `tgcloud.jsonc` lets the page listen to ntfy.sh.
+- Checked with a simulated remote control in Chromium 67, 80, 88 and a current one, at 1920 × 1080 and 960 × 540, in both themes, with a stand-in for YouTube and for the relay. **Not checked: a real television, ntfy.sh itself, the sign-in with the real bot, and how long Telegram accepts the data.** The Android app is tried on a virtual Android TV by `.github/workflows/tv.yml`.
+- Not live yet. The apps show only "no connection" until `tv.html` is deployed. The deploy needs no migration.
+
 ## A layout for phones, and the playing track of My Vibe — 2026-12-24
 
 - Owner requests on the evening of 23 December: another look for the block under the pause, a smoother background, a time line that moves smoothly, and every phone version usable "with all problems in mind". The last one ends the rule "computers only" of 12 December; the background tricks removed then stay removed, and `player-ui.test.js` still forbids them.

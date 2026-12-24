@@ -1183,7 +1183,7 @@ test('setup stores the configuration and the menu button', async () => {
 test('every REST request of the Mini App has a deployed endpoint', async () => {
   const endpoints = new Set((await readdir('tgcloud/endpoints')).map(file => file.replace('.js', '')));
   const requests = [
-    ['/api/me'], ['/api/pc-app'], ['/api/playlists'], ['/api/playlists', 'POST'], ['/api/playlists/p1'], ['/api/playlists/p1', 'PATCH'], ['/api/playlists/p1', 'DELETE'],
+    ['/api/me'], ['/api/pc-app'], ['/api/tv', 'POST'], ['/api/playlists'], ['/api/playlists', 'POST'], ['/api/playlists/p1'], ['/api/playlists/p1', 'PATCH'], ['/api/playlists/p1', 'DELETE'],
     ['/api/playlists/p1/sync', 'POST'], ['/api/playlists/p1/tracks', 'POST'], ['/api/playlists/p1/tracks/i1', 'DELETE'], ['/api/history'], ['/api/history', 'POST'], ['/api/history/h1', 'PATCH'],
     ['/api/favorites'], ['/api/favorites/v1', 'POST'], ['/api/favorites/v1', 'DELETE'], ['/api/recommendations/my-vibe', 'POST'], ['/api/recommendations/artists'], ['/api/recommendations/artists', 'PUT'], ['/api/tracks/v1/signal', 'POST'],
     ['/api/youtube/search?q=%D1%96'], ['/api/youtube/preview', 'POST'], ['/api/youtube/import', 'POST'],
@@ -1226,4 +1226,27 @@ test('copies the PostgreSQL library with ids, order and settings intact', async 
   assert.deepEqual([user.syncIntervalMins, user.notificationsEnabled], [120, false]);
   assert.equal((await db.select().from(schema.youtubeSources).get()).status, 'FAILED', 'a running sync is not copied as running');
   assert.ok(toBatches(Array.from({ length: 500 }, () => ({ title: '"'.repeat(100) }))).every(batch => JSON.stringify(batch).length < 20_000));
+});
+
+test('a television signs in: the bot opens the app with its secret, the server hands the box to the relay', async () => {
+  const secret = 'abcdefghijklmnopqrst_-';
+  await say(`/start tv_${secret}`);
+  assert.match(buttons(sent('sendMessage').at(-1))[0].web_app.url, new RegExp(`\\?tv=${secret}$`));
+  await say('/start tv_evil');
+  assert.doesNotMatch(JSON.stringify(sent('sendMessage').at(-1)), /tv=/);
+
+  const before = local.fetch;
+  const requests = [];
+  local.fetch = async (url, options) => { requests.push([String(url), options]); return { ok: requests.length < 2, status: requests.length < 2 ? 200 : 429 }; };
+  try {
+    const topic = `luna-tv-${'0a'.repeat(16)}`;
+    assert.deepEqual(await call('connectTv', { topic, box: 'aa.bb' }), { sent: true });
+    assert.equal(requests[0][0], `https://ntfy.sh/${topic}`);
+    assert.equal(requests[0][1].body, 'aa.bb');
+    await assert.rejects(call('connectTv', { topic, box: 'aa.bb' }), /телевізором/);
+    for (const input of [{}, { topic: '../x', box: 'aa.bb' }, { topic, box: 'not a box' }, { topic, box: `a.${'b'.repeat(4000)}` }]) await assert.rejects(call('connectTv', input));
+    assert.equal(requests.length, 2);
+  } finally {
+    local.fetch = before;
+  }
 });

@@ -2,21 +2,28 @@ import js from '@eslint/js';
 
 export default [
   {
-    files: ['public/js/*.js'],
+    files: ['public/js/*.js', 'tv/src/*.js'],
     languageOptions: {
       globals: {
         AbortController: 'readonly',
         Audio: 'readonly',
         CustomEvent: 'readonly',
+        Event: 'readonly',
+        EventSource: 'readonly',
         HTMLImageElement: 'readonly',
         MediaMetadata: 'readonly',
         MutationObserver: 'readonly',
         URL: 'readonly',
         URLSearchParams: 'readonly',
+        TextDecoder: 'readonly',
+        TextEncoder: 'readonly',
         YT: 'readonly',
         alert: 'readonly',
+        atob: 'readonly',
         btoa: 'readonly',
+        getComputedStyle: 'readonly',
         globalThis: 'readonly',
+        clearInterval: 'readonly',
         clearTimeout: 'readonly',
         confirm: 'readonly',
         console: 'readonly',
@@ -35,6 +42,11 @@ export default [
         window: 'readonly',
       },
     },
+    rules: js.configs.recommended.rules,
+  },
+  {
+    files: ['tv/**/*.mjs', 'tv.test.js'],
+    languageOptions: { globals: { WebSocket: 'readonly', clearTimeout: 'readonly', console: 'readonly', fetch: 'readonly', process: 'readonly', setTimeout: 'readonly' } },
     rules: js.configs.recommended.rules,
   },
   {

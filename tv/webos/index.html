@@ -1,0 +1,66 @@
+<!doctype html>
+<!-- The app on the LG: it only opens the player, which comes from the hosting.
+     This page stays when the television is offline or too old. No modern
+     JavaScript here, or an old television could not even say that it is old. -->
+<html lang="uk">
+<head>
+<meta charset="utf-8">
+<title>Luna</title>
+<style>
+html, body { margin: 0; height: 100%; background: #0c0a14; color: #fff; font: 36px sans-serif; }
+#message { display: none; position: absolute; top: 50%; left: 50%; width: 1100px; margin: -220px 0 0 -550px; text-align: center; }
+h1 { font-size: 60px; }
+p { line-height: 1.5; color: #c9c4dc; }
+button { margin-top: 30px; padding: 24px 60px; border: 0; border-radius: 60px; background: #fff; color: #120b30; font: bold 36px sans-serif; }
+</style>
+</head>
+<body>
+<div id="message"><h1 id="title"></h1><p id="text"></p><button id="retry"></button></div>
+<script>
+var PAGE = 'https://app9110127305.tgcloud.ai/tv.html';
+var TEXTS = {
+  uk: ['Немає зв’язку', 'Luna не може відкритися. Перевір інтернет на телевізорі.', 'Спробувати ще раз', 'Телевізор застарий', 'Luna працює на телевізорах LG від 2020 року (webOS 5 і новіші).', 'Закрити'],
+  ru: ['Нет связи', 'Luna не может открыться. Проверь интернет на телевизоре.', 'Попробовать ещё раз', 'Телевизор слишком старый', 'Luna работает на телевизорах LG от 2020 года (webOS 5 и новее).', 'Закрыть'],
+  fr: ['Pas de connexion', 'Luna ne peut pas s’ouvrir. Vérifie la connexion du téléviseur.', 'Réessayer', 'Téléviseur trop ancien', 'Luna fonctionne sur les téléviseurs LG à partir de 2020 (webOS 5 et plus).', 'Fermer']
+};
+var texts = TEXTS[(navigator.language || '').slice(0, 2)] || TEXTS.uk;
+var chrome = /Chrome\/(\d+)/.exec(navigator.userAgent);
+var tooOld = chrome && Number(chrome[1]) < 68;
+var button = document.getElementById('retry');
+var busy = false;
+
+function say(title, text, label) {
+  document.getElementById('title').textContent = title;
+  document.getElementById('text').textContent = text;
+  button.textContent = label;
+  document.getElementById('message').style.display = 'block';
+  button.focus();
+}
+
+function open() {
+  if (busy) return;
+  busy = true;
+  // The hosting sends no CORS headers, so the answer cannot be read, only that there is one.
+  var done = false;
+  function fail() {
+    if (done) return;
+    done = true;
+    busy = false;
+    say(texts[0], texts[1], texts[2]);
+  }
+  setTimeout(fail, 15000);
+  fetch(PAGE, { mode: 'no-cors', cache: 'no-store' }).then(function () {
+    if (done) return;
+    done = true;
+    location.replace(PAGE);
+  }, fail);
+}
+
+button.onclick = function () { if (tooOld) window.close(); else open(); };
+window.addEventListener('online', function () { if (!tooOld) open(); });
+document.addEventListener('keydown', function (event) { if (event.keyCode === 461) window.close(); });
+if (tooOld) say(texts[3], texts[4], texts[5]);
+else open();
+</script>
+</body>
+</html>

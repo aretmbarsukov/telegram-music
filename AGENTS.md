@@ -9,3 +9,7 @@ Since 2026-12-22 the backend is being moved to Telegram Serverless: `tgcloud/` r
 ## Luna for Windows
 
 `desktop/` is the Windows app; read `desktop/README.md`. It shows the live `public/` page, so changes to `window.lunaDesktop` must keep working with installed versions.
+
+## Luna for televisions
+
+`tv/` holds the apps for LG and Android TV; read `tv/README.md`. `public/tv.html` and `public/tv/` are generated: run `npm run tv:build` after a change in `public/index.html`, `public/i18n.js`, `public/js/` or `tv/src/`, and commit the result. Never commit the key that signs the APK.

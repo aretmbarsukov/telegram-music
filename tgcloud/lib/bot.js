@@ -151,6 +151,14 @@ const commands = {
       ]);
       return;
     }
+    // Luna on a television shows this link as a QR code: tv_<one-time secret>, see public/js/tv-link.js.
+    const tv = /^tv_([\w-]{22})$/.exec(payload);
+    if (tv) {
+      await reply(chatId, 'Підключити Luna на телевізорі до цього акаунта? Натисни кнопку, лише якщо ти щойно відсканував код зі свого телевізора.', [
+        await appRow('📺 Підключити телевізор', `?tv=${tv[1]}`),
+      ]);
+      return;
+    }
     // t.me/<bot>?start=pc: a link to share the PC app.
     if (payload === 'pc') return sendPcApp(chatId);
     await reply(chatId, `Привіт, ${from.first_name}! Твоя музика чекає на тебе.`, [await appRow(), [button(PC_APP, 'pc')]]);

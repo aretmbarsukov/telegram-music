@@ -2,10 +2,15 @@
 // Telegram's hosting each of those requests is a function in tgcloud/endpoints/.
 
 import { desktop } from './desktop-bridge.js';
+import { tv } from './tv-bridge.js';
+
+/** The app around this page that keeps the signed Telegram data, when it is not Telegram itself. */
+const host = desktop ?? tv;
 
 const ROUTES = [
   ['GET', /^\/api\/me$/, 'getMe'],
   ['GET', /^\/api\/pc-app$/, 'getPcApp'],
+  ['POST', /^\/api\/tv$/, 'connectTv'],
   ['GET', /^\/api\/playlists$/, 'listPlaylists'],
   ['POST', /^\/api\/playlists$/, 'createPlaylist'],
   ['GET', /^\/api\/playlists\/([^/]+)$/, 'getPlaylist', ['playlistId']],
@@ -46,7 +51,7 @@ export function resolveEndpoint(path, { method = 'GET', body } = {}) {
   throw new Error(`No serverless endpoint for ${method} ${path}`);
 }
 
-/** Calls an endpoint through Telegram, or directly in the Windows app and on the local dev server. */
+/** Calls an endpoint through Telegram, or directly in the Windows app, on televisions and on the local dev server. */
 async function call(telegram, name, input) {
   if (telegram?.initData) {
     if (!telegram.Serverless?.call) throw new Error('Онови Telegram, щоб відкрити застосунок');
@@ -56,7 +61,7 @@ async function call(telegram, name, input) {
   }
   const headers = { 'Content-Type': 'application/json' };
   // The same header telegram-web-app.js sends from inside Telegram.
-  if (desktop) headers.Authorization = `TMA ${btoa(await desktop.getInitData())}`;
+  if (host) headers.Authorization = `TMA ${btoa(await host.getInitData())}`;
   const response = await fetch(`/api/${name}`, { method: 'POST', headers, body: JSON.stringify(input) });
   const data = await response.json();
   if (!data.ok) throw Object.assign(new Error(data.description), { type: data.error_type, status: response.status });
@@ -68,8 +73,8 @@ export async function serverlessRequest(telegram, path, options, setConnection) 
   try {
     return await call(telegram, name, input);
   } catch (error) {
-    if (desktop && error?.status === 401) {
-      desktop.requestLogin();
+    if (host && error?.status === 401) {
+      host.requestLogin();
       const expired = window.LunaI18n?.t?.('pcExpired') || 'Підключи Telegram ще раз';
       setConnection?.(expired, 'error');
       throw new Error(expired, { cause: error });
