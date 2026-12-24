@@ -9,6 +9,7 @@ import { PlayerQueue } from './player-queue.js';
 import { YouTubePlayer } from './youtube-player.js';
 import { bindPlaybackShortcuts } from './keyboard.js';
 import { bindMediaSession } from './media-keys.js';
+import { createPlayLine } from './play-line.js';
 import { initializeTelegramWebApp, applyTelegramTheme } from './telegram-bridge.js';
 import { createApiClient, fetchHealth } from './api.js';
 import { cleanVibeSettings, renderVibe, updateVibe } from './vibe-view.js';
@@ -71,7 +72,9 @@ const state = {
 const playlistDetails = new Map();
 let health = null;
 let healthPromise = null;
-let seeking = false;
+/** The time under the listener's finger or chosen with the keys, in seconds. */
+let seekingTo = null;
+const playLine = createPlayLine(() => $$('.play-fill, .play-slide'));
 let lastRecorded = null;
 // The play going on: { saved, meter, duration, halfway }, `saved` resolves to its id in the history.
 let play = null;
@@ -1049,16 +1052,16 @@ function renderNowPlaying() {
 }
 
 function renderProgress() {
-  const { currentTime, duration } = state.playback;
-  $('#time-current').textContent = formatTime(currentTime);
+  const { currentTime, duration, playing } = state.playback;
+  $('#time-current').textContent = formatTime(seekingTo ?? currentTime);
   $('#time-total').textContent = formatTime(duration);
   const seek = $('#seek');
   if (!seek) return;
   seek.max = String(Math.max(1, Math.floor(duration)));
   seek.disabled = !duration;
-  if (!seeking) seek.value = String(Math.floor(currentTime));
-  seek.style.setProperty('--fill', `${duration ? (Math.min(currentTime, duration) / duration) * 100 : 0}%`);
+  if (seekingTo === null) seek.value = String(Math.floor(currentTime));
   seek.setAttribute('aria-valuetext', `${formatTime(currentTime)} / ${formatTime(duration)}`);
+  playLine.update({ time: currentTime, duration, playing });
 }
 
 function renderVolume() {
@@ -1263,23 +1266,41 @@ document.addEventListener('dragend', () => {
 
 // Seek and volume sliders.
 const seekInput = $('#seek');
-seekInput.addEventListener('input', () => {
-  seeking = true;
-  $('#time-current').textContent = formatTime(Number(seekInput.value));
-  seekInput.style.setProperty('--fill', `${(Number(seekInput.value) / Math.max(1, Number(seekInput.max))) * 100}%`);
-}, { signal });
-seekInput.addEventListener('change', () => {
-  seeking = false;
-  engine.seek(Number(seekInput.value));
-}, { signal });
-// The time under the pointer, before the click.
-seekInput.addEventListener('pointermove', event => {
-  const { left, width } = seekInput.getBoundingClientRect();
+const seekBox = $('#seek-box');
+function aim(seconds) {
+  seekingTo = seconds;
+  $('#time-current').textContent = formatTime(seconds);
+  playLine.hold(seconds / state.playback.duration);
+}
+function seekThere() {
+  const seconds = seekingTo;
+  seekingTo = null;
+  seekBox.classList.remove('is-held');
+  if (seconds === null) return;
+  playLine.release();
+  engine.seek(seconds);
+}
+seekInput.addEventListener('input', () => aim(Number(seekInput.value)), { signal });
+seekInput.addEventListener('change', seekThere, { signal });
+// A finger or a mouse may start anywhere on the line: the range of some phones wants to be caught by its small knob.
+function pointAt(event) {
+  const { left, width } = seekBox.getBoundingClientRect();
   const share = Math.min(1, Math.max(0, (event.clientX - left) / width));
+  const seconds = share * state.playback.duration;
   const tip = $('#seek-tip');
-  tip.textContent = formatTime(share * Number(seekInput.max));
+  tip.textContent = formatTime(seconds);
   tip.style.left = `${share * 100}%`;
+  if (seekBox.classList.contains('is-held')) aim(seconds);
+}
+seekBox.addEventListener('pointerdown', event => {
+  if (event.button || !state.playback.duration) return;
+  seekBox.setPointerCapture(event.pointerId);
+  seekBox.classList.add('is-held');
+  pointAt(event);
 }, { signal });
+seekBox.addEventListener('pointermove', pointAt, { signal });
+seekBox.addEventListener('pointerup', seekThere, { signal });
+seekBox.addEventListener('pointercancel', seekThere, { signal });
 $('#volume').addEventListener('input', event => setVolume(Number(event.target.value)), { signal });
 $('#volume-box').addEventListener('wheel', event => {
   event.preventDefault();
