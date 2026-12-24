@@ -2,8 +2,8 @@
 
 ## What is live
 
-- Since 2026-12-24, 13:58 UTC the bot runs merge commit 4c6a577 (revision 13): this branch up to 5dd09d1 with the PC sign-in and PC app of PR #21. `tasks/setup` ran once for the commands in three languages. The next version has to contain it. To go back push 275c7a9 (revision 12, the same database) and run `tasks/setup` of that version for its commands.
-- After the push all page files were compared with the commit, the live page opened in Edge at 1280 × 800 and 390 × 844 without script errors, and `tasks/tryVibe` answered in 0.2 s (usual stream) and 0.8 s (Spanish). Not checked: the texts behind the sign-in, inside Telegram.
+- Since 2026-12-24, about 17:10 UTC the bot runs cb2dfd3 (revision 15), the tip of claude/project-thread-qhc9de (PR #22): this branch up to 5dd09d1, the PC app of PR #21 and the version for televisions. The next version has to contain it. To go back push b5f3156 (revision 14) or 4c6a577 (revision 13, without the televisions); all of them use the same database. Three branches deploy to one bot, so before a deploy compare the live version with the commit you believe is live.
+- This branch went live on the same day at 13:58 UTC with 4c6a577. All page files were compared with the commit, the live page opened in Edge at 1280 × 800 and 390 × 844 without script errors, and `tasks/tryVibe` answered in 0.2 s (usual stream) and 0.8 s (Spanish). `tasks/setup` ran once for the commands in three languages. Not checked: the texts behind the sign-in, inside Telegram.
 
 ## One language at a time — 2026-12-24
 
