@@ -58,7 +58,7 @@ try {
     run('keytool', '-genkeypair', '-keystore', keystore, '-storetype', 'PKCS12', '-storepass', password, '-alias', 'luna', '-keyalg', 'RSA',
       '-keysize', '2048', '-validity', '10000', '-dname', 'CN=Luna');
   }
-  execFileSync(tool('apksigner'), ['sign', '--ks', keystore, '--ks-pass', 'env:LUNA_PASS', '--min-sdk-version', MIN_SDK, '--out', output, at('aligned.apk')],
+  execFileSync(tool('apksigner'), ['sign', '--v4-signing-enabled', 'false', '--ks', keystore, '--ks-pass', 'env:LUNA_PASS', '--min-sdk-version', MIN_SDK, '--out', output, at('aligned.apk')],
     { stdio: ['ignore', 'inherit', 'inherit'], env: { ...process.env, LUNA_PASS: password } });
   console.log(`${output}: ${Math.round(readFileSync(output).length / 1024)} KB, ${VERSION}, ${origin}`);
 } finally {

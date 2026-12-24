@@ -25,18 +25,25 @@ jobs:
       - run: node tv/build.mjs --check
       - run: npm run tv:lg
       - run: LUNA_ORIGIN=http://127.0.0.1:8787 node tv/android/build.mjs luna-tv-test.apk
-      - name: Start an Android TV
+      - name: Install an Android TV
+        timeout-minutes: 6
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
           sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
-          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$PATH"
-          echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
+          for folder in cmdline-tools/latest/bin emulator platform-tools; do echo "$ANDROID_HOME/$folder" >> "$GITHUB_PATH"; done
           image="system-images;android-${{ matrix.api }};android-tv;x86"
-          (yes || true) | sdkmanager --install "$image" emulator platform-tools > /dev/null
-          echo no | avdmanager create avd -n tv -k "$image" -d tv_1080p
+          (yes || true) | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "$image" emulator platform-tools | tr '\r' '\n' | grep -v '%' || true
+          echo no | "$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager" create avd -n tv -k "$image" -d tv_1080p
+      - name: Start it
+        timeout-minutes: 6
+        run: |
           nohup emulator -avd tv -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -memory 3072 > emulator.log 2>&1 &
-          timeout 400 adb wait-for-device shell 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 2; done'
-          sleep 15
+          for _ in $(seq 60); do
+            [ "$(timeout 5 adb shell getprop sys.boot_completed 2> /dev/null | tr -d '\r')" = 1 ] && sleep 10 && exit 0
+            pgrep -f 'avd tv' > /dev/null || break
+            sleep 4
+          done
+          adb devices; tail -40 emulator.log; exit 1
       - name: The app under a remote control
         run: timeout 600 node tv/android/test.mjs luna-tv-test.apk shots
       - uses: actions/upload-artifact@v4
@@ -46,6 +53,5 @@ jobs:
         # A cloud session can read the log, but not download the files.
         if: always()
         run: |
-          tail -5 emulator.log
-          adb logcat -d -s AndroidRuntime chromium | tail -30
+          timeout 20 adb logcat -d -s AndroidRuntime chromium | tail -30
           for file in shots/*.png; do ffmpeg -loglevel error -y -i "$file" -vf scale=640:-1 -q:v 8 small.jpg && echo "SHOT $(basename "$file") $(base64 -w0 small.jpg)"; done
