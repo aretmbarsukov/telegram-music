@@ -15,7 +15,7 @@ import { initializeTelegramWebApp, applyTelegramTheme } from './telegram-bridge.
 import { createApiClient, fetchHealth } from './api.js';
 import { connectMiniPlayer, desktop, readPcLink } from './desktop-bridge.js';
 import { tv } from './tv-bridge.js';
-import { deriveLink, readTvSecret, seal } from './tv-link.js';
+import { readLink, readTvId, seal } from './tv-link.js';
 import { cleanVibeSettings, renderVibe, updateVibe } from './vibe-view.js';
 import { dress, trackLook } from './track-colours.js';
 import { createTurns } from './turns.js';
@@ -205,8 +205,8 @@ async function bootstrap() {
   $('#pc-app').hidden = Boolean(desktop || tv) || !navigator.userAgent.includes('Windows');
   const pcLink = readPcLink(location.search, telegram?.initData);
   if (pcLink) connectPcModal(pcLink);
-  const tvSecret = readTvSecret(location.search);
-  if (tvSecret && telegram?.initData) void connectTvModal(tvSecret);
+  const tvId = readTvId(location.search);
+  if (tvId && telegram?.initData) void connectTvModal(tvId);
 }
 
 function mapPlaylistSummary(p) {
@@ -834,8 +834,8 @@ function connectPcModal({ url, code }) {
 }
 
 /** Opened from the bot to sign in Luna on a television: the signed data goes there encrypted, see tv-link.js. */
-async function connectTvModal(secret) {
-  const link = await deriveLink(secret);
+async function connectTvModal(id) {
+  const link = await readLink(id);
   openModal({
     title: tr('tvConnectTitle'),
     body: `<p class="modal-copy">${esc(tr('tvConnectCopy'))}</p><p class="tv-code">${esc(link.code)}</p>`,

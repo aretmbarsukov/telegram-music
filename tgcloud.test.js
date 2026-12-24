@@ -1228,10 +1228,10 @@ test('copies the PostgreSQL library with ids, order and settings intact', async 
   assert.ok(toBatches(Array.from({ length: 500 }, () => ({ title: '"'.repeat(100) }))).every(batch => JSON.stringify(batch).length < 20_000));
 });
 
-test('a television signs in: the bot opens the app with its secret, the server hands the box to the relay', async () => {
-  const secret = 'abcdefghijklmnopqrst_-';
-  await say(`/start tv_${secret}`);
-  assert.match(buttons(sent('sendMessage').at(-1))[0].web_app.url, new RegExp(`\\?tv=${secret}$`));
+test('a television signs in: the bot opens the app with its key, the server hands the box to the relay', async () => {
+  const id = `${'aB3'.repeat(13)}xy_-`;
+  await say(`/start tv_${id}`);
+  assert.match(buttons(sent('sendMessage').at(-1))[0].web_app.url, new RegExp(`\\?tv=${id}$`));
   await say('/start tv_evil');
   assert.doesNotMatch(JSON.stringify(sent('sendMessage').at(-1)), /tv=/);
 
@@ -1240,11 +1240,11 @@ test('a television signs in: the bot opens the app with its secret, the server h
   local.fetch = async (url, options) => { requests.push([String(url), options]); return { ok: requests.length < 2, status: requests.length < 2 ? 200 : 429 }; };
   try {
     const topic = `luna-tv-${'0a'.repeat(16)}`;
-    assert.deepEqual(await call('connectTv', { topic, box: 'aa.bb' }), { sent: true });
+    assert.deepEqual(await call('connectTv', { topic, box: 'aa.bb.cc' }), { sent: true });
     assert.equal(requests[0][0], `https://ntfy.sh/${topic}`);
-    assert.equal(requests[0][1].body, 'aa.bb');
-    await assert.rejects(call('connectTv', { topic, box: 'aa.bb' }), /телевізором/);
-    for (const input of [{}, { topic: '../x', box: 'aa.bb' }, { topic, box: 'not a box' }, { topic, box: `a.${'b'.repeat(4000)}` }]) await assert.rejects(call('connectTv', input));
+    assert.equal(requests[0][1].body, 'aa.bb.cc');
+    await assert.rejects(call('connectTv', { topic, box: 'aa.bb.cc' }), /телевізором/);
+    for (const input of [{}, { topic: '../x', box: 'aa.bb.cc' }, { topic, box: 'not a box' }, { topic, box: `a.b.${'c'.repeat(4000)}` }]) await assert.rejects(call('connectTv', input));
     assert.equal(requests.length, 2);
   } finally {
     local.fetch = before;
