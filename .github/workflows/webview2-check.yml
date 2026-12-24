@@ -10,6 +10,7 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 10
     steps:
+      - uses: actions/checkout@v4
       - shell: powershell
         run: |
           $package = "$env:RUNNER_TEMP\webview2"
@@ -20,7 +21,17 @@ jobs:
           $env:PATH = "$($lib.FullName);$env:PATH"
           Add-Type -AssemblyName System.Windows.Forms
           Add-Type -Path "$($lib.FullName)\Microsoft.Web.WebView2.Core.dll", "$($lib.FullName)\Microsoft.Web.WebView2.WinForms.dll"
-          $server = Start-Process node -PassThru -ArgumentList '-e', "`"require('http').createServer((q,s)=>{let b='';q.on('data',c=>b+=c).on('end',()=>{require('fs').appendFileSync('got.txt',q.method+' '+q.url+' '+b+'\n');s.writeHead(204).end()})}).listen(48123,'127.0.0.1')`""
+          Set-Content server.mjs @'
+          import { startLinkServer } from './desktop/src/link-server.js';
+          import { textsIn } from './desktop/ui/texts.js';
+          import { writeFileSync } from 'node:fs';
+          const link = await startLinkServer(data => writeFileSync('got.txt', data), textsIn('uk'), 'https://example.com');
+          const data = new URLSearchParams({ user: JSON.stringify({ id: 1 }), auth_date: '1', hash: 'x' }).toString();
+          writeFileSync('link.txt', `http://127.0.0.1:${link.port}/#${link.key}.${Buffer.from(data).toString('base64url')}.back`);
+          '@
+          $server = Start-Process node -PassThru -ArgumentList 'server.mjs'
+          while (-not (Test-Path link.txt)) { Start-Sleep -Milliseconds 200 }
+          $link = (Get-Content link.txt -Raw).Trim()
           $form = New-Object Windows.Forms.Form; $form.Width = 500; $form.Height = 700
           $view = New-Object Microsoft.Web.WebView2.WinForms.WebView2; $view.Dock = 'Fill'
           $view.CreationProperties = New-Object Microsoft.Web.WebView2.WinForms.CoreWebView2CreationProperties
@@ -29,19 +40,10 @@ jobs:
           $view.add_CoreWebView2InitializationCompleted({ param($s, $e)
             Write-Host "Started: $($e.IsSuccess) $($e.InitializationException) runtime $($view.CoreWebView2.Environment.BrowserVersionString)"
             $view.CoreWebView2.add_PermissionRequested({ param($s, $p) Write-Host "Permission asked: $($p.PermissionKind) $($p.Uri) state $($p.State)" })
-            $view.CoreWebView2.add_WebMessageReceived({ param($s, $m) Write-Host "Page: $($m.TryGetWebMessageAsString())"; if ($m.TryGetWebMessageAsString() -like 'done*') { $form.Close() } })
             $view.CoreWebView2.add_NavigationCompleted({ param($s, $n)
               Write-Host "Loaded: $($n.IsSuccess) $($view.Source)"
-              $null = $view.CoreWebView2.ExecuteScriptAsync(@'
-                (async () => {
-                  const say = text => window.chrome.webview.postMessage(text);
-                  for (const name of ['local-network-access', 'local-network', 'loopback-network']) {
-                    say(name + ': ' + await navigator.permissions.query({ name }).then(p => p.state, e => e.message));
-                  }
-                  say('fetch: ' + await fetch('http://127.0.0.1:48123/connect', { method: 'POST', mode: 'no-cors', body: 'code', signal: AbortSignal.timeout(5000) }).then(r => 'sent ' + r.type, e => e.name + ' ' + e.message));
-                  say('done');
-                })()
-          '@)
+              if ($view.Source.Query -eq '?pc=done') { $form.Close() }
+              elseif ($view.Source.Host -eq 'example.com') { $null = $view.CoreWebView2.ExecuteScriptAsync("location.replace('$link')") }
             })
           })
           $form.add_Shown({ $view.Source = New-Object Uri 'https://example.com/' })

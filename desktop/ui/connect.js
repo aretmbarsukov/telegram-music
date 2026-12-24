@@ -9,16 +9,25 @@ function fail(message) {
   $('error').hidden = !message;
 }
 
-$('start').addEventListener('click', async () => {
+function explain() {
+  $('steps').hidden = false;
+  $('start').textContent = say('connectAgain');
+}
+
+async function start(viaChat) {
   fail('');
   try {
-    await connect.start();
-    $('steps').hidden = false;
-    $('start').textContent = say('connectAgain');
+    await connect.start(viaChat);
+    explain();
   } catch {
     fail(say('telegramFailed'));
   }
-});
+}
+
+$('start').addEventListener('click', () => { void start(false); });
+$('chat').addEventListener('click', () => { void start(true); });
+// Telegram was opened before this window.
+if (new URLSearchParams(location.search).has('waiting')) explain();
 
 $('form').addEventListener('submit', async event => {
   event.preventDefault();

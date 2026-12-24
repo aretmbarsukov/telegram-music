@@ -7,7 +7,7 @@ p { margin: 0 0 20px; color: #a3a1b3; }
 button { padding: 11px 20px; border: 0; border-radius: 999px; background: #2b2938; color: inherit; font: inherit; font-weight: 600; cursor: pointer; }
 .primary { width: 100%; background: #8b7bff; color: #0b0b10; }
 button:hover { filter: brightness(1.12); }
-ol { margin: 20px 0 14px; padding-left: 22px; text-align: left; }
+#steps > p { margin: 20px 0 14px; }
 summary { color: #a597ff; cursor: pointer; }
 details p { margin: 10px 0; font-size: 13px; }
 form { display: flex; gap: 8px; }

@@ -67,15 +67,21 @@ try {
   assert.equal(await connect.textContent('#start'), TEXTS.ru.connectStart);
   await connect.click('#start');
   const opened = await until(() => app.evaluate(() => globalThis.opened), 'Telegram link');
-  const [, port, key] = /start=pc_(\d+)_([\da-f]+)$/.exec(opened);
-  const initData = new URLSearchParams({ user: JSON.stringify({ id: 1 }), auth_date: '1', hash: 'x' }).toString();
-  const answer = await fetch(`http://127.0.0.1:${port}/connect`, { method: 'POST', body: `${key}.${Buffer.from(initData).toString('base64url')}` });
-  assert.equal(answer.status, 204);
+  const signed = hash => new URLSearchParams({ user: JSON.stringify({ id: 1 }), auth_date: String(Math.floor(Date.now() / 1_000)), hash }).toString();
+  /** What the Mini App does with the link that Luna opened. */
+  async function answer(url, data) {
+    const [, port, key, device] = /^tg:\/\/resolve\?domain=\w+&startapp=pc_(\d+)_([\da-f]{32})_([\w-]{22})$/.exec(url.replace(/^https:\/\/t\.me\/(\w+)\?/, 'tg://resolve?domain=$1&'));
+    assert.equal((await fetch(`http://127.0.0.1:${port}/connect`, { method: 'POST', body: `${key}.${Buffer.from(data).toString('base64url')}` })).status, 204);
+    return device;
+  }
+  const initData = signed('first');
+  const header = data => `TMA ${Buffer.from(data).toString('base64')}`;
+  const device = await answer(opened, initData);
 
   // The library opens, signed in with the same header as in Telegram.
   const page = await windowOf(origin);
   const authorized = page.waitForRequest(request => request.url().includes('/api/') && request.method() === 'POST');
-  assert.equal((await authorized).headers().authorization, `TMA ${Buffer.from(initData).toString('base64')}`);
+  assert.equal((await authorized).headers().authorization, header(initData));
   await page.waitForSelector('#connection-banner[hidden]', { state: 'attached' });
 
   // Play is pressed in the mini-player while nothing is queued: My Vibe starts.
@@ -96,6 +102,23 @@ try {
   await panel.evaluate(() => { const volume = document.getElementById('volume'); volume.value = '35'; volume.dispatchEvent(new Event('input')); });
   await until(() => page.evaluate(() => document.getElementById('volume').value === '35'), 'volume');
   await page.screenshot({ path: join(shots, 'main.png') });
+
+  // A day later Telegram's server refuses the old data. Luna gets new data from Telegram by itself and plays on.
+  await page.route('**/api/*', route => (route.request().headers().authorization === header(initData)
+    ? route.fulfill({ status: 401, json: { ok: false, description: 'Unauthorized', error_code: 401, error_type: 'UNAUTHORIZED' } })
+    : route.continue()));
+  await app.evaluate(() => { globalThis.opened = null; });
+  const like = () => panel.evaluate(() => document.querySelector('[data-command="favorite"]').click());
+  await wait(3_000); // Right after signing in Luna takes a refusal for the answer to an older request.
+  await like();
+  const again = await until(() => app.evaluate(() => globalThis.opened), 'Telegram opens again');
+  assert.ok(!app.windows().some(win => win.url().includes('connect.html')), 'without a window of its own');
+  assert.equal(await answer(again, signed('second')), device, 'the page in Telegram can know this computer');
+  await page.waitForSelector('#connection-banner[hidden]', { state: 'attached' });
+  await until(() => panel.evaluate(() => document.getElementById('root').classList.contains('is-favorite')), 'the library again');
+  await like();
+  await until(() => panel.evaluate(() => !document.getElementById('root').classList.contains('is-favorite')), 'a change after the new sign-in');
+  assert.ok(await strip.evaluate(() => document.getElementById('root').classList.contains('is-playing')), 'plays on');
 
   // The page hears whether its window can be seen, so that it draws nothing in vain.
   const pageShown = (value, what) => until(() => page.evaluate(expected => window.windowShown === expected, value), what, 5_000);
