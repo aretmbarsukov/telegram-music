@@ -258,15 +258,13 @@ const NEW_WEIGHT = 0.8;
 const NEW_DAYS = 90;
 /** The age of a song nobody knows the date of. */
 const LONG_AGO = 730;
-/** The biggest hits are nearly as good as each other, so chance may lead: or every start would sound the same. */
-const HIT_SURPRISE = 0.8;
-/** Next to a mood: more than this fit is not better, or the old songs, whose mood is known, would always win over the new ones, whose mood is guessed. */
-const FIT_OF_HITS = 0.7;
+/** A song is new for so many days, see `isNew` in pickNext. */
+const NEW_FOR = 365;
+/** Hits are drawn by lot from so many of the best ones, as long as they are no more than this worse than the very best: or every start would play the same biggest one first. */
+const LOT = { songs: 8, worse: 1 };
 
-function hitValue(track, now) {
-  const age = track.published && !isReissue(track.title) ? Math.max(3, (now - track.published) / DAY) : LONG_AGO;
-  return HIT_WEIGHT * popularity(30 * track.views / age) + NEW_WEIGHT * 2 ** (-age / NEW_DAYS);
-}
+const ageOf = (track, now) => (track.published && !isReissue(track.title) ? Math.max(3, (now - track.published) / DAY) : LONG_AGO);
+const hitValue = (track, age) => HIT_WEIGHT * popularity(30 * track.views / age) + NEW_WEIGHT * 2 ** (-age / NEW_DAYS);
 
 /** A seed with a language, like a chart, is a source of songs in it. */
 const originOf = seed => (seed.kind === 'topic' || seed.language ? 'topic' : seed.topic ? 'similar' : null);
@@ -427,6 +425,8 @@ export function buildPool({ candidates, seeds, tasteTracks, map = [], genres = n
 
     const [main = 0, ...others] = affinityOf(profile, entry.artists);
     entry.kind = entry.familiar ? 'own' : known ? 'known' : 'stranger';
+    const age = ageOf(track, now);
+    entry.isNew = hits && age <= NEW_FOR;
     const version = versionOf(track.title);
     // Next to a chosen mood, a song that is only similar to a find of the search
     // must not win by general taste, or every mood would play the same songs.
@@ -435,14 +435,14 @@ export function buildPool({ candidates, seeds, tasteTracks, map = [], genres = n
     entry.score = entry.base + (offTopic ? 0.4 : known ? 0.6 : 1) * entry.closeness - (offTopic ? 0.4 : 0)
       + Object.values(effects).reduce((sum, effect) => sum + effect, 0)
       + (settings.character === 'unfamiliar' ? Math.min(0, main) : main) + 0.3 * Math.max(0, ...others)
-      + MOOD_WEIGHT * (hits ? Math.min(fits, FIT_OF_HITS) : fits)
+      + MOOD_WEIGHT * fits
       + 0.2 * seasonFit(track.title, now)
       + SURPRISE * random()
       + (entry.familiar
         // Among the loved tracks, those not heard for a while go first.
         ? 0.2 * cap(trackWeight(entry.taste), 4) + 0.4 * Math.min(1, (lastPlayed.get(key) ?? 300) / 300)
         : 0.5 * genreFit(track.genres, genres)
-          + (hits ? hitValue(track, now) + HIT_SURPRISE * random() : 0)
+          + (hits ? hitValue(track, age) : 0)
           + (version ? 0.7 * fit(profile.versions[version] ?? 0) : 0)
           + (settings.character === 'popular' ? 3 : 0) * popularity(track.views)
           + (known ? 0 : strangerFit(track, profile, settings)));
@@ -485,7 +485,7 @@ function tally(values) {
 /** Songs and artists played last, the latest first. */
 function recentPlays(pool, history, session) {
   const known = new Map(history.map(track => [track.videoId, { key: songKey(track), artists: artistKeys(track) }]));
-  for (const { track, key, artists, direction } of pool) known.set(track.videoId, { key, artists, direction });
+  for (const { track, key, artists, direction, isNew } of pool) known.set(track.videoId, { key, artists, direction, isNew });
   const videos = new Set([...[...session].reverse(), ...history.slice(0, TRACK_GAP.discovery).map(track => track.videoId)]);
   return [...videos].map(id => known.get(id) ?? { key: id, artists: [] });
 }
@@ -529,6 +529,13 @@ export function pickNext(pool, { picked = [], history, session, settings, limit,
     }
     return top;
   };
+  const byLot = (entries, rate) => {
+    const rated = entries.map(entry => ({ entry, value: rate(entry) })).sort((a, b) => b.value - a.value).slice(0, LOT.songs);
+    const good = rated.filter(({ value }) => value >= rated[0].value - LOT.worse);
+    return good[Math.floor(random() * good.length)]?.entry;
+  };
+  // Only where hits are wanted something is marked as new.
+  const hits = pool.some(entry => entry.isNew);
   const lastPlayed = entry => {
     const index = recent.findIndex(({ key }) => key === entry.key);
     return index < 0 ? recent.length : index;
@@ -561,10 +568,12 @@ export function pickNext(pool, { picked = [], history, session, settings, limit,
     // While all loved artists wait for their turn, a stranger that fits fills in. When none fits, one of them comes a little sooner.
     const tries = careful ? [[wanted, ARTIST_GAP], [['known'], 5], [['own'], ARTIST_GAP], [ANY, ARTIST_GAP], [ANY, 5]]
       : [[wanted, ARTIST_GAP, matches], [instead, ARTIST_GAP, matches], [['known'], KNOWN_GAP.least], [instead, ARTIST_GAP], [ANY, ARTIST_GAP], [instead, 5], [ANY, 5]];
+    // Where hits are wanted, a new song has its turn after every old one: of old ones the mood is known, so by the score alone hardly a new one would come.
+    if (hits && !careful && !recent[0]?.isNew) tries.unshift(...[wanted, instead].map(kinds => [kinds, ARTIST_GAP, entry => entry.isNew && matches(entry)]));
     if (repeat) tries.push([ANY, 1], [ANY, 0]);
     const tracksSince = new Map();
     recent.slice(0, ARTIST_GAP).forEach(({ artists }, index) => { for (const artist of artists) if (!tracksSince.has(artist)) tracksSince.set(artist, index); });
-    const find = (kinds, gap, suits = () => true) => best(pool.filter(entry => kinds.includes(entry.kind) && suits(entry) && isFresh(entry) && !chosen.has(entry.key)
+    const find = (kinds, gap, suits = () => true) => (hits ? byLot : best)(pool.filter(entry => kinds.includes(entry.kind) && suits(entry) && isFresh(entry) && !chosen.has(entry.key)
       && !entry.artists.some(artist => tracksSince.get(artist) < (entry.kind === 'stranger' ? gap : Math.min(gap, knownGap(artist))))), value);
     let choice;
     for (const [kinds, gap, suits] of tries) if ((choice = find(kinds, gap, suits))) break;

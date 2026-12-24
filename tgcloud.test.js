@@ -1009,9 +1009,8 @@ const addChart = (country, count, { ageDays = 10, views = 8e6 } = {}) => {
 };
 const COUNTRIES = ['ES', 'MX', 'AR', 'CO'];
 
-test('My Vibe in Spanish starts with the new hits of four countries', async t => {
-  steady(t);
-  for (const country of COUNTRIES) addChart(country, 8);
+test('My Vibe in Spanish starts with the new hits of four countries', async () => {
+  for (const country of COUNTRIES) addChart(country, 4);
   const everywhere = youtube.addSong('everywhere1', 'Estrella - Suena en todas partes', 'Estrella', 8e6, { language: 'es', ageDays: 10 });
   const english = youtube.addSong('english0001', 'Travis Scott - FE!N', 'Travis Scott', 9e8, { language: 'en', ageDays: 10 });
   const copy = youtube.addSong('copy0000001', 'Imitadora - Romeo Santos (Letra/Lyrics)', 'HyperTunes', 9e6, { language: 'es', ageDays: 5 });
@@ -1020,22 +1019,34 @@ test('My Vibe in Spanish starts with the new hits of four countries', async t =>
   youtube.charts.ES.splice(1, 0, own);
   await love('song0000000');
   youtube.calls.length = 0;
-  const page = await call('getMyVibe', { limit: 20, settings: { language: 'es' } });
-  const found = ids(page);
-  assert.ok(found.slice(0, 10).includes(everywhere), 'what is in every chart comes early');
-  assert.ok(found.length === 20 && found.every(id => COUNTRIES.some(country => youtube.charts[country].includes(id))), found.join());
-  assert.ok(!found.includes(english) && !found.includes(copy) && found.includes(own), found.join());
-  assert.ok(COUNTRIES.every(country => found.filter(id => id.startsWith(country)).length >= 2), 'every country has its part');
+  const page = await call('getMyVibe', { limit: 18, settings: { language: 'es' } });
+  assert.deepEqual(ids(page).sort(), [everywhere, own, ...COUNTRIES.flatMap(country => youtube.charts[country].filter(id => id.startsWith(country)))].sort(), `not ${english} and ${copy}`);
   assert.equal(page.tracks[0].why.code, 'chart');
   assert.ok(!youtube.calls.includes('search') && youtube.calls.length <= 6, youtube.calls.join());
   const until = (await db.select().from(schema.recommendationSeeds).all()).filter(row => row.sourceKey.startsWith('trending:')).map(row => row.expiresAt - Date.now());
   assert.ok(until.length === 4 && until.every(left => left <= 86_400_000), 'tomorrow there are new ones');
 });
 
+test('every start of My Vibe in Spanish asks for the songs of other artists', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.UTC(2026, 11, 24, 12) });
+  for (const country of COUNTRIES) addChart(country, 10);
+  const lists = async () => {
+    for (let round = 0; round < 4; round++) { // A request may only ask YouTube for a few things.
+      cache.clear();
+      await call('getMyVibe', { limit: 1, settings: { language: 'es' } });
+    }
+    return (await db.select().from(schema.recommendationSeeds).all()).filter(row => row.sourceKey.startsWith('latest:')).length;
+  };
+  const first = await lists();
+  assert.equal(await lists(), first, 'a moment later they are the same');
+  t.mock.timers.tick(3_600_000);
+  assert.ok(await lists() > first);
+});
+
 test('after the charts My Vibe in Spanish goes on with the latest songs of the same artists, then with their old hits', async () => {
   const [hit] = addChart('ES', 1);
   const add = (id, title, ageDays, views) => youtube.addSong(id, `Cantante ES0 - ${title}`, 'Cantante ES0', views, { language: 'es', ageDays });
-  const [old, fresh] = [add('oldhit00000', 'Vieja', 3000, 4e8), add('freshsong00', 'Fresca', 20, 2e6)];
+  const [old, fresh] = [add('oldhit00000', 'Vieja', 3000, 1e6), add('freshsong00', 'Fresca', 20, 2e6)];
   for (const country of COUNTRIES.slice(1)) youtube.charts[country] = [hit];
   await kv.set(`youtube-quota:${new Date().toISOString().slice(0, 10)}`, 6_000); // No searches, which would find others.
   const session = [];
@@ -1045,18 +1056,18 @@ test('after the charts My Vibe in Spanish goes on with the latest songs of the s
   };
   for (let round = 0; round < 5; round++) await next(); // A request may only ask YouTube for a few things.
   while (session.length < 3) session.push(await next());
-  assert.deepEqual(session, [hit, fresh, old]);
+  assert.ok(session.slice(0, 2).sort().join() === [hit, fresh].sort().join() && session[2] === old, session.join());
 });
 
 test('My Vibe in Spanish learns which of the charts the listener skips', async t => {
   steady(t);
-  for (const country of COUNTRIES) addChart(country, 10);
+  for (const country of COUNTRIES) addChart(country, 30);
   const mexican = async react => {
     await db.delete(schema.playbackHistory).run();
-    return (await listen(16, { settings: { language: 'es' }, react })).filter(track => track.videoId.startsWith('MX')).length;
+    return (await listen(40, { settings: { language: 'es' }, react })).slice(10).filter(track => track.videoId.startsWith('MX')).length;
   };
   const [heard, skipped] = [await mexican(() => 'finish'), await mexican(track => (track.videoId.startsWith('MX') ? 'skip' : 'finish'))];
-  assert.ok(heard >= 3 && skipped <= 2, `${heard} for someone who hears them, ${skipped} for someone who skips them`);
+  assert.ok(heard >= 5 && skipped <= heard / 2, `${heard} for someone who hears them, ${skipped} for someone who skips them`);
 });
 
 test('a mood in Spanish plays new songs that seem to have it next to old ones known to', async t => {
@@ -1083,37 +1094,61 @@ test('a mood in Spanish plays new songs that seem to have it next to old ones kn
   assert.ok(energetic.includes(hits.dance) && !energetic.includes(hits.sad) && !energetic.includes(hits.unknown), energetic.join());
 });
 
-test('of two songs in Spanish that fit a mood the new one plays as often as the old one', async () => {
-  const { buildPool } = await import('./tgcloud/lib/wave.js');
+test('with a mood in Spanish at least every second song is new, as long as new ones seem to fit', async () => {
+  const { buildPool, pickNext } = await import('./tgcloud/lib/wave.js');
   const { buildPreferenceProfile } = await import('./tgcloud/lib/recommendations.js');
   const now = Date.UTC(2026, 11, 24);
   const seeds = [{ sourceKey: 'latest:x', kind: 'latest', weight: 0.5, language: 'es' }, { sourceKey: 'popular:x', kind: 'popular', weight: 0.5, language: 'es' }];
   const song = (sourceKey, title, days, views) => ({ ...makeCandidate(title), sourceKey, language: 'es', views, published: now - days * 86_400_000 });
-  const candidates = [song('popular:x', 'Vieja - Conocida', 4000, 5e8), song('latest:x', 'Nueva - Probable', 15, 2e6), song('latest:x', 'Nueva - Dudosa', 15, 2e6), song('popular:x', 'Vieja - Probable', 4000, 5e8)];
+  const each = (count, make) => Array.from({ length: count }, (_, index) => make(index));
+  const candidates = [
+    ...each(20, index => song('popular:x', `Vieja ${index} - Conocida`, 2500, 3e9)), ...each(3, index => song('popular:x', `Vieja ${index} - Probable`, 2500, 3e9)),
+    ...each(5, index => song('latest:x', `Nueva ${index} - Probable`, 40, 4e5)), ...each(3, index => song('latest:x', `Nueva ${index} - Dudosa`, 40, 4e7)),
+  ];
   const fitOf = ({ title }) => ({ Conocida: 1, Probable: 0.3, Dudosa: 0.1 })[title.split(' - ')[1]];
-  const scores = settings => new Map(buildPool({ candidates, seeds, tasteTracks: [], fitOf, profile: buildPreferenceProfile([]), history: [], session: [], settings, strict: true, now, random: () => 0.5 }).map(entry => [entry.track.title, entry]));
-  const found = scores({ language: 'es', mood: 'sad' });
-  assert.deepEqual([...found.keys()].sort(), ['Nueva - Probable', 'Vieja - Conocida'], 'of an old song more is known, so more is asked of it');
-  assert.ok(Math.abs(found.get('Nueva - Probable').score - found.get('Vieja - Conocida').score) < 0.4, [...found.values()].map(entry => `${entry.track.title} ${entry.score.toFixed(2)}`).join('; '));
-  assert.ok(found.get('Nueva - Probable').sure);
+  const settings = { language: 'es', mood: 'happy' };
+  const session = [];
+  for (let round = 0; round < 12; round++) {
+    const pool = buildPool({ candidates, seeds, tasteTracks: [], fitOf, profile: buildPreferenceProfile([]), history: [], session, settings, strict: true, now });
+    assert.deepEqual([...new Set(pool.map(entry => entry.track.title.replace(/\d+ /, '')))].sort(), ['Nueva - Probable', 'Vieja - Conocida'], 'of an old song more is known, so more is asked of it');
+    // One after the other and several at once: both happen in the app.
+    session.push(...pickNext(pool, { history: [], session, settings, limit: round ? 1 : 3 }).map(entry => entry.track.videoId));
+  }
+  const isNew = session.map(title => title.startsWith('Nueva'));
+  assert.ok(isNew[0] && isNew.filter(Boolean).length === 5 && !isNew.slice(0, 9).some((fresh, index) => !fresh && isNew[index + 1] === false && index < 8), session.join('; '));
+});
+
+test('to work in Spanish calm songs that are not sad go first', async () => {
+  const { buildPool } = await import('./tgcloud/lib/wave.js');
+  const { moodFit, moodReader } = await import('./tgcloud/lib/moods.js');
+  const { buildPreferenceProfile } = await import('./tgcloud/lib/recommendations.js');
+  const settings = { language: 'es', activity: 'work' };
+  const moodOf = moodReader([], new Map());
+  const candidates = ['Camila - Mientes', 'Camila - Bésame', 'Reik - Fui', 'Reik - Creo en Ti'].map(title => ({ ...makeCandidate(title), sourceKey: 'popular:x', language: 'es' }));
+  const pool = buildPool({ candidates, seeds: [{ sourceKey: 'popular:x', kind: 'popular', weight: 0.5, language: 'es' }], tasteTracks: [], fitOf: track => moodFit(moodOf(track), settings), profile: buildPreferenceProfile([]), history: [], session: [], settings, strict: true, random: () => 0.5 });
+  assert.deepEqual(pool.slice(0, 2).map(entry => entry.track.title).sort(), ['Camila - Bésame', 'Reik - Creo en Ti']);
+  assert.ok(pool[1].score > pool[2].score + 0.4, pool.map(entry => entry.score.toFixed(2)).join());
 });
 
 test('My Vibe in Spanish starts with another of the biggest hits every time', async () => {
-  const { buildPool } = await import('./tgcloud/lib/wave.js');
+  const { buildPool, pickNext } = await import('./tgcloud/lib/wave.js');
   const { buildPreferenceProfile, chartSeeds } = await import('./tgcloud/lib/recommendations.js');
   const now = Date.UTC(2026, 11, 24);
   const profile = buildPreferenceProfile([]);
   const settings = { language: 'es' };
   // Views in millions, days since the release and the places in the charts, as they were on that day.
   const hits = [[14.3, 6, 'ES4 MX30 AR6 CO6'], [11.5, 6, 'MX1 CO29'], [7.3, 7, 'ES5 MX22 AR11 CO18'], [15, 22, 'CO7'], [3.9, 6, 'AR22 CO22'], [11.4, 7, 'ES19 MX2 CO9'], [26.2, 21, 'ES6 CO12'], [0.1, 5, 'ES19'], [0.4, 7, 'AR17']];
-  const candidates = hits.flatMap(([views, days, places], index) => places.split(' ').map(place => ({
-    ...makeCandidate(`Cantante ${index} - Canción`, Number(place.slice(2)) - 1), sourceKey: `trending:${place.slice(0, 2)}`, language: 'es', views: views * 1e6, published: now - days * 86_400_000,
-  })));
+  const song = (index, sourceKey, position) => ({ ...makeCandidate(`Cantante ${index} - Canción`, position), sourceKey, language: 'es', views: hits[index][0] * 1e6, published: now - hits[index][1] * 86_400_000 });
+  const latest = { sourceKey: 'latest:x', kind: 'latest', weight: 0.3, language: 'es' };
+  const candidates = [...hits.flatMap(([, , places], index) => places.split(' ').map(place => song(index, `trending:${place.slice(0, 2)}`, Number(place.slice(2)) - 1))), song(0, 'latest:x', 0)];
   let seed = 7;
   const random = () => { seed = seed * 16807 % 2147483647; return seed / 2147483647; };
-  const firsts = Array.from({ length: 60 }, () => Number(/\d+/.exec(buildPool({ candidates, seeds: chartSeeds(profile, 'es'), tasteTracks: [], profile, history: [], session: [], settings, strict: false, now, random })[0].track.title)[0]));
+  const firsts = Array.from({ length: 60 }, () => {
+    const pool = buildPool({ candidates, seeds: [...chartSeeds(profile, 'es'), latest], tasteTracks: [], profile, history: [], session: [], settings, strict: false, now, random });
+    return Number(/\d+/.exec(pickNext(pool, { history: [], session: [], settings, limit: 1, strangers: { every: 7, since: 0 }, random })[0].track.title)[0]);
+  });
   const often = index => firsts.filter(first => first === index).length;
-  assert.ok(often(0) > 10 && often(0) < 40 && new Set(firsts).size >= 4, firsts.join());
+  assert.ok(often(0) > 0 && often(0) <= 25 && [1, 2, 3, 4, 5, 6].filter(index => often(index) > 0).length >= 5, firsts.join());
   assert.equal(often(7) + often(8), 0, 'the small ones wait');
 });
 
