@@ -40,6 +40,7 @@ jobs:
       - name: Start it
         timeout-minutes: 6
         run: |
+          adb start-server # Makes the key that the emulator has to know from the start.
           nohup emulator -avd tv -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -memory 3072 > emulator.log 2>&1 &
           for _ in $(seq 60); do
             [ "$(timeout 5 adb shell getprop sys.boot_completed 2> /dev/null | tr -d '\r')" = 1 ] && ready=1 && break
@@ -60,5 +61,5 @@ jobs:
         if: always()
         run: |
           timeout 20 adb logcat -d | grep -E 'tgcloud.luna|AndroidRuntime|DEBUG  *:|Fatal signal|lowmemorykiller|cr_' | tail -90
-          sudo apt-get install -qq -y imagemagick > /dev/null
+          sudo NEEDRESTART_MODE=a timeout 120 apt-get install -qq -y imagemagick > /dev/null
           for file in shots/*.png; do convert "$file" -resize 640 -quality 60 small.jpg && echo "SHOT ${file##*/} $(base64 -w0 small.jpg)"; done
