@@ -2,12 +2,16 @@
 // mood (--wave-a, -b, -c in app.css) that flow while music plays. Drawn with
 // WebGL. Without it the blurred circles of the stylesheet stay.
 
-/** The light is soft, so a small picture is enough: the browser scales it up. */
-const MAX_PIXELS = 260_000;
-/** At least this many ms between two pictures, 30 to 40 a second. */
-const FRAME_MS = 24;
-/** The PC app keeps the page running while its window is hidden or in the background. */
-const BACKGROUND_FRAME_MS = 100;
+/** The light is soft, so a small picture is enough: the browser scales it up. A graphics card that is too slow gets the next size. */
+const MAX_PIXELS = [200_000, 110_000, 60_000];
+/** At least this many ms between two pictures: all of them on a usual screen, every second one at 120 or 144 Hz. */
+const FRAME_MS = 11.5;
+/** How often the page is asked what it shows. Reading positions costs more than drawing. */
+const LOOK_MS = 190;
+/** The PC app keeps the page running while its window is hidden, so there the light is slowed down. */
+const HIDDEN_FRAME_MS = 100;
+/** Without a word from the app (up to 1.0.1) a window without focus counts as hidden after this time. */
+const UNSEEN_MS = 5 * 60_000;
 
 const VERTEX = 'attribute vec2 corner; void main() { gl_Position = vec4(corner, 0., 1.); }';
 const FRAGMENT = `
@@ -82,6 +86,9 @@ function createProgram(gl) {
   return gl.getProgramParameter(program, gl.LINK_STATUS) ? program : null;
 }
 
+let shown = true;
+globalThis.lunaDesktop?.onShown?.(value => { shown = value; });
+
 /** "#8b7bff" as linear light, so that colours mix like light does. */
 const toLight = hex => [1, 3, 5].map(at => (Number.parseInt(hex.slice(at, at + 2), 16) / 255) ** 2.2);
 
@@ -110,16 +117,11 @@ export function lightUp(wave) {
   canvas.addEventListener('webglcontextlost', () => { canvas.remove(); art.classList.remove('is-live'); }, { once: true });
 
   const still = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-  let last = 0, time = 4, power = 0, swell = 0, track = trackOf(box), clothes, wanted, colours, places, drawn;
-  const frame = now => {
-    if (!canvas.isConnected) return gl.getExtension('WEBGL_lose_context')?.loseContext();
-    window.requestAnimationFrame(frame);
-    if (now - last < (globalThis.lunaDesktop && !document.hasFocus() ? BACKGROUND_FRAME_MS : FRAME_MS)) return;
-    const seconds = Math.min(now - last, 200) / 1000;
-    last = now;
-    const share = still ? 1 : 1 - Math.exp(-seconds / .7);
-    const ease = (from, to) => from?.map((value, at) => value + (to[at] - value) * share) ?? to;
+  let called = 0, calls = 0, waited = 0, last = 0, seen = 0, looked = -LOOK_MS, step = 0;
+  let time = 4, power = 0, swell = 0, playing = 0, track = trackOf(box), clothes, wanted, colours, goal, places, density, size, drawn;
 
+  const look = () => {
+    playing = Number(wave.classList.contains('is-playing'));
     // The colours change with the chosen mood and with every track.
     if (clothes !== wave.dataset.mood + wave.style.cssText) {
       clothes = wave.dataset.mood + wave.style.cssText;
@@ -127,35 +129,63 @@ export function lightUp(wave) {
       wanted = ['--wave-a', '--wave-b', '--wave-c'].flatMap(name => toLight(style.getPropertyValue(name).trim()));
       wanted.push(Number(style.getPropertyValue('--wave-pace')) || 1);
     }
-    colours = ease(colours, wanted);
-    power += (wave.classList.contains('is-playing') - power) * share;
     // Every new track lets the light swell for a moment.
     if (trackOf(box) !== track) {
       track = trackOf(box);
       swell = still ? 0 : 1;
     }
-    swell -= swell * share;
-    if (!still) time += seconds * (.45 + .75 * power + 1.6 * swell) * colours[9];
-
     // The light sits behind the play button and glides after it when the page changes.
     const [{ width, height, left, top }, play, title, below] = [canvas, button, box, tools].map(element => element.getBoundingClientRect());
-    places = ease(places, [
+    goal = [
       play.left + play.width / 2 - left, play.top + play.height / 2 - top,
       (title.top + below.bottom) / 2 - top, Math.max(title.width, below.width) / 2 + 100, (below.bottom - title.top) / 2 + 55,
-    ]);
-    const density = Math.min(1, Math.sqrt(MAX_PIXELS / (width * height)));
-    const [x, y, wordsY, wordsWidth, wordsHeight] = places.map(value => value * density);
-    const size = [width, height].map(value => Math.max(1, Math.round(value * density)));
-    const next = JSON.stringify([time, power, colours, places, size]);
-    if (next === drawn) return;
-    drawn = next;
+      Math.min(400, Math.max(190, width * .4)),
+    ];
+    density = Math.min(1, Math.sqrt(MAX_PIXELS[step] / (width * height)));
+    size = [width, height].map(value => Math.max(1, Math.round(value * density)));
     if (canvas.width !== size[0] || canvas.height !== size[1]) {
       [canvas.width, canvas.height] = size;
       gl.viewport(0, 0, ...size);
     }
+  };
+
+  const frame = now => {
+    if (!canvas.isConnected) return gl.getExtension('WEBGL_lose_context')?.loseContext();
+    window.requestAnimationFrame(frame);
+    if (now - called < 200) {
+      calls++;
+      waited += now - called;
+    }
+    called = now;
+    if (calls === 60) {
+      if (!still && waited / calls > 22 && step < MAX_PIXELS.length - 1) step++;
+      calls = waited = 0;
+    }
+    if (!globalThis.lunaDesktop || document.hasFocus()) seen = now;
+    if (now - last < (shown && now - seen < UNSEEN_MS ? FRAME_MS : HIDDEN_FRAME_MS)) return;
+    // After a stall it goes on where it was instead of jumping.
+    const seconds = Math.min(now - last, 50) / 1000;
+    last = now;
+    if (now - looked >= LOOK_MS) {
+      looked = now;
+      look();
+    }
+    const share = still ? 1 : 1 - Math.exp(-seconds / .7);
+    const ease = (from, to) => from?.map((value, at) => value + (to[at] - value) * share) ?? to;
+    colours = ease(colours, wanted);
+    places = ease(places, goal);
+    power += (playing - power) * share;
+    swell -= swell * share;
+    if (still) {
+      const next = JSON.stringify([power, colours, places, size]);
+      if (next === drawn) return;
+      drawn = next;
+    } else time += seconds * (.45 + .75 * power + 1.6 * swell) * colours[9];
+
+    const [x, y, wordsY, wordsWidth, wordsHeight, unit] = places.map(value => value * density);
     gl.uniform2f(uniforms.middle, x, size[1] - y);
     gl.uniform4f(uniforms.words, x, size[1] - wordsY, wordsWidth, wordsHeight);
-    gl.uniform1f(uniforms.unit, Math.min(400, Math.max(190, width * .4)) * density);
+    gl.uniform1f(uniforms.unit, unit);
     gl.uniform1f(uniforms.time, time);
     gl.uniform1f(uniforms.power, power + .5 * swell);
     ['a', 'b', 'c'].forEach((name, at) => gl.uniform3fv(uniforms[name], colours.slice(at * 3, at * 3 + 3)));

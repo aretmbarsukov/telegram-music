@@ -5,6 +5,7 @@ import { YouTubePlayer } from './public/js/youtube-player.js';
 function fakeEnvironment() {
   const players = [];
   const intervals = new Set();
+  const timeouts = new Set();
   const doc = {
     nodes: new Map(),
     head: { append: () => {} },
@@ -20,6 +21,8 @@ function fakeEnvironment() {
     location: { origin: 'https://luna.test' },
     setInterval: fn => { const id = { fn }; intervals.add(id); return id; },
     clearInterval: id => intervals.delete(id),
+    setTimeout: (fn, ms) => { const id = { fn, ms }; timeouts.add(id); return id; },
+    clearTimeout: id => timeouts.delete(id),
     YT: {
       Player: function (element, options) {
         this.options = options;
@@ -35,7 +38,7 @@ function fakeEnvironment() {
       },
     },
   };
-  return { win, doc, players, intervals };
+  return { win, doc, players, intervals, timeouts };
 }
 
 test('loads tracks through the IFrame API and reports state and time', async () => {
@@ -82,4 +85,59 @@ test('controls, volume and destroy', async () => {
   player.destroy();
   assert.ok(yt.calls.some(([name]) => name === 'destroy'));
   assert.equal(doc.getElementById('yt-player'), null);
+});
+
+test('a phone that wants a tap on the video first is noticed, and the wait ends when it plays', async () => {
+  const { win, doc, players } = fakeEnvironment();
+  const player = new YouTubePlayer({ win, doc });
+  const blocked = [];
+  player.on('blocked', detail => blocked.push(detail.blocked));
+  await player.load('AAAA0000001');
+  const { events } = players[0].options;
+  events.onAutoplayBlocked({});
+  assert.deepEqual(blocked, [true]);
+  events.onAutoplayBlocked({});
+  events.onStateChange({ data: 1 });
+  events.onStateChange({ data: 1 });
+  assert.deepEqual(blocked, [true, false], 'told once');
+  events.onAutoplayBlocked({});
+  player.pause();
+  assert.deepEqual(blocked, [true, false, true, false], 'nobody waits for a tap any more');
+});
+
+test('a video that never begins counts as blocked, a slow one does not', async () => {
+  const { win, doc, players, timeouts } = fakeEnvironment();
+  const player = new YouTubePlayer({ win, doc });
+  const blocked = [];
+  player.on('blocked', detail => blocked.push(detail.blocked));
+  await player.load('AAAA0000001');
+  const { events } = players[0].options;
+  events.onStateChange({ data: -1 });
+  assert.equal(timeouts.size, 1);
+  events.onStateChange({ data: 3 });
+  assert.equal(timeouts.size, 0, 'it loads');
+  await player.load('AAAA0000002');
+  events.onStateChange({ data: -1 });
+  const [wait] = timeouts;
+  assert.ok(wait.ms >= 5000);
+  wait.fn();
+  assert.deepEqual(blocked, [true]);
+  await player.load('AAAA0000003', { autoplay: false });
+  assert.deepEqual([blocked, timeouts.size], [[true, false], 0]);
+});
+
+test('the wait begins with the load, also after a track that ended, and an error ends it', async () => {
+  const { win, doc, players, timeouts } = fakeEnvironment();
+  const player = new YouTubePlayer({ win, doc });
+  const blocked = [];
+  player.on('blocked', detail => blocked.push(detail.blocked));
+  await player.load('AAAA0000001');
+  const { events } = players[0].options;
+  events.onStateChange({ data: 0 });
+  assert.equal(timeouts.size, 0);
+  await player.load('AAAA0000002');
+  assert.equal(timeouts.size, 1);
+  events.onError({ data: 150 });
+  assert.equal(timeouts.size, 0);
+  assert.deepEqual(blocked, []);
 });

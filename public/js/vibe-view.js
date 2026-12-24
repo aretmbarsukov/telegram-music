@@ -23,20 +23,27 @@ export function cleanVibeSettings(saved) {
 export function renderVibe({ tr }) {
   const groups = Object.entries(VIBE_OPTIONS).map(([group, options]) => `<fieldset class="wave-group"><legend>${esc(tr(`vibe_${group}`))}</legend>${options.map(option =>
     `<button type="button" class="chip" data-action="vibe-option" data-group="${group}" data-option="${option}" aria-pressed="false">${esc(tr(`vibe_${group}_${option}`))}</button>`).join('')}</fieldset>`).join('');
+  // On a phone both panels open as sheets, with this on top.
+  const head = (title, action) => `<div class="panel-head only-phone"><h2>${esc(title)}</h2><button type="button" class="icon-button" data-action="${action}" aria-label="${esc(tr('close'))}">${icon('close')}</button></div>`;
   return `<section class="wave" id="wave">
     <div class="wave-art" aria-hidden="true"><i></i><i></i><i></i></div>
     <div class="wave-body">
       <h1>${esc(tr('vibe'))}</h1>
-      <button type="button" class="wave-play" id="wave-play" data-action="play-vibe">${PLAY_PAUSE}</button>
+      <div class="wave-stage">
+        <button type="button" class="wave-side dislike" id="wave-dislike" data-action="dislike-current" aria-label="${esc(tr('dislike'))}" title="${esc(tr('dislike'))}">${icon('dislike')}</button>
+        <button type="button" class="wave-play" id="wave-play" data-action="play-vibe">${PLAY_PAUSE}</button>
+        <button type="button" class="wave-side heart" id="wave-heart" data-action="favorite-current">${icon('heart')}</button>
+      </div>
       <div class="wave-track" id="wave-track"></div>
       <p class="wave-notice" id="wave-notice" role="status"></p>
       <div class="wave-tools">
-        <button type="button" class="button ghost" id="wave-artists-open" data-action="vibe-artists" aria-controls="wave-artists"></button>
-        <button type="button" class="button ghost" id="wave-tune" data-action="vibe-tune" aria-controls="wave-settings"></button>
-        <button type="button" class="button ghost" id="wave-reset" data-action="vibe-reset">${esc(tr('vibeReset'))}</button>
+        <button type="button" class="wave-tool" id="wave-artists-open" data-action="vibe-artists" aria-controls="wave-artists">${icon('artists')}<span>${esc(tr('vibeArtists'))}</span></button>
+        <button type="button" class="wave-tool" id="wave-tune" data-action="vibe-tune" aria-controls="wave-settings">${icon('tune')}<span></span></button>
+        <button type="button" class="wave-tool" id="wave-reset" data-action="vibe-reset" aria-label="${esc(tr('vibeReset'))}">${icon('close')}<span>${esc(tr('vibeReset'))}</span></button>
       </div>
-      <div class="wave-settings" id="wave-settings">${groups}</div>
+      <div class="wave-settings" id="wave-settings">${head(tr('vibeSettings'), 'vibe-tune')}${groups}</div>
       <div class="wave-settings wave-artists" id="wave-artists" hidden>
+        ${head(tr('vibeArtists'), 'vibe-artists')}
         <div class="wave-artists-head"><h2>${esc(tr('vibeArtistsTitle'))}</h2><p>${esc(tr('vibeArtistsCopy'))}</p></div>
         <div id="wave-artist-list"></div>
         <form class="search-form" id="wave-artist-form"><input id="wave-artist-input" maxlength="60" autocomplete="off" placeholder="${esc(tr('vibeArtistsOther'))}" aria-label="${esc(tr('vibeArtistsOther'))}"><button type="submit" class="button">${esc(tr('vibeArtistsAdd'))}</button></form>
@@ -54,9 +61,7 @@ export function vibeSummary({ settings, start }, tr) {
 
 /** The choice of artists. `artists`: { groups, chosen (a Set of names), max }, or null until it is loaded. */
 function updateArtists(find, { artists, picking }, tr) {
-  const open = find('#wave-artists-open');
-  open.textContent = tr('vibeArtists');
-  open.setAttribute('aria-expanded', String(picking));
+  find('#wave-artists-open').setAttribute('aria-expanded', String(picking));
   find('#wave-artists').hidden = !picking || !artists;
   if (!artists) return;
   const offered = new Set(artists.groups.flatMap(group => group.names));
@@ -92,24 +97,28 @@ export function updateVibe(root, { vibe, track, trackArt, look, favorite, active
   play.classList.toggle('is-on', active && playing);
   play.setAttribute('aria-label', tr(active && playing ? 'pause' : 'vibePlay'));
 
+  const heart = find('#wave-heart');
+  const like = tr(favorite ? 'removeFavorite' : 'addFavorite');
+  wave.classList.toggle('has-track', Boolean(active && track));
+  heart.classList.toggle('is-active', Boolean(favorite));
+  heart.setAttribute('aria-pressed', String(Boolean(favorite)));
+  heart.setAttribute('aria-label', like);
+  heart.title = like;
+
   const box = find('#wave-track');
-  const key = active && track ? `${track.id}:${favorite}:${tr('dislike')}` : '';
+  const key = active && track ? track.id : '';
   if (box.dataset.key !== key) {
     box.dataset.key = key;
-    const heart = tr(favorite ? 'removeFavorite' : 'addFavorite');
-    box.innerHTML = key ? `${trackArt}
-      <span class="title-text"><b title="${esc(track.title)}">${esc(track.title)}</b><small>${esc(track.channel || 'YouTube')}</small>${vibe.reasons[track.id] ? `<small class="reason">${esc(vibe.reasons[track.id])}</small>` : ''}</span>
-      <span class="wave-buttons">
-        <button type="button" class="icon-button big dislike" data-action="dislike-current" aria-label="${esc(tr('dislike'))}" title="${esc(tr('dislike'))}">${icon('dislike')}</button>
-        <button type="button" class="icon-button big heart${favorite ? ' is-active' : ''}" data-action="favorite-current" aria-pressed="${favorite}" aria-label="${esc(heart)}" title="${esc(heart)}">${icon('heart')}</button>
-        <button type="button" class="icon-button big" data-action="next" aria-label="${esc(tr('next'))}" title="${esc(tr('next'))}">${icon('next')}</button>
-      </span>` : `<p>${esc(tr('vibeCopy'))}</p>`;
+    const reason = vibe.reasons[track?.id];
+    box.innerHTML = key ? `<span class="wave-fill" aria-hidden="true"><i class="play-slide"></i></span>${reason ? `<span class="wave-reason">${icon('spark')}<span>${esc(reason)}</span></span>` : ''}${trackArt}
+      <span class="title-text"><b title="${esc(track.title)}">${esc(track.title)}</b><small>${esc(track.channel || 'YouTube')}</small></span>
+      <button type="button" class="wave-next" data-action="next" aria-label="${esc(tr('next'))}" title="${esc(tr('next'))}">${icon('next')}</button>` : `<p>${esc(tr('vibeCopy'))}</p>`;
   }
 
   const summary = vibeSummary(vibe, tr);
   find('#wave-notice').textContent = vibe.notice;
   const tune = find('#wave-tune');
-  tune.textContent = `⚙ ${summary || tr('vibeSettings')}`;
+  tune.querySelector('span').textContent = summary || tr('vibeSettings');
   tune.setAttribute('aria-expanded', String(vibe.tuning));
   find('#wave-reset').hidden = !summary;
   find('#wave-settings').hidden = !vibe.tuning;

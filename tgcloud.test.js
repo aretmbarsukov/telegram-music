@@ -469,6 +469,8 @@ test('skipping a saved song does not count against it, and Telegram tells a new 
   assert.deepEqual([searchLanguage(chosen), fallbackTiers(chosen)[0]], ['ru', [popularSeed({ channelId: 'UCmacan' }, 0.8)]]);
   const searches = language => fallbackTiers(chosen, language).flat().filter(seed => seed.kind === 'curated').map(seed => seed.query);
   assert.deepEqual([searches()[0], searches('uk')[0], searches('foreign')[0]], ['русские песни', 'українські пісні', 'pop hits'], 'broad searches in the language that was asked for');
+  const artistsAsked = language => fallbackTiers(chosen, language).flat().filter(seed => /^(popular|artist):/.test(seed.sourceKey)).length;
+  assert.deepEqual([artistsAsked(), artistsAsked('ru'), artistsAsked('uk')], [1, 1, 0], 'artists who sing in another language are not looked up for it');
   // The channel of an offered artist is known without a loved song on it.
   assert.equal(channelOf([{ ...loved, title: 'MORGENSHTERN - Дуло', channel: 'MORGENSHTERN - Topic' }], 'morgenshtern'), 'UCWnqnojAgMdN0fQpr_xByJw');
 });
@@ -510,6 +512,8 @@ test('titles tell the artists, the song and the language', async () => {
   assert.deepEqual(artistKeys({ title: 'Птичка', channel: 'HammAli & Navai - Topic' }), ['hammali', 'navai']);
   assert.deepEqual(artistKeys({ title: 'Падаю', channel: 'Release - Topic' }), []);
   assert.deepEqual(artistKeys({ title: 'Кино - Пачка сигарет', channel: 'Various Artists - Topic' }), ['kino']);
+  assert.deepEqual(artistKeys({ title: 'Матранг, Элвин Грей- Пошёл налево' }), artistKeys({ title: 'Матранг, Элвин Грей - Пошёл налево' }), 'a dash without its space');
+  assert.deepEqual(artistKeys({ title: 'Hip-hop session', channel: 'Jam FM' }), ['jam fm']);
   assert.deepEqual(['Осень (Remix)', 'Song (slowed + reverb)', 'Alive'].map(versionOf), ['remix', 'edit', null]);
   assert.deepEqual(['Song (Karaoke)', '3 часа музыки', 'Echo Sax End [Looped]', 'Playlist', 'Самые популярные русские песни 2016 года', 'Андеграунд бит, Минус для рэпа', '[FREE] Лирический рэп минус'].map(isSong), [false, false, false, false, false, false, false]);
   assert.ok(isSong('плейлист твоего старшего брата') && isSong('Часы'));
