@@ -118,6 +118,9 @@ export const songKey = memo(track => {
   return `${artist}|${words.join(' ') || nameKey(track.title ?? '')}`;
 }, byTitle);
 
+/** The name of the song alone, to find it in a list of the known ones of an artist. */
+export const songName = track => songWords(track).join(' ');
+
 /** The lengths of two uploads of one recording differ by no more than this, in seconds. */
 const SAME_LENGTH = 2;
 
@@ -154,7 +157,7 @@ const VERSIONS = {
 export const versionOf = memo(title => Object.keys(VERSIONS).find(kind => VERSIONS[kind].test(title ?? '')) ?? null);
 
 /** What nobody expects in a stream of songs. */
-const NOT_A_SONG = /(?<!\p{L})(?:karaoke|432\s*hz|караоке|минусовка|мінусовка|8d|(?:type|trap|free)\s*beats?|(?:минус|мінус|бит|біт)\s+для|(?:рэп|реп)\s+(?:минус|мінус|бит|біт)|loop(?:ed)?|\d+\s*(?:hours?|часа?|часов|годин[аи]?)|non-?stop|megamix|mixtape|playlist|сборник|збірка|teaser|trailer|тизер|трейлер|snippet|сниппет|сніпет|сериал|серіал|tutorial|behind the scenes|how to play|(?:best|top|greatest) (?:songs|hits)|greatest hits|(?:лучши[ех]|популярны[ех]|найкращі|кращі|популярні)\s+(?:\p{L}+\s+){0,2}(?:пес[её]?н|пісн|хит|хіт)\p{L}*|(?:топ|top)[\s-]*\d+|мотивация|мотивація|в стиле|у стилі)(?!\p{L})/iu;
+const NOT_A_SONG = /(?<!\p{L})(?:karaoke|432\s*hz|караоке|минусовка|мінусовка|8d|(?:type|trap|free)\s*beats?|(?:минус|мінус|бит|біт)\s+для|(?:рэп|реп)\s+(?:минус|мінус|бит|біт)|loop(?:ed)?|\d+\s*(?:hours?|часа?|часов|годин[аи]?)|non-?stop|megamix|mixtape|playlist|сборник|збірка|teaser|trailer|тизер|трейлер|snippet|сниппет|сніпет|сериал|серіал|tutorial|behind the scenes|how to play|(?:best|top|greatest) (?:songs|hits)|greatest hits|(?:лучши[ех]|популярны[ех]|найкращі|кращі|популярні)\s+(?:\p{L}+\s+){0,2}(?:пес[её]?н|пісн|хит|хіт)\p{L}*|(?:топ|top)[\s-]*\d+|мотивация|мотивація|в стиле|у стилі|дет(?:ские|ская)\s+песн\p{L}*|дитяч[іа]\s+пісн\p{L}*|для\s+(?:детей|малышей|дітей|малюків|малят)|nursery rhymes?|kids songs?|(?:white noise|белый шум|білий шум)\s+(?:for|для))(?!\p{L})/iu;
 export const isSong = memo(title => !NOT_A_SONG.test(title ?? ''));
 
 const HOLIDAY = /christmas|\bxmas\b|jingle bells?|\bsanta (?:claus|baby|tell me)|let it snow|sleigh ride|carol of the bells|happy new year|feliz navidad|нов(?:ый|ым) год|новогодн|рождеств|дед мороз|снегурочк|[её]лочк|нов(?:ий|им) р(?:ік|оком)|новорічн|різдв|дід мороз|ялинк|колядк|щедрик|щедрівк/iu;

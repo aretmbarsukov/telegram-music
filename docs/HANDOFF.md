@@ -1,5 +1,15 @@
 # Handoff — 2026-12-22
 
+## Moods and activities know the songs — 2026-12-24 (not checked on the real library yet)
+
+- YouTube has no word for the mood of a song, and its search for one brings whatever has the word in its title. So `tgcloud/lib/song-moods.js` holds about 1100 well-known songs of 230 artists, labelled by hand on two scales: calm or energetic, sad or happy. `moods.js` reads it. Every upload of a song gets its label; a slowed version counts as calmer, a remix as livelier. For the other songs the labelled ones of the same artist speak, and those in the same lists of similar tracks (`near` of the taste map).
+- With a mood or an activity the stream is now the usual one, but only with songs that fit: new songs of loved artists, about every 7th the listener's own. When fewer than 12 artists could play, the popular songs of the offered artists in the listener's language come in (2 quota units each, only those known to fit), and only then the searches of before (100 units each). What only a search found plays when nothing better is there, and what is known to be the opposite never does, not even when the wish gets wider.
+- "Sad" alone leaves out angry songs; together with "workout" it means just those.
+- Children's songs and white noise are no songs for the stream (`NOT_A_SONG`).
+- To check a change on the real library without a deploy: `npx tgcloud run tasks/tryVibe "{ settings: { mood: 'calm' }, count: 20 }"` runs the local code and returns the reason, title and channel of what would play for the listener with the most plays. It records no plays.
+- Of 189 songs the owner really played, 25 % have a label and 30 % more get a mood from their artist alone. Moods are not used without a wish: in 218 first plays a song in the mood of the last liked one was not liked more often than another.
+- A new well-known song needs one entry in `song-moods.js`; a test checks its form.
+
 ## A layout for phones, and the playing track of My Vibe — 2026-12-24
 
 - Owner requests on the evening of 23 December: another look for the block under the pause, a smoother background, a time line that moves smoothly, and every phone version usable "with all problems in mind". The last one ends the rule "computers only" of 12 December; the background tricks removed then stay removed, and `player-ui.test.js` still forbids them.
@@ -22,7 +32,6 @@
 - The settings: "unfamiliar" leaves out every loved artist, and the broad searches follow the chosen language.
 - The player takes any answer that is still useful (`public/js/turns.js`). With quick skips the answers used to be thrown away, because a newer request had already begun, and the old queue played on.
 - Checked four times on the owner's real library without a deploy: of the first 100 tracks 77 to 84 were new songs of loved artists, 11 to 13 the listener's own, 5 to 10 of strangers; no copies, no foreign strangers; a request took about 170 ms, as before. In "unfamiliar" no loved artist came, but only about the first seven of twenty fitted well, and a chosen language other than the usual one was hardly checked. In the made-up world with 96 listeners it is better than the live version by 0.13 ± 0.04 (value 0.78 against 0.67). Both say nothing certain about real people: watch the share of skips.
-- Known leftovers: "calm", "sleep" and "workout" still bring odd finds (a lullaby for children, a training video), because YouTube knows no moods.
 
 ## Colours of the track and a new player bar — 2026-12-23
 

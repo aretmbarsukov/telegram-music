@@ -517,6 +517,8 @@ test('titles tell the artists, the song and the language', async () => {
   assert.deepEqual(['Осень (Remix)', 'Song (slowed + reverb)', 'Alive'].map(versionOf), ['remix', 'edit', null]);
   assert.deepEqual(['Song (Karaoke)', '3 часа музыки', 'Echo Sax End [Looped]', 'Playlist', 'Самые популярные русские песни 2016 года', 'Андеграунд бит, Минус для рэпа', '[FREE] Лирический рэп минус'].map(isSong), [false, false, false, false, false, false, false]);
   assert.ok(isSong('плейлист твоего старшего брата') && isSong('Часы'));
+  assert.deepEqual(['Детские песни - Колобок', 'Казкова колискова | Дитячі пісні', 'Колыбельные для малышей', 'Nursery Rhymes', 'Белый шум для сна'].map(isSong), [false, false, false, false, false]);
+  assert.ok(isSong('Rauf & Faik - Колыбельная') && isSong('Детство') && isSong('Белый шум'));
   assert.deepEqual(['Їхній голос', 'Ты и дождь', 'Осень', 'Ұнайды', 'Տարիներ', 'Dernière Danse'].map(title => scriptOf({ title })), ['uk', 'ru', 'cyrillic', 'other', 'other', 'latin']);
 });
 
@@ -820,6 +822,131 @@ test('a stranger that is no match at all waits even when the loved artists have 
   const strangers = (score, views) => Array.from({ length: 20 }, (_, index) => ({ ...makeCandidate(`Чужий ${index} - Пісня`, 0, { views }), score }));
   const count = async (...song) => (await stream({ map: [...known, ...strangers(...song)], tasteTracks: loved, count: 10, own: { every: 99, since: 0 } })).filter(entry => entry.kind === 'stranger').length;
   assert.deepEqual([await count(0.05, 2e5), await count(0.6, 2e6)], [0, 2]);
+});
+
+test('the mood of a well-known song is known for every upload of it', async () => {
+  const { moodReader } = await import('./tgcloud/lib/moods.js');
+  const moodOf = moodReader([], new Map());
+  const uploads = [['Океан Ельзи - Обійми (official video)', 'Okean Elzy'], ['Обійми', 'Океан Ельзи - Topic'], ['Хтось, Океан Ельзи – Обійми [lyrics]', 'Хтось']];
+  for (const [title, channel] of uploads) assert.deepEqual(moodOf({ title, channel }), { drive: -1, joy: -1 }, title);
+  assert.equal(moodOf({ title: 'Невідомий - Обійми', channel: 'Невідомий' }), null, 'another song of the same name');
+  const drives = version => moodOf({ title: `Кино - Группа крови${version}` }).drive;
+  assert.ok(drives(' (slowed + reverb)') < -0.4 && drives(' (ｓｌｏｗｅｄ)') < -0.4 && Math.abs(drives('')) < 0.1 && drives(' (sped up)') > 0.4);
+});
+
+test('every line of the known moods can be read, and no song has two moods', async () => {
+  const { SONGS } = await import('./tgcloud/lib/song-moods.js');
+  const { nameKey, songName, splitNames } = await import('./tgcloud/lib/songs.js');
+  const moods = new Map();
+  for (const [names, line] of Object.entries(SONGS)) {
+    for (const group of line.split(' / ')) {
+      const [, signs, titles] = /^([-0+]{2}) (.+)$/.exec(group) ?? assert.fail(`${names}: ${group}`);
+      for (const title of titles.split('; ')) {
+        assert.ok(title === title.trim() && !title.includes(';'), `${names}: ${title}`);
+        const name = songName({ title: `${names} - ${title}` });
+        assert.ok(name, `${names}: ${title} has no name left`);
+        for (const artist of splitNames(names).map(nameKey)) {
+          assert.equal(moods.get(`${artist}|${name}`) ?? signs, signs, `${names}: ${title}`);
+          moods.set(`${artist}|${name}`, signs);
+        }
+      }
+    }
+  }
+  assert.ok(moods.size > 1000, String(moods.size));
+});
+
+test('a song nobody labelled takes the mood of its artist and of its neighbours, when they have one', async () => {
+  const { FITS, moodFit, moodReader } = await import('./tgcloud/lib/moods.js');
+  // `near`: the loved tracks whose lists of similar tracks a song is in.
+  const known = {
+    лагідні: ['Океан Ельзи - Обійми', 'Скрябін - Мам', 'Один в каное - Човен', 'Adele - Hello'],
+    гучні: ['MORGENSHTERN - Cadillac', 'Грибы - Тает лёд', 'Metallica - Fuel', 'Zivert - Life'],
+  };
+  const tracks = Object.values(known).flat().map(title => ({ videoId: title, title }));
+  const near = new Map(Object.entries(known).flatMap(([kind, titles]) => titles.map(title => [title, [1, 2, 3].map(number => [`${kind}${number}`, 0.9])])));
+  const places = kind => [1, 2, 3].map(number => [`${kind}${number}`, 0.8]);
+  near.set('тиха', places('лагідні')).set('гучна', places('гучні')).set('різна', [...places('лагідні'), ...places('гучні')]).set('окрема', [['ніхто', 0.9]]);
+  const moodOf = moodReader(tracks, near);
+  const fit = (track, mood) => moodFit(moodOf(track), { mood });
+  const song = videoId => ({ videoId, title: `Невідомий - ${videoId}` });
+  assert.ok(fit(song('тиха'), 'calm') >= FITS && fit(song('гучна'), 'energetic') >= FITS, [fit(song('тиха'), 'calm'), fit(song('гучна'), 'energetic')].join());
+  assert.ok(Math.abs(fit(song('різна'), 'calm')) < 0.2);
+  assert.equal(fit(song('окрема'), 'calm'), null, 'nothing is known about it');
+  assert.ok(fit({ videoId: 'x', title: 'MORGENSHTERN - Ще одна' }, 'energetic') >= FITS && fit({ videoId: 'y', title: 'HammAli & Navai - Ще одна' }, 'sad') >= FITS);
+  assert.ok(Math.abs(fit({ videoId: 'z', title: 'MACAN - Ще одна' }, 'calm')) < 0.2, 'an artist of many moods');
+});
+
+test('an activity asks for a mood, and both together have to fit', async () => {
+  const { moodFit } = await import('./tgcloud/lib/moods.js');
+  const songs = { party: { drive: 0.8, joy: 0.7 }, lullaby: { drive: -0.9, joy: 0 }, ballad: { drive: -0.6, joy: -0.8 }, anger: { drive: 0.9, joy: -0.8 } };
+  const fitting = wish => Object.keys(songs).filter(name => moodFit(songs[name], wish) > 0.5);
+  assert.deepEqual(fitting({ activity: 'workout' }), ['party', 'anger']);
+  assert.deepEqual(fitting({ activity: 'sleep' }), ['lullaby', 'ballad']);
+  assert.deepEqual(fitting({ activity: 'work', mood: 'sad' }), ['ballad']);
+  assert.deepEqual(fitting({ mood: 'sad' }), ['ballad'], 'an angry song is not a sad one');
+  assert.deepEqual(fitting({ activity: 'workout', mood: 'sad' }), ['anger'], 'unless it has to drive');
+  assert.deepEqual(fitting({ activity: 'sleep', mood: 'energetic' }), ['party', 'anger'], 'the mood wins');
+  assert.equal(moodFit(null, { mood: 'calm' }), null);
+});
+
+test('a mood plays the songs of the listener and of loved artists that have it, and nothing known to be the opposite', async () => {
+  const { buildPool } = await import('./tgcloud/lib/wave.js');
+  const { buildPreferenceProfile } = await import('./tgcloud/lib/recommendations.js');
+  const fitOf = ({ title }) => ({ Тиха: 1, Гучна: -1, Рівна: 0 })[title.split(' - ')[1].split(' ')[0]] ?? null;
+  const tasteTracks = ['Любий - Тиха моя', 'Любий - Гучна моя', 'Любий - Якась моя'].map(title => makeTrack(title, { liked: true }));
+  const map = ['Любий - Тиха', 'Любий - Гучна', 'Любий - Якась', 'Чужий - Тиха сама'].map(title => ({ ...makeCandidate(title), score: 0.5 }));
+  const seeds = [{ sourceKey: 'mood:x', kind: 'topic', weight: 1 }, { sourceKey: 'popular:x', kind: 'popular', weight: 0.8 }];
+  const candidates = [['mood:x', 'Гурт - Знайдена'], ['mood:x', 'Гурт - Рівна'], ['mood:x', 'Гурт - Гучна'], ['popular:x', 'Зірка - Тиха'], ['popular:x', 'Зірка - Якась'], ['popular:x', 'Зірка - Гучна']]
+    .map(([sourceKey, title]) => ({ ...makeCandidate(title), sourceKey }));
+  const titles = (settings, strict = true) => buildPool({ candidates, seeds, tasteTracks, map, fitOf, profile: buildPreferenceProfile(tasteTracks), history: [], session: [], settings, strict, random: () => 0.5 }).map(entry => entry.track.title);
+  const calm = titles({ mood: 'calm' });
+  assert.deepEqual(calm.slice(0, 4).sort(), ['Любий - Тиха', 'Любий - Тиха моя', 'Чужий - Тиха сама', 'Зірка - Тиха'].sort());
+  assert.deepEqual(calm.slice(4), ['Гурт - Знайдена', 'Гурт - Рівна'], 'what the search found may still fill in');
+  assert.deepEqual(titles({ mood: 'calm', character: 'favorite' }), ['Любий - Тиха моя', 'Любий - Якась моя']);
+  const wider = titles({}, false);
+  assert.ok(wider.includes('Любий - Якась') && !wider.some(title => title.includes('Гучна')), 'when nothing fits any more, everything but the opposite may come');
+});
+
+test('a mood starts with well-known songs that have it, in the language of the listener, for the price of lookups', async () => {
+  const { channelByArtist } = await import('./tgcloud/lib/artists.js');
+  const { nameKey } = await import('./tgcloud/lib/songs.js');
+  // The made-up YouTube finds a channel by its title.
+  const add = (artist, titles) => titles.map((title, index) => youtube.addSong(`${nameKey(artist).slice(0, 8).padEnd(10, '_').replace(/ /g, '-')}${index}`, `${artist} - ${title}`, channelByArtist.get(nameKey(artist)).slice(2), 5e7));
+  add('Океан Ельзи', ['Веселі, брате, часи настали', 'Обійми', 'Невідома']);
+  add('Скрябін', ['Маршрутка', 'Мам']);
+  add('Артем Пивоваров', ['Дежавю', 'Моя ніч']);
+  add('KALUSH', ['Калуські вечорниці', 'Додому']);
+  const page = await call('getMyVibe', { limit: 8, settings: { mood: 'sad' } });
+  const titles = page.tracks.map(track => track.title);
+  assert.deepEqual(titles.slice(0, 4).sort(), ['KALUSH - Додому', 'Артем Пивоваров - Моя ніч', 'Океан Ельзи - Обійми', 'Скрябін - Мам'], titles.join('; '));
+  assert.ok(!titles.some(title => /часи настали|Маршрутка|Дежавю|вечорниці/.test(title)), titles.join('; '));
+  assert.deepEqual([...new Set(page.tracks.slice(0, 4).map(track => track.reason))], ['Під твої налаштування']);
+});
+
+test('a mood needs no search once the taste map has enough songs with it', async () => {
+  const known = ['Обійми', 'Мам', 'Журавлі'];
+  const artists = ['Океан Ельзи', 'Скрябін', 'THE HARDKISS'];
+  const songs = ['Coldplay - Fix You', 'Adele - Hello', 'Radiohead - Creep', 'Passenger - Let Her Go', 'Hurts - Stay', 'Akon - Lonely', 'Баста - Осень', 'Сплин - Романс', 'Кино - Кукушка', 'Мот - Парусник', 'Kamazz - Принцесса',
+    ...known.map((title, index) => `${artists[index]} - ${title}`)];
+  const ids = songs.map((title, index) => youtube.addSong(`sadsong00${String(index).padStart(2, '0')}`, title, title.split(' - ')[0], 5e7));
+  await love('song0100000');
+  youtube.similar = () => ids;
+  await call('getMyVibe');
+  for (let round = 0; round < local.queue.length; round++) await task('buildTaste', local.queue[round].input);
+  youtube.calls.length = 0;
+  const page = await call('getMyVibe', { limit: 8, settings: { mood: 'sad' } });
+  assert.ok(page.tracks.every(track => ids.includes(track.videoId)), page.tracks.map(track => track.title).join('; '));
+  assert.ok(!youtube.calls.includes('search'), youtube.calls.join());
+});
+
+test('the check of My Vibe tells what would play and records nothing', async () => {
+  await love('song0100000');
+  await play('song0100000', 1);
+  const plays = async () => (await db.select().from(schema.playbackHistory).all()).length;
+  const before = await plays();
+  const lines = (await task('tryVibe', { settings: { mood: 'calm' }, count: 10 })).split('\n').filter(line => !line.startsWith('!'));
+  assert.ok(lines.length === 10 && new Set(lines).size === 10 && lines.every(line => line.split(' | ').length >= 3), lines.join('; '));
+  assert.equal(await plays(), before);
 });
 
 test('a copy of a saved song under another name is not new', async () => {

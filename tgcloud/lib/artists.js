@@ -70,6 +70,9 @@ const known = new Map(Object.entries(OFFERED).flatMap(([language, artists]) =>
 export const channelByArtist = new Map([...Object.values(OFFERED)].flat().flatMap(([name, channelId]) =>
   (channelId ? splitNames(name).map(part => [nameKey(part), channelId]) : [])));
 
+/** The channels of the offered artists who mostly sing in `language`. */
+export const channelsIn = language => (OFFERED[language] ?? OFFERED.en).flatMap(([, channelId]) => channelId ?? []);
+
 /** The offer, the listener's own language first. */
 export function offeredArtists(language) {
   const first = OFFERED[language] ? language : 'en';

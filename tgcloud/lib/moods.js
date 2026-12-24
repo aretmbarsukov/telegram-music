@@ -1,0 +1,103 @@
+import { SONGS } from './song-moods.js';
+import { artistKeys, nameKey, songName, splitNames } from './songs.js';
+
+/**
+ * The mood of a song on two scales from -1 to 1: `drive` from calm to energetic
+ * and `joy` from sad to happy. YouTube does not tell it. A list written by hand
+ * has the well-known songs; for the others the known songs of the same artist
+ * and those in the same lists of similar tracks speak. Pure.
+ */
+
+const SCALE_OF = { energetic: { drive: 1 }, calm: { drive: -1 }, happy: { joy: 1 }, sad: { joy: -1 } };
+
+/** The mood an activity asks for, because few titles or tags name an activity. */
+export const MOOD_OF = { wake: 'happy', road: 'energetic', work: 'calm', workout: 'energetic', sleep: 'calm' };
+
+/** A song with this fit (see moodFit) has the mood. */
+export const FITS = 0.4;
+
+/** So much speaks for no mood at all before anything is known: of an artist, of a list of similar tracks, of a song. */
+const DOUBT = { artist: 2, list: 1, song: 0.5 };
+/** What a neighbour says next to what the artist says. */
+const HEARSAY = 0.5;
+
+const SLOWED = /slowed|reverb|acoustic|акуст|(?<!\p{L})piano(?!\p{L})|lo-?fi/iu;
+const DRIVEN = /sped[\s-]*up|speed[\s-]*up|nightcore|bass\s*boost|phonk|hardstyle|remix|ремикс|ремікс|mash-?up|мэшап|мешап/iu;
+const VERSION_SHIFT = 0.6;
+
+/** The average of `[weight, { drive, joy }]`, drawn towards zero by `doubt`. */
+function average(parts, doubt) {
+  const all = parts.reduce((sum, [weight]) => sum + weight, doubt);
+  const on = scale => parts.reduce((sum, [weight, mood]) => sum + weight * mood[scale], 0) / all;
+  return { drive: on('drive'), joy: on('joy') };
+}
+
+const SIGNS = { '-': -1, 0: 0, '+': 1 };
+
+/** The songs of a line of the list with their moods, and the mood they have on average. */
+function readLine(line) {
+  const songs = new Map(line.split(' / ').flatMap(group => {
+    const mood = { drive: SIGNS[group[0]], joy: SIGNS[group[1]] };
+    return group.slice(3).split('; ').map(title => [songName({ title: `Artist - ${title}` }), mood]);
+  }));
+  return { songs, mood: average([...songs.values()].map(mood => [1, mood]), DOUBT.artist) };
+}
+
+let lines;
+const artists = new Map();
+
+/** What the list has of an artist, or null. A line is read when the first track of its artist comes. */
+function knownOf(artist) {
+  lines ??= new Map(Object.entries(SONGS).flatMap(([names, line]) => splitNames(names).map(name => [nameKey(name), line])));
+  if (!artists.has(artist)) artists.set(artist, lines.has(artist) ? readLine(lines.get(artist)) : null);
+  return artists.get(artist);
+}
+
+function knownMood(track) {
+  for (const artist of artistKeys(track)) {
+    const mood = knownOf(artist)?.songs.get(songName(track));
+    if (mood) return mood;
+  }
+  return null;
+}
+
+/** A slowed version is calmer than the song, a remix livelier. */
+function ofVersion(mood, title) {
+  const plain = title.normalize('NFKC');
+  const shift = DRIVEN.test(plain) ? VERSION_SHIFT : SLOWED.test(plain) ? -VERSION_SHIFT : 0;
+  if (!shift) return mood;
+  return { drive: Math.min(1, Math.max(-1, (mood?.drive ?? 0) + shift)), joy: mood?.joy ?? 0 };
+}
+
+/**
+ * Returns a function that tells the mood of a track, or null when nothing is
+ * known about it.
+ * tracks: whatever may be in the lists of `near`; near: see describeTrack in lib/listening.js
+ */
+export function moodReader(tracks, near) {
+  const heard = new Map();
+  for (const track of new Map([...tracks].map(track => [track.videoId, track])).values()) {
+    const mood = near.has(track.videoId) ? knownMood(track) : null;
+    if (mood) for (const [list, weight] of near.get(track.videoId)) heard.set(list, [...heard.get(list) ?? [], [weight, mood]]);
+  }
+  const ofLists = new Map([...heard].map(([list, parts]) => [list, average(parts, DOUBT.list)]));
+  const guess = track => {
+    const artist = knownOf(artistKeys(track)[0]);
+    const parts = [
+      ...(artist ? [[1, artist.mood]] : []),
+      ...(near.get(track.videoId) ?? []).filter(([list]) => ofLists.has(list)).map(([list, weight]) => [HEARSAY * weight, ofLists.get(list)]),
+    ];
+    return parts.length ? average(parts, DOUBT.song) : null;
+  };
+  return track => ofVersion(knownMood(track) ?? guess(track), track.title ?? '');
+}
+
+/** How well a mood fits the wish, from -1 to 1, or null when it is not known. Mood and activity both have to fit, unless they contradict each other: then the mood counts. */
+export function moodFit(song, { mood = null, activity = null }) {
+  if (!song) return null;
+  const wished = { ...SCALE_OF[MOOD_OF[activity]], ...SCALE_OF[mood] };
+  const fits = Object.entries(wished).map(([scale, way]) => way * song[scale]);
+  // An angry song is not what "sad" means.
+  if (wished.joy === -1 && !wished.drive) fits.push(1 - song.drive);
+  return Math.min(...fits);
+}

@@ -1,12 +1,14 @@
+import { channelsIn } from './artists.js';
 import { RECOMMENDATIONS_TTL_MS } from './config.js';
 import { loadHistory, loadPerson, loadPlays, loadTasteTracks, loadTrack } from './listener.js';
 import { describeTrack, learn } from './listening.js';
 import { saveMetadata } from './metadata.js';
-import { artistSeed, buildPreferenceProfile, fallbackTiers, findChannel, isColdStart, isFamiliar, latestSeed, popularSeed, trendingSeed } from './recommendations.js';
+import { moodFit, moodReader } from './moods.js';
+import { artistSeed, buildPreferenceProfile, fallbackTiers, findChannel, isColdStart, isFamiliar, latestSeed, popularSeed, searchLanguage, trendingSeed } from './recommendations.js';
 import { LAST_WAVE_MS, loadSeedCandidates } from './seeds.js';
 import { artistNames, nameKey } from './songs.js';
 import { loadTasteMap, NO_TASTE } from './taste.js';
-import { DAY, MINUTE } from './util.js';
+import { chunks, DAY, MINUTE } from './util.js';
 import { buildPool, dailyAnchors, freshArtists, ownEvery, pickNext, similarSeed, strangerEvery, topicTiers, toTrack } from './wave.js';
 import { hasSpareQuota } from './youtube.js';
 
@@ -49,6 +51,11 @@ function* seedTiers({ settings, strict, start, taste, genres, plays, profile, no
   }
   const topics = topicTiers(settings, profile, genres);
   if (topics.length) {
+    if (hasMood(settings) && settings.language !== 'instrumental') {
+      yield steer(1);
+      // Of the artists everyone knows, the songs known to have the mood: two units each, against a hundred for a search.
+      yield* chunks(channelsIn(searchLanguage(profile, settings.language)), LOOKUPS_PER_REQUEST).map(channels => channels.map(channelId => popularSeed({ channelId }, 0.8)));
+    }
     yield [...topics[0], ...steer(strict ? 1 : SIMILAR_WEIGHT)];
     yield* topics.slice(1);
     // A song just skipped is no example of what the listener wants.
@@ -60,8 +67,10 @@ function* seedTiers({ settings, strict, start, taste, genres, plays, profile, no
   yield* fallbackTiers(profile, settings.language);
 }
 
+const hasMood = settings => Boolean(settings.mood || settings.activity);
+
 /** Whether only tracks of the seeds fit, because nothing says whether a track from the library matches the wish. */
-const isStrict = ({ settings, start }) => Boolean(start || settings.mood || settings.activity || settings.language === 'instrumental');
+const isStrict = ({ settings, start }) => Boolean(start || hasMood(settings) || settings.language === 'instrumental');
 
 /**
  * The settings, then what to fall back to when nothing new fits them. The
@@ -74,7 +83,7 @@ function widerWishes(settings, start) {
     wishes[0].notice = 'Улюблене під ці налаштування вже прозвучало, тож додаємо нове, схоже на нього.';
     wishes.push({ settings: { ...settings, character: null }, start });
   }
-  if (start || settings.mood || settings.activity) {
+  if (start || hasMood(settings)) {
     const last = wishes.at(-1);
     last.notice ??= 'Нових треків саме під ці налаштування більше немає, тож додаємо схожі на твою музику.';
     wishes.push({ settings: { ...last.settings, mood: null, activity: null }, start: null });
@@ -139,21 +148,32 @@ export async function getMyVibe(userId, { limit = 5, settings = {}, session = []
   // less strict settings instead of playing the same few songs in a circle.
   for (const [index, wish] of widerWishes(settings, start).entries()) {
     const strict = isStrict(wish);
-    const rebuild = () => { pool = buildPool({ candidates, seeds, tasteTracks: taste, map, genres, common: new Map(common), profile, history, session, settings: wish.settings, strict, model, near, now: local(now) }); };
+    const rebuild = () => {
+      // Even a wider wish leaves out what is the opposite of the chosen mood.
+      let fitOf = null;
+      if (hasMood(settings)) {
+        const found = [...map, ...candidates].map(({ youtubeVideoId, title, artist }) => ({ videoId: youtubeVideoId, title, channel: artist }));
+        const moodOf = moodReader([...taste, ...history, ...found].filter(track => track.title), near);
+        fitOf = track => moodFit(moodOf(track), settings);
+      }
+      pool = buildPool({ candidates, seeds, tasteTracks: taste, map, genres, common: new Map(common), profile, history, session, settings: wish.settings, strict, model, near, fitOf, now: local(now) });
+    };
     const isRich = () => freshArtists(pool, history, session) >= ENOUGH_ARTISTS;
     rebuild();
     const ownOnly = wish.settings.character === 'favorite' && !strict;
     if (!ownOnly && !(index > 0 && isRich())) {
       for (const tier of seedTiers({ settings: wish.settings, strict, start: wish.start, taste, genres, plays, profile, now, pool: () => pool })) {
         const fresh = tier.filter(seed => !loadedKeys.has(seed.sourceKey) && loadedKeys.add(seed.sourceKey));
-        if (!fresh.length) continue;
-        const loaded = await loadSeedCandidates(fresh, budget, now);
-        seeds.push(...fresh);
-        candidates.push(...loaded.candidates);
-        relearn(loaded.candidates);
-        if (loaded.notice) notice = loaded.notice;
-        rebuild();
-        if (++tiers >= MAX_TIERS || isRich()) break;
+        if (fresh.length) {
+          const loaded = await loadSeedCandidates(fresh, budget, now);
+          seeds.push(...fresh);
+          candidates.push(...loaded.candidates);
+          relearn(loaded.candidates);
+          if (loaded.notice) notice = loaded.notice;
+          rebuild();
+          tiers++;
+        }
+        if (tiers >= MAX_TIERS || isRich()) break;
       }
     }
     picked = pickNext(pool, {
