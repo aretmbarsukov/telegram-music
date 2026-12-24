@@ -1,11 +1,11 @@
 import { SONGS } from './song-moods.js';
-import { artistKeys, nameKey, songName, splitNames } from './songs.js';
+import { artistKeys, memo, nameKey, songName, splitNames, wordsAlone } from './songs.js';
 
 /**
  * The mood of a song on two scales from -1 to 1: `drive` from calm to energetic
  * and `joy` from sad to happy. YouTube does not tell it. A list written by hand
- * has the well-known songs; for the others the known songs of the same artist
- * and those in the same lists of similar tracks speak. Pure.
+ * has the well-known songs; for the others the known songs of the same artist,
+ * those in the same lists of similar tracks and some Spanish words speak. Pure.
  */
 
 const SCALE_OF = { energetic: { drive: 1 }, calm: { drive: -1 }, happy: { joy: 1 }, sad: { joy: -1 } };
@@ -24,13 +24,33 @@ const FIT_FOR = {
 
 /** A song with this fit (see moodFit) has the mood. */
 export const FITS = 0.4;
+/** A new song is in no list yet: its singer and its title have to do, and they never speak that loud. From this fit on two of three have the mood. */
+export const LIKELY = 0.25;
 
 /** So much speaks for no mood at all before anything is known: of an artist, of a list of similar tracks, of a song. */
 const DOUBT = { artist: 2, list: 1, song: 0.5 };
 /** What a neighbour says next to what the artist says. */
 const HEARSAY = 0.5;
 
-const SLOWED = /slowed|reverb|acoustic|акуст|(?<!\p{L})piano(?!\p{L})|lo-?fi/iu;
+/**
+ * Words of a Spanish title, for the new songs that are in no list yet. Of the
+ * known Spanish songs one in eleven has a word of the first kind, and 88 % of
+ * those are sad; of the few with one of the second kind 83 % are lively and
+ * 85 % happy. In other languages titles tell much less.
+ */
+const word = (...stems) => new RegExp(`(?<!\\p{L})(?:${stems.join('|')})(?!\\p{L})`, 'iu');
+const TITLE_SAYS = [
+  [word('tristes?', 'tristeza', 'llor\\p{L}*', 'l[aá]grimas?', 'soledad', 'adi[oó]s', 'despedida', 'dol(?:or|er|i[oóed])\\p{L}*', 'duel[ea]\\p{L}*', 'olvid\\p{L}*', 'extra[nñ]\\p{L}*', 'perd\\p{L}+', 'pierd\\p{L}*',
+    'rot[oa]s?', 'vac[ií][oa]s?', 'nunca', '[uú]ltim[oa]s?', 'recuerd\\p{L}*', 'falt(?:as?|[oó]|ar)', 'mentiras?', 'v(?:uel|ol)v[aeiíé]\\p{L}*', 'ausencia', 'mor(?:ir\\p{L}*|[ií])', 'muer(?:[eo]s?|t\\p{L}*)', 'herid[ao]s?', 'cicatri\\p{L}*',
+    'sin (?:ti|m[ií])', '(?:te|se|me) (?:vas?|voy|fu[ei]\\p{L}*)', 'ojal[aá]'), { drive: -0.3, joy: -0.8 }],
+  [word('bail(?!ey)\\p{L}+', 'fiestas?', 'perre\\p{L}*', 'rumb(?:a|ea|er|it)\\p{L}*', 'mambo', 'salsa', 'cumbi\\p{L}*', 'merengue', 'guaracha', 'dembow', 'rkt', 'turreo', 'conga', 'parranda', 'pachanga', 'sabros\\p{L}*', 'carnaval', 'loca',
+    'locura', 'vacil\\p{L}*'), { drive: 0.8, joy: 0.8 }],
+];
+/** What a title says next to what the artist says. */
+const TITLE_WEIGHT = 0.7;
+const titleSays = memo(words => TITLE_SAYS.filter(([said]) => said.test(words)).map(([, mood]) => [TITLE_WEIGHT, mood]));
+
+const SLOWED = /slowed|reverb|ac[ouú]+stic|акуст|(?<!\p{L})piano(?!\p{L})|lo-?fi/iu;
 const DRIVEN = /sped[\s-]*up|speed[\s-]*up|nightcore|bass\s*boost|remix|ремикс|ремікс|mash-?up|мэшап|мешап/iu;
 /** Genres that are never calm, not even slowed. */
 const HARD = /phonk|фонк|hardstyle/iu;
@@ -63,6 +83,9 @@ function knownOf(artist) {
   if (!artists.has(artist)) artists.set(artist, lines.has(artist) ? readLine(lines.get(artist)) : null);
   return artists.get(artist);
 }
+
+/** How the known songs of an artist sound on average, or null. */
+export const usualMood = name => knownOf(nameKey(name))?.mood ?? null;
 
 function knownMood(track) {
   for (const artist of artistKeys(track)) {
@@ -97,6 +120,7 @@ export function moodReader(tracks, near) {
     const artist = knownOf(artistKeys(track)[0]);
     const parts = [
       ...(artist ? [[1, artist.mood]] : []),
+      ...titleSays(wordsAlone(track)),
       ...(near.get(track.videoId) ?? []).filter(([list]) => ofLists.has(list)).map(([list, weight]) => [HEARSAY * weight, ofLists.get(list)]),
     ];
     return parts.length ? average(parts, DOUBT.song) : null;

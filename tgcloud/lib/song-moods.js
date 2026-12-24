@@ -239,6 +239,11 @@ export const SONGS = {
   Arash: '++ Boro Boro / 0- Broken Angel',
 
   // ---------- in Spanish ----------
+  Humbe: '-- Fantasmas; El Poeta; Morfina; Patadas de Ahogado',
+  'LATIN MAFIA': '-- Patadas de Ahogado; Yo Siempre Contesto; Siento Que Merezco Más; Sentado Aquí / 0+ Julieta',
+  'Kevin Kaarl': '-- San Lucas; Colapso; Mujer Distante / -0 Vámonos a Marte',
+  'Kany García': '-- Hoy Ya Me Voy; Duele Menos; Esta Soledad / 0- Titanic',
+  'Carlos Rivera': '-+ ¿Cómo Pagarte?; Te Esperaba / -- Recuérdame; Otras Vidas; Que Lo Nuestro Se Quede Nuestro / 0- Me Muero',
   'Bad Bunny': '++ Tití Me Preguntó; Safaera; Yo Perreo Sola; Después de la Playa; La Romana; Party; NUEVAYoL; EoO; CAFé CON RON / 0+ Me Porto Bonito; Estamos Bien; Un Preview; Moscow Mule; La Jumpa / -+ Ojitos Lindos; WELTiTA / -- Amorfoda; Un Verano Sin Ti; La Canción; TURiSTA; Haciendo Que Me Amas / 0- Soy Peor; Vete; Yonaguni; Si Veo a Tu Mamá; Te Boté; DtMF; Andrea; BOKeTE; KLOuFRENS / +- BAILE INoLVIDABLE / +0 VeLDÁ; MONACO; Perro Negro; WHERE SHE GOES / -0 Un Ratito; Otro Atardecer / 00 Dákiti',
   'KAROL G': '++ Si Antes Te Hubiera Conocido; Latina Foreva; Papasito / 0+ PROVENZA; LOCATION; Mi Ex Tenía Razón / -+ MIENTRAS ME CURO DEL CORA / +0 BICHOTA; QLONA; El Makinon; CAIRO; SEJODIOTO; S91; TQG; CONTIGO / 0- Tusa; EL BARCO; X SI VOLVEMOS; Amargura / -- 200 COPAS / +- MAMIII / -0 OCEAN',
   Quevedo: '++ CHAPIADORA.COM; KASSANDRA; DURO; APA / 0+ Columbia; Punto G; Vista al Mar; Playa del Inglés; Cayó La Noche; Wanda / 0- LA ÚLTIMA; Sin Señal; Piel de Cordero; Ahora Qué',

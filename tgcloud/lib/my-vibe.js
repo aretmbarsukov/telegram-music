@@ -1,9 +1,9 @@
-import { channelsIn } from './artists.js';
+import { artistsIn, channelsIn } from './artists.js';
 import { RECOMMENDATIONS_TTL_MS } from './config.js';
 import { loadHistory, loadPerson, loadPlays, loadTasteTracks, loadTrack } from './listener.js';
 import { describeTrack, learn } from './listening.js';
 import { saveMetadata } from './metadata.js';
-import { moodFit, moodReader } from './moods.js';
+import { FITS, moodFit, moodReader, usualMood } from './moods.js';
 import { artistSeed, buildPreferenceProfile, chartSeeds, fallbackTiers, findChannel, isColdStart, isFamiliar, latestSeed, popularSeed, searchLanguage } from './recommendations.js';
 import { LAST_WAVE_MS, loadSeedCandidates } from './seeds.js';
 import { artistNames, nameKey } from './songs.js';
@@ -52,6 +52,27 @@ function* hitTiers({ profile, session, pool }, steer) {
   yield* fallbackTiers(profile, language);
 }
 
+/** With a mood so many artists come at once, each with the latest songs and the most viewed ones, and so many times. */
+const SINGERS_AT_ONCE = 5;
+const SINGER_TIERS = 4;
+
+/**
+ * Seeds for a mood in Spanish: the same charts with the songs of artists who
+ * usually sing like that, the loved ones first, others after every track. What
+ * does not seem to have the mood stays out, see buildPool.
+ */
+function* moodHitTiers({ settings, profile, session }, steer) {
+  const language = 'es';
+  const singers = artistsIn(language).map(({ name, channelId }) => ({ channelId, fit: moodFit(usualMood(name), settings) ?? 0 })).sort((a, b) => b.fit - a.fit);
+  const fitting = singers.filter(singer => singer.fit >= FITS).map(singer => singer.channelId);
+  const loved = profile.artists.map(artist => artist.channelId).filter(channelId => fitting.includes(channelId)).slice(0, 2);
+  const order = [...new Set([...loved, ...someOf(fitting, fitting.length, session.at(-1)), ...singers.map(singer => singer.channelId)])];
+  const songsOf = channelId => [latestSeed({ channelId }), popularSeed({ channelId })].map(seed => ({ ...seed, weight: 0.5, language }));
+  const [first, ...others] = chunks(order, SINGERS_AT_ONCE).slice(0, SINGER_TIERS).map(channels => channels.flatMap(songsOf));
+  yield [...chartSeeds(profile, language), ...steer(SIMILAR_WEIGHT), ...first];
+  yield* others;
+}
+
 /** Seeds in the order they are needed. `pool()` is what the previous tiers brought. */
 function* seedTiers({ settings, strict, start, taste, genres, plays, profile, session, now, pool }) {
   // The last tracks of this run the listener liked or heard lead the way.
@@ -77,11 +98,11 @@ function* seedTiers({ settings, strict, start, taste, genres, plays, profile, se
   }
   const topics = topicTiers(settings, profile, genres);
   if (topics.length) {
-    if (hasMood(settings) && settings.language !== 'instrumental') {
+    if (hasMood(settings) && settings.language === 'es') yield* moodHitTiers({ settings, profile, session }, steer);
+    else if (hasMood(settings) && settings.language !== 'instrumental') {
       yield steer(1);
       // Of the artists everyone knows, the songs known to have the mood: two units each, against a hundred for a search.
-      const language = searchLanguage(profile, settings.language);
-      yield* chunks(channelsIn(language), LOOKUPS_PER_REQUEST).map(channels => channels.map(channelId => ({ ...popularSeed({ channelId }, 0.8), ...(settings.language === 'es' ? { language } : {}) })));
+      yield* chunks(channelsIn(searchLanguage(profile, settings.language)), LOOKUPS_PER_REQUEST).map(channels => channels.map(channelId => popularSeed({ channelId }, 0.8)));
     }
     yield [...topics[0], ...steer(strict ? 1 : SIMILAR_WEIGHT)];
     yield* topics.slice(1);

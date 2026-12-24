@@ -1,5 +1,5 @@
 import { describeArtists } from './artists.js';
-import { artistKeys, artistNames, memo, nameKey, scriptOf, splitNames } from './songs.js';
+import { artistKeys, artistNames, memo, nameKey, scriptOf, splitNames, wordsAlone } from './songs.js';
 
 /**
  * Whether a song is sung in Spanish. The letters of a title do not tell Spanish
@@ -53,10 +53,11 @@ const wordsSay = memo(({ title, channel }) => {
   // "Mau y Ricky" are in the list as one name, "Wisin & Yandel" are two in a title.
   const sings = artists.some(artist => singers.has(artist));
   const [main] = describeArtists(artistNames(track).slice(0, 1));
-  const spanish = WORDS.es.test(title) || (title.match(WORDS.latin) ?? []).length >= 2;
+  const words = wordsAlone(track);
+  const spanish = WORDS.es.test(words) || (words.match(WORDS.latin) ?? []).length >= 2;
   return (sings ? 3 : 0) + (main?.language && main.language !== 'es' ? -2 : 0)
-    + (WORDS.pt.test(title) || SIGNS.other.test(title) ? -2 : SIGNS.es.test(title) ? 1 : 0)
-    + (spanish ? 1 : WORDS.en.test(title) ? -1 : 0);
+    + (WORDS.pt.test(words) || SIGNS.other.test(title) ? -2 : SIGNS.es.test(title) ? 1 : 0)
+    + (spanish ? 1 : WORDS.en.test(words) ? -1 : 0);
 }, ({ title, channel }) => `${title}\n${channel}`);
 
 /** `language`: what YouTube says, when it is known. `found`: the song comes from a source of Spanish songs, so only what speaks against it counts. */

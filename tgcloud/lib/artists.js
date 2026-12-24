@@ -106,6 +106,40 @@ const OFFERED = {
     ['Junior H', 'UCRRmSKkhOKEO6vIBaxG-ejA'],
     ['Tito Double P', 'UCj1EfO3tUyVxOPnWlyKCBBQ'],
     ['Grupo Frontera', 'UCKsN6xyJ2w8g7p4p9apXkYQ'],
+    ['Reik', 'UC2rbcd_YR3j_klIv4AXXaZw'],
+    ['Camila', 'UCTbABe0xvBjIQeCMXU_R7fA'],
+    ['Sin Bandera', 'UC74jt8Y_Yc5YRzJr6-Ipi9g'],
+    ['Beret', 'UCF1B6Qwd22vBa-Q32Pnj0DQ'],
+    ['Pablo Alborán', 'UCf3L_9odIRo9G2L_-hsb7lg'],
+    ['Banda MS', 'UCV6ZlWpVitOcQvaL_RFgu5w'],
+    ['Jesse y Joy', 'UC6awBq3lKY35T__puHY2OYQ'],
+    ['Christian Nodal', 'UCtqOng3GVhQVu1Gl-3UlyAQ'],
+    ['Carín León', 'UCywpKTAjNjHv53c0TX3K_KQ'],
+    ['Jay Wheeler', 'UC7fi3WLjvsa5U4LYLn1B56Q'],
+    ['Ricardo Arjona', 'UCmDWOcRAkUX-05hhopOnUDQ'],
+    ['Camilo', 'UCw0aKHSGFGyrnMeVnHeYMyw'],
+    ['Humbe', 'UC3QOBVjkP-qzZtBkATpUn8A'],
+    ['LATIN MAFIA', 'UCgyk9i0jInzZ4PFbMTTRsEA'],
+    ['Kevin Kaarl', 'UCY0rTeH6Y3d9rh2D5ta6Jbw'],
+    ['Natalia Lafourcade', 'UCKw8oP0rF37jTEq_3R8O5Mg'],
+    ['Mon Laferte', 'UCn51E6eKnnLklWOcdFT3w5A'],
+    ['Iñigo Quintero', 'UCxI7OmN0rj4cfL1FAss7Okw'],
+    ['Alejandro Sanz', 'UCCEZY5vEQBsQN5i3ceiLo7g'],
+    ['Ha*Ash', 'UC6kb0evup3Kgbz0N067E9wA'],
+    ['Kany García', 'UCc2ZilH94OFrGRaVKwh75tA'],
+    ['Aventura', 'UCX_gHEqsNCpJl-DWf5EN2Ww'],
+    ['Prince Royce', 'UCphlOJ8CqfyUi9ayZ2UZmfg'],
+    ['Los Ángeles Azules', 'UCPeGv4l3-gJvuJ4IJ47QC7Q'],
+    ['Luis Fonsi', 'UCxoq-PAQeAdk_zyg8YS0JqA'],
+    ['Carlos Rivera', 'UC98xNCw0IbVamYucnjMdu5g'],
+    ['Sech', 'UCte53PewI8_jYpBYn071MqQ'],
+    ['Bad Gyal', 'UC2ypBaYnDvnlbzyAH8w2jsw'],
+    ['Morad', 'UCtAhIlz3P9mzJ0jWxaZ8RYA'],
+    ['Becky G', 'UCgtNC51EUSgcZ6kKyVoPxKA'],
+    ['Daddy Yankee', 'UC9TO_oo4c_LrOiKNaY6aysA'],
+    ['Wisin', 'UCP8rCSNr4WqZBgT3OmqhDHg'],
+    ['Luck Ra', 'UC9KvDJG-v_Pvceni6W2d1hg'],
+    ['Neton Vega', 'UCjZH6k7eSRdcNOOUMTMWyBg'],
   ],
 };
 /** So many of a language are offered; of the others only the songs are looked up. */
@@ -118,8 +152,9 @@ const known = new Map(Object.entries(OFFERED).flatMap(([language, artists]) =>
 export const channelByArtist = new Map([...Object.values(OFFERED)].flat().flatMap(([name, channelId]) =>
   (channelId ? splitNames(name).map(part => [nameKey(part), channelId]) : [])));
 
-/** The channels of the offered artists who mostly sing in `language`. */
-export const channelsIn = language => (OFFERED[language] ?? OFFERED.en).flatMap(([, channelId]) => channelId ?? []);
+/** The offered artists who mostly sing in `language` and have a known channel: `[{ name, channelId }]`. */
+export const artistsIn = language => (OFFERED[language] ?? OFFERED.en).filter(([, channelId]) => channelId).map(([name, channelId]) => ({ name, channelId }));
+export const channelsIn = language => artistsIn(language).map(artist => artist.channelId);
 
 /** The offer, the listener's own language first. */
 export function offeredArtists(language) {

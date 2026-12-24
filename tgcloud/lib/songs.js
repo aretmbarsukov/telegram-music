@@ -106,6 +106,9 @@ export const artistNames = memo(({ title, channel }) => {
 
 export const artistKeys = memo(track => artistNames(track).map(nameKey), byTitle);
 
+/** The title without the names of the artists: "Lana Del Rey" does not tell in what language she sings, nor what the song is about. */
+export const wordsAlone = memo(track => artistNames(track).reduce((title, name) => title.replaceAll(name, ' '), track.title ?? ''), byTitle);
+
 /** Words that name an upload or a version of a song, not the song. */
 const VERSION_WORDS = new Set([
   'official', 'video', 'videoclip', 'music', 'audio', 'lyrics', 'lyric', 'visualizer', 'visualiser', 'clip', 'mood', 'mv', 'hd', 'hq', '4k', 'uhd',

@@ -1,5 +1,5 @@
 import { describeTrack } from './listening.js';
-import { FITS, MOOD_OF } from './moods.js';
+import { FITS, LIKELY, MOOD_OF } from './moods.js';
 import { isFamiliar, KNOWN, RARE_VIEWS, searchLanguage, trackWeight } from './recommendations.js';
 import { artistKeys, isHolidaySong, isReissue, isSong, nameParts, scriptOf, seasonOf, songKey, songKeysOf, versionOf } from './songs.js';
 import { isSpanish } from './spanish.js';
@@ -249,6 +249,8 @@ const USUAL_LANGUAGE = 0.35;
 
 /** A song known to have the wished mood goes before what only the search for it found. */
 const MOOD_WEIGHT = 1.5;
+/** All songs of a channel or a chart come with these seeds, so with a mood only those that have it are let in. */
+const FIT_NEEDED = { popular: FITS, latest: LIKELY, trending: LIKELY };
 
 /** What many people play now goes first where the charts lead the stream, and what is new. Half of the newness is gone after so many days. */
 const HIT_WEIGHT = 2;
@@ -256,6 +258,10 @@ const NEW_WEIGHT = 0.8;
 const NEW_DAYS = 90;
 /** The age of a song nobody knows the date of. */
 const LONG_AGO = 730;
+/** The biggest hits are nearly as good as each other, so chance may lead: or every start would sound the same. */
+const HIT_SURPRISE = 0.8;
+/** Next to a mood: more than this fit is not better, or the old songs, whose mood is known, would always win over the new ones, whose mood is guessed. */
+const FIT_OF_HITS = 0.7;
 
 function hitValue(track, now) {
   const age = track.published && !isReissue(track.title) ? Math.max(3, (now - track.published) / DAY) : LONG_AGO;
@@ -370,6 +376,8 @@ export function buildPool({ candidates, seeds, tasteTracks, map = [], genres = n
   });
 
   const suits = track => fitOf?.(track) >= FITS;
+  // Whoever chose Spanish wants what is new and popular, with a mood as well.
+  const hits = settings.language === 'es' && (!strict || Boolean(fitOf));
 
   const pool = new Map();
   const add = (track, details) => {
@@ -382,13 +390,14 @@ export function buildPool({ candidates, seeds, tasteTracks, map = [], genres = n
   for (const candidate of candidates) {
     const seed = seedByKey.get(candidate.sourceKey);
     if (!seed || !isSong(candidate.title) || (seed.kind === 'topic' && !isOnlyMusic(candidate.genres))) continue;
-    if (strict && fitOf && seed.kind === 'popular' && !suits(fromCandidate(candidate))) continue;
+    if (strict && fitOf && FIT_NEEDED[seed.kind] && !(fitOf(fromCandidate(candidate)) >= FIT_NEEDED[seed.kind])) continue;
     const hub = seed.kind === 'similar' ? hubFactor(common.get(candidate.youtubeVideoId) ?? 0) : 1;
     const value = hub * seed.weight * (factors.get(candidate.sourceKey) ?? 1) * (1 - Math.min(candidate.position, 49) / 100);
     const entry = add(fromCandidate(candidate));
     // Seeds that agree on a song add up, each next one a little less.
     entry.base = Math.max(entry.base, value) + 0.3 * Math.min(entry.base, value);
     if (!entry.seed || value > entry.best) Object.assign(entry, { best: value, seed });
+    entry.needed = Math.min(entry.needed ?? FITS, FIT_NEEDED[seed.kind] ?? FITS);
     if (entry.origin !== 'topic') entry.origin = originOf(seed) ?? entry.origin;
   }
   for (const candidate of map) {
@@ -411,7 +420,7 @@ export function buildPool({ candidates, seeds, tasteTracks, map = [], genres = n
     const fits = fitOf?.(track) ?? 0;
     if (fits <= -FITS / 2) continue; // Known to be the opposite.
     entry.fitting = fits >= FITS;
-    entry.sure = entry.fitting || !strict || !fitOf;
+    entry.sure = !strict || !fitOf || fits >= (entry.needed ?? FITS);
     entry.loved = lovedOf(profile, entry.artists);
     const known = entry.loved.length > 0;
     if (settings.character === 'unfamiliar' && (entry.familiar || known || lastPlayed.has(key) || (plays.get(entry.artists[0]) ?? 0) > KNOWN_ARTIST_PLAYS)) continue;
@@ -426,14 +435,14 @@ export function buildPool({ candidates, seeds, tasteTracks, map = [], genres = n
     entry.score = entry.base + (offTopic ? 0.4 : known ? 0.6 : 1) * entry.closeness - (offTopic ? 0.4 : 0)
       + Object.values(effects).reduce((sum, effect) => sum + effect, 0)
       + (settings.character === 'unfamiliar' ? Math.min(0, main) : main) + 0.3 * Math.max(0, ...others)
-      + MOOD_WEIGHT * fits
+      + MOOD_WEIGHT * (hits ? Math.min(fits, FIT_OF_HITS) : fits)
       + 0.2 * seasonFit(track.title, now)
       + SURPRISE * random()
       + (entry.familiar
         // Among the loved tracks, those not heard for a while go first.
         ? 0.2 * cap(trackWeight(entry.taste), 4) + 0.4 * Math.min(1, (lastPlayed.get(key) ?? 300) / 300)
         : 0.5 * genreFit(track.genres, genres)
-          + (settings.language === 'es' && !strict ? hitValue(track, now) : 0)
+          + (hits ? hitValue(track, now) + HIT_SURPRISE * random() : 0)
           + (version ? 0.7 * fit(profile.versions[version] ?? 0) : 0)
           + (settings.character === 'popular' ? 3 : 0) * popularity(track.views)
           + (known ? 0 : strangerFit(track, profile, settings)));
