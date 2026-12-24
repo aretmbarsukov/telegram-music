@@ -56,6 +56,6 @@ jobs:
         # A cloud session can read the log, but not download the files.
         if: always()
         run: |
-          timeout 20 adb logcat -d -s AndroidRuntime chromium | tail -30
+          timeout 20 adb logcat -d | grep -E 'tgcloud.luna|AndroidRuntime|DEBUG  *:|Fatal signal|lowmemorykiller|cr_' | tail -90
           sudo apt-get install -qq -y imagemagick > /dev/null
-          for file in shots/*.png; do convert "$file" -resize 640 -quality 60 small.jpg && echo "SHOT $(basename "$file") $(base64 -w0 small.jpg)"; done
+          for file in shots/*.png; do convert "$file" -resize 640 -quality 60 small.jpg && echo "SHOT ${file##*/} $(base64 -w0 small.jpg)"; done
