@@ -7,7 +7,8 @@
 - `main.js` knows a television only as `tv` (`tv-bridge.js`): it takes the layout of a phone (menus, the big player), draws long lists 60 rows at a time, and exports `app` for the remote control.
 - Signing in: QR code, bot, Mini App, then the encrypted Telegram data through ntfy.sh, because the platform answers nothing without Telegram's signature. `connectTv` is the new endpoint; `tgcloud.jsonc` lets the page listen to ntfy.sh.
 - Checked with a simulated remote control in Chromium 67, 80, 88 and a current one, at 1920 × 1080 and 960 × 540, in both themes, with a stand-in for YouTube and for the relay. The real ntfy.sh handed a box over in 0.3 s and lets pages of other sites listen. **Not checked: a real television, the sign-in with the real bot, and how long Telegram accepts the data.** `.github/workflows/tv.yml` drives the APK on virtual Android TV 12 and 14: passed on 2026-12-24, with a stand-in for YouTube, which refuses GitHub's computers.
-- Not live yet. The apps show only "no connection" until `tv.html` is deployed. The deploy needs no migration.
+- Live: b5f3156 as revision 14 (found on the bot on 2026-12-24; not recorded who pushed it), then cb2dfd3 with the PC sign-in fix as revision 15 the same day. Later deploys have to contain cb2dfd3; pushing b5f3156 brings revision 14 back. The hosting answers `/tv.html` with a 308; the start page of the LG app was checked against such a redirect.
+- Known fault: a television is signed out after about a day, because Telegram's server takes the signed data for less than 27 hours. Then the QR code shows again.
 
 ## What is live
 
