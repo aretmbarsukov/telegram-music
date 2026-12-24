@@ -2,33 +2,71 @@
 <html lang="ru" data-theme="dark">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#0b0b10">
   <title>Луна — плеер</title>
   <script src="https://telegram.org/js/telegram-web-app.js"></script>
   <script src="/js/theme-boot.js?v=3"></script>
   <link rel="preconnect" href="https://i.ytimg.com">
-  <link rel="stylesheet" href="css/tokens.css?v=12">
-  <link rel="stylesheet" href="css/app.css?v=19">
+  <link rel="stylesheet" href="css/tokens.css?v=14">
+  <link rel="stylesheet" href="css/app.css?v=24">
 </head>
 <body>
+  <!-- Signs drawn with lines; icon() in format.js and <use> show them. Letters like ▶ or ☀ would turn into coloured emoji on phones. -->
+  <svg hidden>
+    <symbol id="icon-shuffle" viewBox="0 0 24 24"><path d="M3 7h2.4c1.7 0 2.9.7 3.8 2.1l4 5.8c.9 1.4 2.1 2.1 3.8 2.1h4M3 17h2.4c1.7 0 2.9-.7 3.8-2.1l.4-.6M13 9.6l.3-.5C14.2 7.7 15.4 7 17.1 7H21M18.3 4.2 21 7l-2.7 2.8M18.3 14.2 21 17l-2.7 2.8"/></symbol>
+    <symbol id="icon-previous" viewBox="0 0 24 24"><path fill="currentColor" d="M18.3 6.2v11.6L9.4 12z"/><path d="M5.7 6v12"/></symbol>
+    <symbol id="icon-next" viewBox="0 0 24 24"><path fill="currentColor" d="M5.7 6.2v11.6L14.6 12z"/><path d="M18.3 6v12"/></symbol>
+    <symbol id="icon-repeat" viewBox="0 0 24 24"><path d="M3.5 11.5v-1A3.5 3.5 0 0 1 7 7h13.5M17.7 4.2 20.5 7l-2.8 2.8M20.5 12.5v1A3.5 3.5 0 0 1 17 17H3.5M6.3 14.2 3.5 17l2.8 2.8"/></symbol>
+    <symbol id="icon-repeat-one" viewBox="0 0 24 24"><path d="M3.5 11.5v-1A3.5 3.5 0 0 1 7 7h13.5M17.7 4.2 20.5 7l-2.8 2.8M20.5 12.5v1A3.5 3.5 0 0 1 17 17H3.5M6.3 14.2 3.5 17l2.8 2.8M11.2 10.8l1.3-.8v4.2"/></symbol>
+    <symbol id="icon-queue" viewBox="0 0 24 24"><path d="M4 6.5h16M4 12h9M4 17.5h9"/><path fill="currentColor" d="M17 13v5.6l4-2.8z"/></symbol>
+    <symbol id="icon-volume" viewBox="0 0 24 24"><path fill="currentColor" d="M4 9.7v4.6h2.9l4.6 3.9V5.8L6.9 9.7z"/><path d="M15.2 9.3a4 4 0 0 1 0 5.4M18 6.6a8 8 0 0 1 0 10.8"/></symbol>
+    <symbol id="icon-volume-low" viewBox="0 0 24 24"><path fill="currentColor" d="M4 9.7v4.6h2.9l4.6 3.9V5.8L6.9 9.7z"/><path d="M15.2 9.3a4 4 0 0 1 0 5.4"/></symbol>
+    <symbol id="icon-muted" viewBox="0 0 24 24"><path fill="currentColor" d="M4 9.7v4.6h2.9l4.6 3.9V5.8L6.9 9.7z"/><path d="m15.8 9.7 4.6 4.6M20.4 9.7l-4.6 4.6"/></symbol>
+    <symbol id="icon-heart" viewBox="0 0 24 24"><path d="M12 20S3.6 15.2 3.6 9.3A4.6 4.6 0 0 1 12 6.7a4.6 4.6 0 0 1 8.4 2.6C20.4 15.2 12 20 12 20z"/></symbol>
+    <symbol id="icon-dislike" viewBox="0 0 24 24"><path d="M16.4 4v9.4l-3.9 6.9a1.9 1.9 0 0 1-2-2.5l1-3.9H5.7a2 2 0 0 1-1.9-2.5l1.6-5.9A2 2 0 0 1 7.3 4zM20.4 4.2v9"/></symbol>
+    <symbol id="icon-play" viewBox="0 0 24 24"><path fill="currentColor" d="M8.4 5.9v12.2L18.6 12z"/></symbol>
+    <symbol id="icon-play-next" viewBox="0 0 24 24"><path d="M4 6.5h8M4 12h16M4 17.5h16"/><path fill="currentColor" d="M16.4 3.7v5.6l4-2.8z"/></symbol>
+    <symbol id="icon-enqueue" viewBox="0 0 24 24"><path d="M4 6.5h16M4 12h16M4 17.5h7M17 14.6v5.8M14.1 17.5h5.8"/></symbol>
+    <symbol id="icon-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+    <symbol id="icon-close" viewBox="0 0 24 24"><path d="m6.5 6.5 11 11M17.5 6.5l-11 11"/></symbol>
+    <symbol id="icon-more" viewBox="0 0 24 24"><path stroke-width="3.4" d="M5.5 12h.01M12 12h.01M18.5 12h.01"/></symbol>
+    <symbol id="icon-down" viewBox="0 0 24 24"><path d="m5.5 9 6.5 6.5L18.5 9"/></symbol>
+    <symbol id="icon-up" viewBox="0 0 24 24"><path d="M12 19V5M6.5 10.5 12 5l5.5 5.5"/></symbol>
+    <symbol id="icon-grip" viewBox="0 0 24 24"><path d="M6 9.3h12M6 14.7h12"/></symbol>
+    <symbol id="icon-sync" viewBox="0 0 24 24"><path d="M19.4 12a7.4 7.4 0 0 1-13 4.8M4.6 12a7.4 7.4 0 0 1 13-4.8M17.9 3.6v3.8h-3.8M6.1 20.4v-3.8h3.8"/></symbol>
+    <symbol id="icon-edit" viewBox="0 0 24 24"><path d="m5 19 .9-3.9L16.1 4.9a2 2 0 0 1 2.9 2.9L8.8 18.1zM14.4 6.6l2.9 2.9"/></symbol>
+    <symbol id="icon-trash" viewBox="0 0 24 24"><path d="M4.8 7h14.4M9.4 7V4.6h5.2V7M7 7l.9 12.4h8.2L17 7M10.4 10.8v5M13.6 10.8v5"/></symbol>
+    <symbol id="icon-import" viewBox="0 0 24 24"><path d="M12 4v11M7.4 10.6 12 15.2l4.6-4.6M5 19.6h14"/></symbol>
+    <symbol id="icon-home" viewBox="0 0 24 24"><path d="M4 11.2 12 4.4l8 6.8v7.6a1.4 1.4 0 0 1-1.4 1.4h-4v-5.4H9.4v5.4h-4A1.4 1.4 0 0 1 4 18.8z"/></symbol>
+    <symbol id="icon-search" viewBox="0 0 24 24"><circle cx="10.8" cy="10.8" r="6.4"/><path d="m15.6 15.6 4.7 4.7"/></symbol>
+    <symbol id="icon-library" viewBox="0 0 24 24"><path d="M5 4.6v14.8M9.7 4.6v14.8M14 5.3l5.2 13.5"/></symbol>
+    <symbol id="icon-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.2"/><path d="M12 7.4V12l3.2 2"/></symbol>
+    <symbol id="icon-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.9"/><path d="M12 3.4v1.8M12 18.8v1.8M3.4 12h1.8M18.8 12h1.8M5.9 5.9l1.3 1.3M16.8 16.8l1.3 1.3M5.9 18.1l1.3-1.3M16.8 7.2l1.3-1.3"/></symbol>
+    <symbol id="icon-moon" viewBox="0 0 24 24"><path fill="currentColor" d="M19.6 14.3A8 8 0 0 1 9.7 4.4a8 8 0 1 0 9.9 9.9z"/></symbol>
+    <symbol id="icon-system" viewBox="0 0 24 24"><circle cx="12" cy="12" r="7.6"/><path fill="currentColor" stroke="none" d="M12 4.4a7.6 7.6 0 0 1 0 15.2z"/></symbol>
+    <symbol id="icon-spark" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M12 2.5c1 5.4 4.1 8.5 9.5 9.5-5.4 1-8.5 4.1-9.5 9.5-1-5.4-4.1-8.5-9.5-9.5 5.4-1 8.5-4.1 9.5-9.5z"/></symbol>
+    <symbol id="icon-tune" viewBox="0 0 24 24"><path d="M3.5 7.5h9M17.5 7.5h3M3.5 16.5h3M11.5 16.5h9"/><circle cx="15" cy="7.5" r="2.5"/><circle cx="9" cy="16.5" r="2.5"/></symbol>
+    <symbol id="icon-settings" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8" stroke-width="2.6" stroke-linecap="butt" stroke-dasharray="3.14 3.14"/><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="2.1"/></symbol>
+    <symbol id="icon-artists" viewBox="0 0 24 24"><rect x="8.8" y="3" width="6.4" height="11.5" rx="3.2"/><path d="M5.2 11.3a6.8 6.8 0 0 0 13.6 0M12 18.1V21"/></symbol>
+  </svg>
   <div class="app" id="app">
     <aside class="sidebar" aria-label="Luna">
-      <nav class="nav-panel" aria-label="Navigation">
-        <a class="brand" href="#/home"><span class="brand-mark" aria-hidden="true">☾</span><span class="brand-name">luna</span></a>
-        <a class="nav-link" data-nav="home" href="#/home"><span class="nav-icon" aria-hidden="true">⌂</span><span class="nav-label" data-i18n="home">Главная</span></a>
-        <a class="nav-link" data-nav="vibe" href="#/vibe"><span class="nav-icon" aria-hidden="true">✦</span><span class="nav-label" data-i18n="myVibe">Мой вайб</span></a>
-        <a class="nav-link" data-nav="search" href="#/search"><span class="nav-icon" aria-hidden="true">⌕</span><span class="nav-label" data-i18n="search">Поиск</span></a>
+      <nav class="nav-panel" data-i18n-aria="navigation" aria-label="Навигация">
+        <a class="brand" href="#/home"><span class="brand-mark" aria-hidden="true"><svg class="icon" aria-hidden="true"><use href="#icon-moon"/></svg></span><span class="brand-name">luna</span></a>
+        <a class="nav-link" data-nav="home" href="#/home"><span class="nav-icon" aria-hidden="true"><svg class="icon" aria-hidden="true"><use href="#icon-home"/></svg></span><span class="nav-label" data-i18n="home">Главная</span></a>
+        <a class="nav-link" data-nav="vibe" href="#/vibe"><span class="nav-icon" aria-hidden="true"><svg class="icon" aria-hidden="true"><use href="#icon-spark"/></svg></span><span class="nav-label" data-i18n="myVibe">Мой вайб</span></a>
+        <a class="nav-link" data-nav="search" href="#/search"><span class="nav-icon" aria-hidden="true"><svg class="icon" aria-hidden="true"><use href="#icon-search"/></svg></span><span class="nav-label" data-i18n="search">Поиск</span></a>
       </nav>
       <section class="library-panel" aria-labelledby="library-title">
         <div class="library-head">
-          <a class="nav-link library-link" data-nav="playlists" href="#/playlists"><span class="nav-icon" aria-hidden="true">▤</span><span class="nav-label" id="library-title" data-i18n="playlists">Плейлисты</span></a>
-          <button type="button" class="icon-button" data-action="create-playlist" data-i18n-aria="newPlaylist" data-i18n-title="newPlaylist" aria-label="Новый плейлист">＋</button>
+          <a class="nav-link library-link" data-nav="playlists" href="#/playlists"><span class="nav-icon" aria-hidden="true"><svg class="icon" aria-hidden="true"><use href="#icon-library"/></svg></span><span class="nav-label" id="library-title" data-i18n="playlists">Плейлисты</span></a>
+          <button type="button" class="icon-button" data-action="create-playlist" data-i18n-aria="newPlaylist" data-i18n-title="newPlaylist" aria-label="Новый плейлист"><svg class="icon" aria-hidden="true"><use href="#icon-plus"/></svg></button>
         </div>
-        <button type="button" class="import-button" data-action="import"><span class="nav-icon" aria-hidden="true">↧</span><span class="nav-label" data-i18n="importPlaylist">Импорт плейлиста</span></button>
+        <button type="button" class="import-button" data-action="import"><span class="nav-icon" aria-hidden="true"><svg class="icon" aria-hidden="true"><use href="#icon-import"/></svg></span><span class="nav-label" data-i18n="importPlaylist">Импорт плейлиста</span></button>
         <div class="library-shortcuts">
-          <a class="side-playlist shortcut" data-nav="favorites" href="#/favorites"><span class="art art-sm favorites-art" aria-hidden="true">♥</span><span class="side-playlist-text"><b data-i18n="favorites">Избранное</b></span></a>
-          <a class="side-playlist shortcut" data-nav="recent" href="#/recent"><span class="art art-sm recent-art" aria-hidden="true">◷</span><span class="side-playlist-text"><b data-i18n="recent">Недавние</b></span></a>
+          <a class="side-playlist shortcut" data-nav="favorites" href="#/favorites"><span class="art art-sm favorites-art" aria-hidden="true"><svg class="icon" aria-hidden="true"><use href="#icon-heart"/></svg></span><span class="side-playlist-text"><b data-i18n="favorites">Избранное</b></span></a>
+          <a class="side-playlist shortcut" data-nav="recent" href="#/recent"><span class="art art-sm recent-art" aria-hidden="true"><svg class="icon" aria-hidden="true"><use href="#icon-clock"/></svg></span><span class="side-playlist-text"><b data-i18n="recent">Недавние</b></span></a>
         </div>
         <div id="sidebar-playlists" class="sidebar-playlists"></div>
       </section>
@@ -38,18 +76,19 @@
       <header class="topbar">
         <b id="crumb" class="crumb" aria-live="polite"></b>
         <div class="top-actions">
-          <div class="segmented" role="group" aria-label="Language">
+          <div class="segmented" role="group" data-i18n-aria="language" aria-label="Язык">
             <button type="button" data-set-lang="ru">RU</button>
             <button type="button" data-set-lang="uk">UA</button>
             <button type="button" data-set-lang="fr">FR</button>
           </div>
           <div class="segmented" role="group" data-i18n-aria="theme" aria-label="Тема">
-            <button type="button" data-action="theme" data-theme="light" data-i18n-aria="themeLight" aria-label="Светлая">☀</button>
-            <button type="button" data-action="theme" data-theme="dark" data-i18n-aria="themeDark" aria-label="Тёмная">☾</button>
-            <button type="button" data-action="theme" data-theme="system" data-i18n-aria="themeSystem" aria-label="Системная">◐</button>
+            <button type="button" data-action="theme" data-theme="light" data-i18n-aria="themeLight" aria-label="Светлая"><svg class="icon" aria-hidden="true"><use href="#icon-sun"/></svg></button>
+            <button type="button" data-action="theme" data-theme="dark" data-i18n-aria="themeDark" aria-label="Тёмная"><svg class="icon" aria-hidden="true"><use href="#icon-moon"/></svg></button>
+            <button type="button" data-action="theme" data-theme="system" data-i18n-aria="themeSystem" aria-label="Системная"><svg class="icon" aria-hidden="true"><use href="#icon-system"/></svg></button>
           </div>
           <span class="account" id="account-name"></span>
         </div>
+        <button type="button" class="icon-button settings-button" data-action="settings" data-i18n-aria="settings" aria-label="Настройки"><svg class="icon" aria-hidden="true"><use href="#icon-settings"/></svg></button>
       </header>
       <div id="connection-banner" class="connection-banner" role="status" aria-live="polite" data-status="loading"><span></span><button type="button" class="button ghost small" data-action="reload" data-i18n="tryAgain">Повторить</button></div>
       <div class="main-scroll" id="main-scroll">
@@ -58,36 +97,73 @@
     </main>
 
     <aside class="queue-pane" id="queue-pane" aria-labelledby="queue-title" hidden>
-      <header class="queue-head"><h2 id="queue-title" data-i18n="queue">Очередь</h2><button type="button" class="icon-button" data-action="queue-close" data-i18n-aria="close" aria-label="Закрыть">×</button></header>
+      <header class="queue-head"><h2 id="queue-title" data-i18n="queue">Очередь</h2><button type="button" class="icon-button" data-action="queue-close" data-i18n-aria="close" aria-label="Закрыть"><svg class="icon" aria-hidden="true"><use href="#icon-close"/></svg></button></header>
       <div id="queue-body" class="queue-body"></div>
     </aside>
 
-    <footer class="player-bar is-empty" id="player-bar" aria-label="Player">
+    <footer class="player-bar is-empty" id="player-bar" data-i18n-aria="player" aria-label="Плеер">
+      <div class="player-head">
+        <button type="button" class="icon-button" data-action="player-close" data-i18n-aria="collapsePlayer" aria-label="Свернуть плеер"><svg class="icon" aria-hidden="true"><use href="#icon-down"/></svg></button>
+        <a class="player-from" id="player-from" href="#/home"><small data-i18n="playingFrom">Играет из</small><b></b></a>
+        <button type="button" class="icon-button" data-action="track-menu" data-i18n-aria="actions" aria-label="Действия"><svg class="icon" aria-hidden="true"><use href="#icon-more"/></svg></button>
+      </div>
+      <div class="player-cover" id="player-cover" aria-hidden="true"></div>
+      <div class="progress-row">
+        <span id="time-current" class="time">0:00</span>
+        <span class="seek-box" id="seek-box">
+          <span class="seek-line" aria-hidden="true"><i class="play-fill"></i></span>
+          <i class="play-slide play-knob" aria-hidden="true"></i>
+          <input id="seek" class="seek-range" type="range" min="0" max="1" step="1" value="0" disabled data-i18n-aria="seek" aria-label="Перемотка">
+          <span id="seek-tip" class="seek-tip" aria-hidden="true"></span>
+        </span>
+        <span id="time-total" class="time">0:00</span>
+      </div>
       <div class="now-playing" id="now-playing"></div>
       <div class="transport">
-        <div class="transport-buttons">
-          <button type="button" id="shuffle-toggle" class="icon-button" data-action="shuffle" aria-pressed="false" data-i18n-aria="shuffle" data-i18n-title="shuffle" aria-label="Перемешать">⤨</button>
-          <button type="button" id="prev-button" class="icon-button" data-action="previous" data-i18n-aria="previous" data-i18n-title="previous" aria-label="Предыдущий">⏮</button>
-          <button type="button" id="play-toggle" class="play-toggle" data-action="toggle" aria-label="Воспроизвести" disabled>▶</button>
-          <button type="button" id="next-button" class="icon-button" data-action="next" data-i18n-aria="next" data-i18n-title="next" aria-label="Следующий">⏭</button>
-          <button type="button" id="repeat-toggle" class="icon-button" data-action="repeat" data-mode="off" aria-label="Повтор">↻</button>
-        </div>
-        <div class="progress-row">
-          <span id="time-current" class="time">0:00</span>
-          <input id="seek" class="slider seek" type="range" min="0" max="1" step="1" value="0" disabled data-i18n-aria="seek" aria-label="Перемотка">
-          <span id="time-total" class="time">0:00</span>
-        </div>
+        <button type="button" id="shuffle-toggle" class="icon-button" data-action="shuffle" aria-pressed="false" data-i18n-aria="shuffle" data-i18n-title="shuffle" aria-label="Перемешать"><svg class="icon" aria-hidden="true"><use href="#icon-shuffle"/></svg></button>
+        <button type="button" id="prev-button" class="icon-button" data-action="previous" data-i18n-aria="previous" data-i18n-title="previous" aria-label="Предыдущий"><svg class="icon" aria-hidden="true"><use href="#icon-previous"/></svg></button>
+        <button type="button" id="play-toggle" class="play-toggle" data-action="toggle" aria-label="Воспроизвести"><svg class="sign" viewBox="0 0 24 24" aria-hidden="true"><path class="sign-play" d="M8.4 5.9v12.2L18.6 12z"/><path class="sign-pause" d="M8.1 6.2v11.6M15.9 6.2v11.6"/></svg></button>
+        <button type="button" id="next-button" class="icon-button" data-action="next" data-i18n-aria="next" data-i18n-title="next" aria-label="Следующий"><svg class="icon" aria-hidden="true"><use href="#icon-next"/></svg></button>
+        <button type="button" id="repeat-toggle" class="icon-button" data-action="repeat" data-mode="off" aria-label="Повтор"><svg class="icon" aria-hidden="true"><use href="#icon-repeat"/></svg></button>
       </div>
       <div class="player-extras">
-        <button type="button" id="queue-toggle" class="icon-button" data-action="queue" aria-expanded="false" aria-controls="queue-pane" data-i18n-aria="queue" data-i18n-title="queue" aria-label="Очередь">☰</button>
-        <button type="button" id="mute-toggle" class="icon-button" data-action="mute" aria-pressed="false" aria-label="Выключить звук">🔊</button>
-        <input id="volume" class="slider volume" type="range" min="0" max="100" step="1" value="80" data-i18n-aria="volume" aria-label="Громкость">
+        <button type="button" id="queue-toggle" class="icon-button" data-action="queue" aria-expanded="false" aria-controls="queue-pane" data-i18n-aria="queue" data-i18n-title="queue" aria-label="Очередь"><svg class="icon" aria-hidden="true"><use href="#icon-queue"/></svg></button>
+        <div class="volume-box" id="volume-box">
+          <button type="button" id="mute-toggle" class="icon-button" data-action="mute" aria-pressed="false" aria-label="Выключить звук"><svg class="icon" aria-hidden="true"><use href="#icon-volume"/></svg></button>
+          <input id="volume" class="slider volume" type="range" min="0" max="100" step="1" value="80" data-i18n-aria="volume" aria-label="Громкость">
+        </div>
       </div>
     </footer>
+
+    <nav class="tabbar" id="tabbar" data-i18n-aria="navigation" aria-label="Навигация">
+      <a class="tab" data-nav="home" href="#/home"><svg class="icon" aria-hidden="true"><use href="#icon-home"/></svg><span data-i18n="home">Главная</span></a>
+      <a class="tab" data-nav="vibe" href="#/vibe"><svg class="icon" aria-hidden="true"><use href="#icon-spark"/></svg><span data-i18n="myVibe">Мой вайб</span></a>
+      <a class="tab" data-nav="search" href="#/search"><svg class="icon" aria-hidden="true"><use href="#icon-search"/></svg><span data-i18n="search">Поиск</span></a>
+      <a class="tab" data-nav="library" href="#/playlists"><svg class="icon" aria-hidden="true"><use href="#icon-library"/></svg><span data-i18n="library">Библиотека</span></a>
+    </nav>
   </div>
   <dialog id="modal" class="modal"><form method="dialog" id="modal-form"><div id="modal-content"></div></form></dialog>
+  <dialog id="menu-sheet" class="sheet" aria-labelledby="menu-title"><div class="sheet-body"><i class="sheet-grip" aria-hidden="true"></i><div id="menu-body"></div></div></dialog>
+  <dialog id="settings-sheet" class="sheet" aria-labelledby="settings-title">
+    <div class="sheet-body">
+      <i class="sheet-grip" aria-hidden="true"></i>
+      <h2 id="settings-title" data-i18n="settings">Настройки</h2>
+      <h3 data-i18n="language">Язык</h3>
+      <div class="segmented" role="group" data-i18n-aria="language" aria-label="Язык">
+        <button type="button" data-set-lang="ru">Русский</button>
+        <button type="button" data-set-lang="uk">Українська</button>
+        <button type="button" data-set-lang="fr">Français</button>
+      </div>
+      <h3 data-i18n="theme">Тема</h3>
+      <div class="segmented" role="group" data-i18n-aria="theme" aria-label="Тема">
+        <button type="button" data-action="theme" data-theme="light"><svg class="icon" aria-hidden="true"><use href="#icon-sun"/></svg><span data-i18n="light">Светлая</span></button>
+        <button type="button" data-action="theme" data-theme="dark"><svg class="icon" aria-hidden="true"><use href="#icon-moon"/></svg><span data-i18n="dark">Тёмная</span></button>
+        <button type="button" data-action="theme" data-theme="system"><svg class="icon" aria-hidden="true"><use href="#icon-system"/></svg><span data-i18n="auto">Авто</span></button>
+      </div>
+    </div>
+  </dialog>
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
-  <script src="i18n.js?v=11"></script>
-  <script type="module" src="/js/main.js?v=23"></script>
+  <script src="i18n.js?v=19"></script>
+  <script type="module" src="/js/main.js?v=36"></script>
 </body>
 </html>

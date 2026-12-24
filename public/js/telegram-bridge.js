@@ -1,6 +1,6 @@
-// Telegram Mini App glue for the desktop player: expand the webview, keep the
-// layout height in sync with Telegram's viewport, and follow its light/dark
-// scheme. Every subscription returns a disposer.
+// Telegram Mini App glue for the player: expand the webview, keep the layout
+// height in sync with Telegram's viewport, and follow its light/dark scheme.
+// Every subscription returns a disposer.
 
 export const MIN_DESKTOP_WIDTH = 1024;
 
@@ -15,6 +15,9 @@ export function initializeTelegramWebApp(webApp, doc = document) {
   if (webApp) {
     try { webApp.ready?.(); } catch { /* Older clients. */ }
     try { webApp.expand?.(); } catch { /* Older clients. */ }
+    // On a phone a pull downwards would otherwise drag the whole Mini App away
+    // instead of closing the open player. Its header still closes it.
+    try { webApp.disableVerticalSwipes?.(); } catch { /* Older clients. */ }
     root.dataset.platform = String(webApp.platform || 'unknown');
     try {
       webApp.onEvent?.('viewportChanged', syncViewport);
@@ -39,6 +42,7 @@ export function applyTelegramTheme(webApp, resolveScheme, win = window) {
     try {
       webApp?.setHeaderColor?.(background);
       webApp?.setBackgroundColor?.(background);
+      webApp?.setBottomBarColor?.(background);
     } catch { /* Older Telegram clients ignore these. */ }
   };
   const sync = () => {

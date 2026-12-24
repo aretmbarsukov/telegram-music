@@ -1,16 +1,22 @@
-// Luna desktop player for Telegram Desktop / Telegram Web.
+// Luna player for Telegram on computers and phones.
 // One long-lived YouTube player + PlayerQueue sit outside the views, so moving
 // between Home, Vibe, Search and playlists never interrupts playback. Views are
 // re-rendered as HTML strings; all interaction goes through a handful of
 // delegated listeners registered once with a shared AbortSignal.
 
+import { PlayMeter } from './play-meter.js';
 import { PlayerQueue } from './player-queue.js';
 import { YouTubePlayer } from './youtube-player.js';
 import { bindPlaybackShortcuts } from './keyboard.js';
 import { bindMediaSession } from './media-keys.js';
+import { createPlayLine } from './play-line.js';
+import { bindReorder, bindSwipe } from './gestures.js';
 import { initializeTelegramWebApp, applyTelegramTheme } from './telegram-bridge.js';
-import { createApiClient } from './api.js';
-import { escapeHtml as esc, formatDuration, formatTime, paletteFor, parsePlaylistId, parseVideoId, safeThumbnail } from './format.js';
+import { createApiClient, errorText, fetchHealth } from './api.js';
+import { cleanVibeSettings, renderVibe, updateVibe } from './vibe-view.js';
+import { dress, trackLook } from './track-colours.js';
+import { createTurns } from './turns.js';
+import { escapeHtml as esc, formatDuration, formatTime, icon, paletteFor, parsePlaylistId, parseVideoId, safeThumbnail, titleText } from './format.js';
 
 const SETTINGS_KEY = 'luna:settings-v1';
 const VIBE_STALE_MS = 15 * 60_000;
@@ -19,10 +25,27 @@ const telegram = window.Telegram?.WebApp;
 const localApi = ['localhost', '127.0.0.1'].includes(location.hostname);
 const $ = selector => document.querySelector(selector);
 const $$ = selector => [...document.querySelectorAll(selector)];
-const tr = (key, vars) => {
+/** The layout with the menu at the bottom, see app.css: phones, and windows as narrow as one. */
+const phone = window.matchMedia('(max-width: 760px), (max-height: 500px) and (hover: none)');
+const hasMouse = window.matchMedia('(hover: hover)');
+const likesCalm = window.matchMedia('(prefers-reduced-motion: reduce)');
+/** The language of the app. */
+const lang = () => window.LunaI18n?.getLang?.() ?? 'ru';
+/** A text of public/i18n.js in it. An error among `vars` is put into words, too. */
+const tr = (key, vars = {}) => {
   let text = window.LunaI18n?.t?.(key) || key;
-  if (vars) for (const [name, value] of Object.entries(vars)) text = text.replaceAll(`{${name}}`, String(value));
+  for (const [name, value] of Object.entries(vars)) text = text.replaceAll(`{${name}}`, () => (value instanceof Error ? errorText(value, tr) : value));
   return text;
+};
+/**
+ * What stays on the page is kept as `told` and put into words when it is drawn,
+ * so that it follows a change of the language: an error, or [key, vars] for tr().
+ */
+const inWords = told => {
+  if (!told) return '';
+  if (told instanceof Error) return errorText(told, tr);
+  const text = tr(...told);
+  return text === told[0] ? '' : text; // A code of a server newer than this page.
 };
 
 // ---------- settings ----------
@@ -33,9 +56,10 @@ function loadSettings() {
       theme: ['light', 'dark', 'system'].includes(saved.theme) ? saved.theme : 'system',
       volume: Number.isFinite(saved.volume) ? Math.min(100, Math.max(0, saved.volume)) : 80,
       muted: Boolean(saved.muted),
+      vibe: cleanVibeSettings(saved.vibe),
     };
   } catch {
-    return { theme: 'system', volume: 80, muted: false };
+    return { theme: 'system', volume: 80, muted: false, vibe: cleanVibeSettings() };
   }
 }
 const settings = loadSettings();
@@ -53,30 +77,36 @@ const state = {
   tracks: {},
   favorites: [],
   recent: [],
-  vibe: null,
-  vibeFetchedAt: 0,
-  vibeLoading: false,
-  search: { query: '', status: 'idle', results: [], error: '' },
+  // start: { id, title } of the track the vibe is built around; next: ids loaded ahead of Play;
+  // reasons: { id: why it plays }, see whyText(); note: see inWords().
+  vibe: { settings: settings.vibe, start: null, next: [], reasons: {}, note: null, loading: false, starting: false, fetchedAt: 0, tuning: false, picking: false, artists: null },
+  search: { query: '', status: 'idle', results: [], error: null },
   route: { name: 'home', id: null },
-  connection: { status: 'loading', message: '' },
+  connection: { status: 'loading', told: null },
   queueOpen: false,
+  playerOpen: false, // Only on phones: over the whole screen.
   playback: { playing: false, loading: false, currentTime: 0, duration: 0 },
+  look: null, // Of the playing track, see track-colours.js.
   rows: [],
 };
 const playlistDetails = new Map();
 let health = null;
 let healthPromise = null;
-let seeking = false;
+/** The time under the listener's finger or chosen with the keys, in seconds. */
+let seekingTo = null;
+const playLine = createPlayLine(() => $$('.play-fill, .play-slide'));
 let lastRecorded = null;
-let vibeExtending = false;
+// The play going on: { saved, meter, duration, halfway }, `saved` resolves to its id in the history.
+let play = null;
+let reported = Promise.resolve();
+const vibeTurns = createTurns();
+let vibeSettingsTimer = null;
+let failedInARow = 0;
 let toastTimer = null;
 
 async function getHealth() {
   if (health) return health;
-  healthPromise ||= fetch('/api/health').then(response => {
-    if (!response.ok) throw new Error(`API ${response.status}`);
-    return response.json();
-  }).then(data => { health = data; return data; }).catch(() => { healthPromise = null; return null; });
+  healthPromise ||= fetchHealth().then(data => { health = data; return data; }).catch(() => { healthPromise = null; return null; });
   return healthPromise;
 }
 
@@ -84,7 +114,7 @@ const api = createApiClient({
   telegram,
   localApi,
   getHealth,
-  setConnection: (message, status) => setConnection(status, message),
+  setConnection: error => setConnection('error', error),
 });
 
 const queue = new PlayerQueue();
@@ -96,9 +126,11 @@ function rememberTrack(row) {
   const id = row?.videoId || row?.id;
   if (!id) return null;
   const previous = state.tracks[id] || {};
+  const name = row.title || previous.name || 'YouTube video';
   state.tracks[id] = {
     id,
-    title: row.title || previous.title || 'YouTube',
+    name,
+    get title() { return titleText(name, tr); },
     channel: row.channel || previous.channel || 'YouTube',
     thumbnail: row.thumbnail || previous.thumbnail || '',
     duration: row.duration || previous.duration || '',
@@ -116,13 +148,19 @@ function notify(message) {
   toastTimer = setTimeout(() => toast.classList.remove('show'), 2800);
 }
 
-function setConnection(status, message = '') {
-  state.connection = { status, message };
+/** `told`: see inWords(). */
+function setConnection(status, told = null) {
+  state.connection = { status, told };
+  renderConnection();
+}
+
+function renderConnection() {
   const badge = $('#connection-banner');
   if (!badge) return;
+  const { status, told } = state.connection;
   badge.hidden = status === 'ready';
   badge.dataset.status = status;
-  badge.querySelector('span').textContent = message;
+  badge.querySelector('span').textContent = inWords(told);
 }
 
 function cover(art, seed, className = '') {
@@ -144,22 +182,25 @@ function trackCountLabel(count) {
 }
 
 // ---------- data loading ----------
+/** The bot writes in the language of the app, so the server has to know it. */
+const introduce = () => api(`/api/me?language=${lang()}`);
+
 async function bootstrap() {
-  setConnection('loading', tr('connecting'));
+  setConnection('loading', ['connecting']);
   const ready = await getHealth();
   if (!ready) {
-    setConnection('error', tr('apiUnavailable'));
+    setConnection('error', ['error_OFFLINE']);
     render();
     return;
   }
   if (!telegram?.initData && !(localApi && health.devAuthEnabled)) {
-    setConnection('error', tr('openInTelegram'));
+    setConnection('error', ['error_NO_USER']);
     render();
     return;
   }
   try {
     const [me, playlists, history, favorites] = await Promise.all([
-      api('/api/me'),
+      introduce(),
       api('/api/playlists'),
       api('/api/history'),
       api('/api/favorites'),
@@ -171,11 +212,12 @@ async function bootstrap() {
     state.favorites = favorites.map(rememberTrack).filter(Boolean);
     setConnection('ready');
   } catch (error) {
-    setConnection('error', tr('libraryFailed', { message: error.message }));
+    setConnection('error', ['libraryFailed', { message: error }]);
   }
   render();
   const deepLink = new URLSearchParams(location.search);
   if (deepLink.get('view') === 'vibe' && !location.hash) navigate('#/vibe');
+  else if (state.route.name === 'vibe' && state.me) void preloadVibe();
   const playId = deepLink.get('play');
   if (playId) void playPlaylist(playId);
 }
@@ -230,40 +272,44 @@ async function loadPlaylist(id, { force = false } = {}) {
   return detail;
 }
 
-async function loadVibe({ refresh = false, append = false, quiet = false } = {}) {
-  if (state.vibeLoading) return [];
-  // After a failed first load there is nothing to append to, so load from the top.
-  if (append && !state.vibe?.rows?.length) append = false;
-  if (append && !state.vibe.nextCursor) {
-    if (!quiet) notify(tr('vibeNoMore'));
-    return [];
-  }
-  state.vibeLoading = true;
-  if (state.route.name === 'vibe') renderView();
+/**
+ * Asks the server what My Vibe plays next. `session`: the ids already played in
+ * this run. Null when a newer answer was there first or something else is wanted.
+ */
+async function fetchVibe(session = []) {
+  const turn = vibeTurns.take();
+  const { vibe } = state;
+  vibe.loading = true;
+  renderWave();
   try {
-    // My Vibe recommendations: new tracks only (nothing from the user's own
-    // playlists or likes), ranked on the server and paged with a cursor.
-    const params = new URLSearchParams({ limit: '20' });
-    if (append && !refresh && state.vibe?.nextCursor) params.set('cursor', state.vibe.nextCursor);
-    const data = await api(`/api/recommendations/my-vibe?${params}`);
-    const incoming = (data?.tracks || []).map(row => {
-      const id = rememberTrack(row);
-      return id ? { id, reason: row.reason || '' } : null;
-    }).filter(Boolean);
-    const rows = append ? [...(state.vibe?.rows || []), ...incoming] : incoming;
-    const unique = [...new Map(rows.map(row => [row.id, row])).values()];
-    state.vibe = { rows: unique, ids: unique.map(row => row.id), notice: data?.notice || '', nextCursor: data?.nextCursor || null };
-    state.vibeFetchedAt = Date.now();
-    if (append && !incoming.length && !quiet) notify(tr('vibeNoMore'));
-    return incoming.map(row => row.id);
+    const data = await api('/api/recommendations/my-vibe', {
+      method: 'POST',
+      body: JSON.stringify({ settings: vibe.settings, session: session.slice(-50), utcOffset: -new Date().getTimezoneOffset(), ...(vibe.start ? { trackId: vibe.start.id } : {}) }),
+    });
+    if (!vibeTurns.use(turn)) return null;
+    for (const row of data.tracks) vibe.reasons[rememberTrack(row)] = row.why;
+    vibe.note = data.note ? [`note_${data.note}`] : null;
+    vibe.coldStart = data.coldStart;
+    return data.tracks.map(row => row.videoId);
   } catch (error) {
-    notify(tr('vibeFailed', { message: error.message }));
-    state.vibe ||= { rows: [], ids: [], notice: error.message, nextCursor: null };
+    if (!vibeTurns.isLast(turn)) return null;
+    vibe.note = ['vibeFailed', { message: error }];
     return [];
   } finally {
-    state.vibeLoading = false;
-    if (state.route.name === 'vibe') renderView();
+    if (vibeTurns.isLast(turn)) vibe.loading = false;
+    renderWave();
   }
+}
+
+/** Loads the first tracks before Play is pressed, so it starts at once. False when replaced by a newer request. */
+async function preloadVibe() {
+  const ids = await fetchVibe();
+  if (!ids) return false;
+  state.vibe.next = ids;
+  state.vibe.fetchedAt = Date.now();
+  // Someone My Vibe knows nothing about is asked once per visit.
+  if (state.vibe.coldStart && !state.vibe.artists) void openArtists();
+  return true;
 }
 
 async function runSearch(query) {
@@ -272,15 +318,15 @@ async function runSearch(query) {
     notify(tr('searchMinQuery'));
     return;
   }
-  state.search = { query: text, status: 'loading', results: [], error: '' };
+  state.search = { query: text, status: 'loading', results: [], error: null };
   renderView();
   try {
     const data = await api(`/api/youtube/search?q=${encodeURIComponent(text)}`);
     const results = (data?.tracks || []).filter(row => row.videoId);
     for (const row of results) rememberTrack(row);
-    state.search = { query: text, status: results.length ? 'results' : 'empty', results, error: '' };
+    state.search = { query: text, status: results.length ? 'results' : 'empty', results, error: null };
   } catch (error) {
-    state.search = { query: text, status: 'error', results: [], error: error.message };
+    state.search = { query: text, status: 'error', results: [], error };
   }
   if (state.route.name === 'search') renderView();
 }
@@ -288,7 +334,9 @@ async function runSearch(query) {
 // ---------- playback ----------
 function startTrack(id) {
   if (!id) return;
+  finishPlay();
   lastRecorded = null;
+  Object.assign(state.playback, { currentTime: 0, duration: 0 });
   engine.load(id, { autoplay: true });
   renderNowPlaying();
   syncMediaSession();
@@ -302,7 +350,8 @@ function playIds(ids, startId, context) {
     notify(tr('nothingToPlay'));
     return;
   }
-  const first = queue.load(playable, { startId: playable.includes(startId) ? startId : null, context });
+  // A copy, so that every choice has its own context: startVibe() tells by it that something else was chosen.
+  const first = queue.load(playable, { startId: playable.includes(startId) ? startId : null, context: context && { ...context } });
   startTrack(first);
 }
 
@@ -312,7 +361,7 @@ async function playPlaylist(id, { shuffle = false } = {}) {
     if (shuffle) queue.setShuffle(true);
     playIds(detail.ids, null, { type: 'playlist', id });
   } catch (error) {
-    notify(tr('playlistFailed', { message: error.message }));
+    notify(tr('playlistFailed', { message: error }));
   }
 }
 
@@ -321,48 +370,166 @@ function step(direction, reason = 'manual') {
     engine.seek(0);
     return;
   }
+  finishPlay();
   const id = direction > 0 ? queue.next(reason) : queue.previous();
-  if (id) {
-    startTrack(id);
-    if (direction > 0) void maybeExtendVibe();
+  if (id) startTrack(id);
+  if (direction > 0 && isVibe()) {
+    void rebuildVibe({ advance: !id });
     return;
   }
-  if (direction > 0 && queue.context?.type === 'vibe') {
-    void maybeExtendVibe(true);
-    return;
-  }
+  if (id) return;
   if (reason === 'ended') notify(tr('queueFinished'));
   renderNowPlaying();
 }
 
-// My Vibe plays endlessly: when the queue gets close to its end, the next
-// page of recommendations is appended. The server keeps producing new pages
-// (and starts over from the top once everything was played).
-async function maybeExtendVibe(advance = false) {
-  if (queue.context?.type !== 'vibe' || vibeExtending) return;
-  if (!advance && queue.snapshot().upcoming.length > 3) return;
-  vibeExtending = true;
-  try {
-    const before = queue.length;
-    // Two tries: a page can come back empty while the server is still
-    // gathering the next batch from YouTube.
-    for (let attempt = 0; attempt < 2 && queue.length === before; attempt++) {
-      if (state.vibe && !state.vibe.nextCursor) break;
-      queue.enqueue(await loadVibe({ append: true, quiet: true }));
-    }
-    if (!advance) return;
-    if (queue.length > before) {
-      const id = queue.next('manual');
-      if (id) startTrack(id);
-    } else if (state.vibe?.ids?.length) {
-      // Nothing new to add: start the vibe over instead of stopping.
-      playIds(state.vibe.ids, null, { type: 'vibe' });
-    } else {
-      notify(tr('vibeNoMore'));
-    }
-  } finally {
-    vibeExtending = false;
+const isVibe = () => queue.context?.type === 'vibe';
+
+/** Tells the server how long the current track was heard: My Vibe learns from it. */
+function reportPlay() {
+  const { saved, meter, duration } = play;
+  if (!duration) return;
+  const body = JSON.stringify({ heard: Math.round(meter.heard), duration: Math.round(duration) });
+  reported = Promise.all([saved, reported])
+    .then(([id]) => id && api(`/api/history/${encodeURIComponent(id)}`, { method: 'PATCH', body })).catch(() => {});
+}
+
+function measurePlay(currentTime, duration) {
+  if (!play || !duration) return;
+  play.meter.tick(currentTime);
+  play.duration = duration;
+  if (play.halfway || play.meter.heard < duration / 2) return;
+  // Until now the next tracks were chosen for a skip. Half of the track heard
+  // means "more like this", and it is stored even if the window gets closed.
+  play.halfway = true;
+  reportPlay();
+  void rebuildVibe();
+}
+
+function finishPlay() {
+  if (play) reportPlay();
+  play = null;
+}
+
+// My Vibe is rebuilt after every track, like and dislike: what the server
+// chooses now replaces everything that was waiting in the queue.
+async function rebuildVibe({ advance = false } = {}) {
+  const played = () => queue.snapshot().items.slice(0, queue.index + 1);
+  const { index } = queue;
+  await reported;
+  if (!isVibe()) return;
+  const ids = await fetchVibe(played());
+  if (!isVibe()) return;
+  // Someone who skips quickly was already further when the answer came.
+  const heard = new Set(played());
+  const upcoming = (ids ?? []).filter(id => !heard.has(id));
+  if (upcoming.length) queue.replaceUpcoming(upcoming);
+  if (!advance || queue.index !== index) return;
+  const id = queue.next('manual');
+  if (id) startTrack(id);
+  else if (ids) notify(inWords(state.vibe.note) || tr('nothingToPlay'));
+}
+
+/** Play with nothing chosen starts My Vibe. */
+function togglePlay() {
+  if (queue.current) engine.toggle();
+  else void startVibe();
+}
+
+async function startVibe({ restart = false } = {}) {
+  const { vibe } = state;
+  if (isVibe() && queue.current && !restart) {
+    engine.toggle();
+    return;
   }
+  const { context } = queue;
+  vibe.starting = true;
+  renderNowPlaying();
+  if (restart || !vibe.next.length || Date.now() - vibe.fetchedAt > VIBE_STALE_MS) {
+    if (!await preloadVibe()) return; // New settings were chosen meanwhile: changeVibe() starts it.
+  }
+  vibe.starting = false;
+  renderNowPlaying();
+  if (queue.context !== context) return; // A playlist or a track was chosen while it loaded.
+  const ids = vibe.next;
+  vibe.next = [];
+  if (!ids.length) {
+    notify(inWords(vibe.note) || tr('nothingToPlay'));
+    return;
+  }
+  queue.setShuffle(false);
+  playIds(ids, null, { type: 'vibe' });
+}
+
+/** Applies new settings: at once while My Vibe plays, otherwise for the next Play. */
+function changeVibe(settingsPatch, start = null) {
+  const { vibe } = state;
+  Object.assign(vibe.settings, settingsPatch);
+  vibe.start = start;
+  vibe.next = [];
+  vibeTurns.forget(); // An answer for the old settings is of no use.
+  saveSettings();
+  renderWave();
+  clearTimeout(vibeSettingsTimer);
+  // Several chips are often chosen in a row; only the final choice is worth a search.
+  vibeSettingsTimer = setTimeout(() => { void (vibe.starting || (isVibe() && state.playback.playing) ? startVibe({ restart: true }) : preloadVibe()); }, 900);
+}
+
+/** Shows the choice of favourite artists. */
+async function openArtists() {
+  const { vibe } = state;
+  vibe.picking = true;
+  try {
+    const { groups, chosen, max } = await api('/api/recommendations/artists');
+    vibe.artists = { groups, chosen: new Set(chosen), max, saving: false };
+  } catch (error) {
+    vibe.picking = false;
+    notify(tr('vibeFailed', { message: error }));
+  }
+  renderWave();
+}
+
+function toggleArtist(name) {
+  const { chosen, max } = state.vibe.artists;
+  if (chosen.has(name)) chosen.delete(name);
+  else if (chosen.size < max) chosen.add(name);
+  renderWave();
+}
+
+async function saveArtists() {
+  const { vibe } = state;
+  vibe.artists.saving = true;
+  renderWave();
+  try {
+    await api('/api/recommendations/artists', { method: 'PUT', body: JSON.stringify({ artists: [...vibe.artists.chosen] }) });
+    vibe.picking = false;
+    changeVibe({});
+  } catch (error) {
+    notify(tr('vibeFailed', { message: error }));
+  }
+  vibe.artists.saving = false;
+  renderWave();
+}
+
+function startVibeFromTrack(id) {
+  clearTimeout(vibeSettingsTimer);
+  Object.assign(state.vibe.settings, cleanVibeSettings());
+  saveSettings();
+  state.vibe.start = { id, title: state.tracks[id]?.title || 'YouTube' };
+  navigate('#/vibe');
+  void startVibe({ restart: true });
+}
+
+async function dislikeCurrent() {
+  const id = queue.current;
+  if (!id) return;
+  state.favorites = state.favorites.filter(item => item !== id);
+  const saved = api(`/api/tracks/${encodeURIComponent(id)}/signal`, { method: 'POST', body: JSON.stringify({ signal: 'dislike' }) }).catch(() => {});
+  notify(tr('disliked'));
+  const next = queue.next('manual');
+  if (next) startTrack(next);
+  else if (!isVibe()) engine.pause();
+  await saved;
+  await rebuildVibe({ advance: !next });
 }
 
 function recordPlayback(id) {
@@ -370,7 +537,9 @@ function recordPlayback(id) {
   lastRecorded = id;
   if (!state.recent.includes(id)) state.recent.unshift(id);
   else state.recent = [id, ...state.recent.filter(item => item !== id)];
-  api('/api/history', { method: 'POST', body: JSON.stringify({ videoId: id }) }).catch(() => {});
+  const saved = api('/api/history', { method: 'POST', body: JSON.stringify({ videoId: id, ...(isVibe() ? { source: 'vibe' } : {}) }) })
+    .then(row => row.id).catch(() => null);
+  play = { saved, meter: new PlayMeter(), duration: 0, halfway: false };
 }
 
 function setVolume(percent) {
@@ -379,6 +548,14 @@ function setVolume(percent) {
   engine.setVolume(settings.volume / 100);
   engine.setMuted(settings.muted);
   saveSettings();
+}
+
+/** A finger cannot hover: where the slider is hidden, the first tap on the speaker opens it and the next one mutes. */
+function openVolume({ pointerType }) {
+  const box = $('#volume-box');
+  if (pointerType !== 'touch' || box.classList.contains('is-open') || !window.matchMedia('(max-width: 900px)').matches) return false;
+  box.classList.add('is-open');
+  return true;
 }
 
 function toggleMute() {
@@ -396,10 +573,29 @@ async function toggleFavorite(id) {
   try {
     await api(`/api/favorites/${encodeURIComponent(id)}`, { method: wasFavorite ? 'DELETE' : 'POST' });
     state.favorites = wasFavorite ? state.favorites.filter(item => item !== id) : [id, ...state.favorites];
-      renderNowPlaying();
-    renderView();
+    renderNowPlaying();
+    // A list of a thousand rows is not built anew for one heart, unless the list itself changes.
+    if (['favorites', 'playlists', 'vibe'].includes(state.route.name)) renderView();
+    else renderHeart(id);
+    if (isVibe() && id === queue.current) {
+      if (!wasFavorite) pulseWave();
+      void rebuildVibe();
+    }
   } catch (error) {
-    notify(tr('favoriteFailed', { message: error.message }));
+    notify(tr('favoriteFailed', { message: error }));
+  }
+}
+
+/** Fills or empties the heart of a track in the list on the page. */
+function renderHeart(id) {
+  const liked = state.favorites.includes(id), label = tr(liked ? 'removeFavorite' : 'addFavorite');
+  for (const row of $$('.track-row')) {
+    if (row.dataset.id !== id) continue;
+    const heart = row.querySelector('.heart');
+    heart.classList.toggle('is-active', liked);
+    heart.setAttribute('aria-pressed', String(liked));
+    heart.setAttribute('aria-label', label);
+    heart.title = label;
   }
 }
 
@@ -419,8 +615,82 @@ async function addToPlaylist(playlistId, videoId) {
     renderSidebar();
     renderView();
   } catch (error) {
-    notify(/already/i.test(error.message) ? tr('alreadyInPlaylist') : error.message);
+    notify(errorText(error, tr));
   }
+}
+
+// ---------- what lies over the page ----------
+/** A phone has no room for rows of buttons: they wait here. `lines`: { sign, label, run, danger }. */
+function openMenu({ art = '', title, note = '', lines }) {
+  const sheet = $('#menu-sheet');
+  const body = $('#menu-body');
+  body.innerHTML = `<div class="sheet-head">${art}<span class="title-text"><b id="menu-title">${esc(title)}</b>${note ? `<small>${esc(note)}</small>` : ''}</span></div>${lines.map(({ sign, label, danger }, index) => `<button type="button" class="sheet-line${danger ? ' danger-text' : ''}" data-line="${index}">${sign}<span>${esc(label)}</span></button>`).join('')}`;
+  body.onclick = event => {
+    const line = event.target.closest('[data-line]');
+    if (!line) return;
+    sheet.close();
+    lines[Number(line.dataset.line)].run();
+  };
+  sheet.showModal();
+  syncBackButton();
+}
+
+/** Lines that press the buttons which stand there on a computer. */
+const linesOf = buttons => buttons.map(button => ({
+  sign: button.querySelector('.icon')?.outerHTML ?? '', label: button.title || button.textContent.trim(), danger: button.classList.contains('danger-text'), run: () => handleAction(button),
+}));
+
+function openRowMenu(row) {
+  const { id } = row.dataset;
+  const track = state.tracks[id] ?? { title: id };
+  openMenu({ art: cover(track.thumbnail, id, 'art-sm'), title: track.title, note: track.channel, lines: linesOf([...row.querySelectorAll('.col-actions .icon-button:not(.row-menu)')]) });
+}
+
+function openTrackMenu(id) {
+  const track = state.tracks[id];
+  if (!track) return;
+  openMenu({ art: cover(track.thumbnail, id, 'art-sm'), title: track.title, note: track.channel, lines: [
+    { sign: icon('plus'), label: tr('addToPlaylist'), run: () => addToPlaylistModal(id) },
+    { sign: icon('spark'), label: tr('vibeByTrack'), run: () => startVibeFromTrack(id) },
+  ] });
+}
+
+/** On a phone the small player opens over the whole screen. */
+async function openPlayer(open) {
+  if (open === state.playerOpen) return;
+  const bar = $('#player-bar');
+  state.playerOpen = open;
+  if (!open && !likesCalm.matches) await bar.animate([{ transform: bar.style.transform || 'none' }, { transform: 'translateY(100%)' }], { duration: 230, easing: 'ease-in' }).finished;
+  bar.style.transform = '';
+  bar.classList.toggle('is-open', state.playerOpen);
+  for (const part of [$('#main'), $('#tabbar')]) part.inert = state.playerOpen;
+  renderCover();
+  syncBackButton();
+}
+
+const dialogs = $$('dialog');
+const isTuning = () => phone.matches && state.route.name === 'vibe' && (state.vibe.tuning || state.vibe.picking);
+
+/** Closes what lies on top of the page. False when nothing does. */
+function uncover() {
+  const dialog = dialogs.find(({ open }) => open);
+  if (engine.blocked) engine.pause();
+  else if (dialog) dialog.close();
+  else if (phone.matches && state.queueOpen) { state.queueOpen = false; renderQueue(); }
+  else if (state.playerOpen) void openPlayer(false);
+  else if (isTuning()) { state.vibe.tuning = state.vibe.picking = false; renderWave(); }
+  else return false;
+  syncBackButton();
+  return true;
+}
+
+/** Telegram's button in the header (on Android also the phone's own) leaves the page or what lies over it. */
+function syncBackButton() {
+  const back = telegram?.BackButton;
+  if (!back) return;
+  const isCovered = dialogs.some(({ open }) => open) || state.playerOpen || (phone.matches && state.queueOpen) || isTuning();
+  if (state.route.name === 'home' && !isCovered) back.hide();
+  else back.show();
 }
 
 // ---------- modals ----------
@@ -428,6 +698,7 @@ function openModal({ title, body, submit, onSubmit, danger = false }) {
   const dialog = $('#modal');
   $('#modal-content').innerHTML = `<h2 class="modal-title">${esc(title)}</h2>${body}<p id="modal-error" class="form-error" role="alert" hidden></p><div class="modal-actions"><button type="submit" value="cancel" class="button ghost" formnovalidate>${esc(tr('cancel'))}</button><button type="button" id="modal-submit" class="button ${danger ? 'danger' : 'primary'}">${esc(submit)}</button></div>`;
   dialog.showModal();
+  syncBackButton();
   const submitButton = $('#modal-submit');
   submitButton.onclick = async () => {
     const error = $('#modal-error');
@@ -437,7 +708,7 @@ function openModal({ title, body, submit, onSubmit, danger = false }) {
       const result = await onSubmit({ setSubmitLabel: label => { submitButton.textContent = label; } });
       if (result !== false) dialog.close();
     } catch (failure) {
-      error.textContent = failure instanceof Error ? failure.message : String(failure);
+      error.textContent = errorText(failure, tr);
       error.hidden = false;
     } finally {
       submitButton.disabled = false;
@@ -581,7 +852,7 @@ async function removeFromPlaylist(playlistId, videoId) {
     renderView();
     notify(tr('removed'));
   } catch (error) {
-    notify(error.message);
+    notify(errorText(error, tr));
   }
 }
 
@@ -593,7 +864,7 @@ async function syncPlaylist(id) {
     renderView();
     notify(tr('synced', { added: result.added ?? 0, removed: result.removed ?? 0 }));
   } catch (error) {
-    notify(tr('syncFailed', { message: error.message }));
+    notify(tr('syncFailed', { message: error }));
   }
 }
 
@@ -614,21 +885,20 @@ function onRouteChange() {
   renderSidebar();
   renderView();
   $('#main-scroll')?.scrollTo?.({ top: 0 });
-  const back = telegram?.BackButton;
-  if (back) state.route.name === 'home' ? back.hide() : back.show();
+  void openPlayer(false);
+  syncBackButton();
   if (state.route.name === 'playlist' && state.route.id) {
     // Always refetch: tracks added on YouTube arrive through the server sync.
     const hadCache = playlistDetails.has(state.route.id);
     const id = state.route.id;
     loadPlaylist(id, { force: true }).then(() => { if (state.route.id === id) { renderSidebar(); renderView(); } }).catch(error => {
-      if (!hadCache && state.route.id === id) $('#view').innerHTML = emptyState(tr('playlistFailed', { message: error.message }));
+      if (!hadCache && state.route.id === id) $('#view').innerHTML = emptyState(tr('playlistFailed', { message: error }));
     });
   }
   if (state.route.name === 'home' || state.route.name === 'playlists') void refreshPlaylists();
-  if (state.route.name === 'vibe' && (!state.vibe || Date.now() - state.vibeFetchedAt > VIBE_STALE_MS) && state.connection.status !== 'error') {
-    void loadVibe();
-  }
-  if (state.route.name === 'search') setTimeout(() => $('#search-input')?.focus(), 0);
+  if (state.route.name === 'vibe' && state.me && !isVibe() && !state.vibe.loading && Date.now() - state.vibe.fetchedAt > VIBE_STALE_MS) void preloadVibe();
+  // On a phone the keyboard would cover half of the page before anybody asked for it.
+  if (state.route.name === 'search' && hasMouse.matches) setTimeout(() => $('#search-input')?.focus(), 0);
 }
 
 // ---------- rendering ----------
@@ -643,7 +913,8 @@ function render() {
 function renderSidebar() {
   const route = state.route;
   $$('[data-nav]').forEach(link => {
-    const active = link.dataset.nav === route.name || (link.dataset.nav === 'playlists' && route.name === 'playlist' && !route.id);
+    const active = link.dataset.nav === route.name || (link.dataset.nav === 'playlists' && route.name === 'playlist' && !route.id)
+      || (link.dataset.nav === 'library' && ['playlists', 'playlist', 'favorites', 'recent'].includes(route.name));
     link.classList.toggle('active', active);
     if (active) link.setAttribute('aria-current', 'page');
     else link.removeAttribute('aria-current');
@@ -662,7 +933,12 @@ function emptyState(message) {
   return `<div class="empty-state">${esc(message)}</div>`;
 }
 
-function trackTable(ids, { context, reasons = null, playlistId = null, showAdd = false } = {}) {
+/** A round button with a sign instead of words. */
+function signButton(action, label, sign, { playlist = '', className = '' } = {}) {
+  return `<button type="button" class="icon-button${className ? ` ${className}` : ''}" data-action="${action}"${playlist ? ` data-playlist="${esc(playlist)}"` : ''} aria-label="${esc(label)}" title="${esc(label)}">${sign}</button>`;
+}
+
+function trackTable(ids, { context, playlistId = null, showAdd = false } = {}) {
   state.rows = ids;
   state.rowsContext = context;
   if (!ids.length) return '';
@@ -671,23 +947,23 @@ function trackTable(ids, { context, reasons = null, playlistId = null, showAdd =
     const track = state.tracks[id] || { title: id, channel: 'YouTube' };
     const unavailable = track.availability === 'UNAVAILABLE' || queue.isUnavailable(id);
     const favorite = state.favorites.includes(id);
-    const extra = reasons?.[id] ? `<span class="reason">${esc(reasons[id])}</span>` : '';
     return `<div class="track-row${id === current ? ' is-current' : ''}${unavailable ? ' is-unavailable' : ''}" role="row" data-row="${index}" data-id="${esc(id)}" tabindex="-1">
-      <span class="col-index" role="cell"><span class="index-number">${index + 1}</span><span class="index-eq" aria-hidden="true"><i></i><i></i><i></i></span><button class="row-play" type="button" data-action="play-row" aria-label="${esc(tr('play'))}">▶</button></span>
-      <span class="col-title" role="cell">${cover(track.thumbnail, id, 'art-row')}<span class="title-text"><b title="${esc(track.title)}">${esc(track.title)}</b><small>${esc(unavailable ? tr('unavailable') : track.channel || 'YouTube')}</small></span></span>
-      ${reasons ? `<span class="col-extra" role="cell">${extra}</span>` : ''}
+      <span class="col-index" role="cell"><span class="index-number">${index + 1}</span><span class="index-eq" aria-hidden="true"><i></i><i></i><i></i></span><button class="row-play" type="button" data-action="play-row" aria-label="${esc(`${tr('play')}: ${track.title}`)}">${icon('play')}</button></span>
+      <span class="col-title" role="cell">${cover(track.thumbnail, id, 'art-row')}<span class="title-text"><b title="${esc(track.title)}">${esc(track.title)}</b><small>${esc(unavailable ? tr('unavailable') : track.channel || 'YouTube')}${track.duration ? `<span class="row-length"> · ${esc(formatDuration(track.duration))}</span>` : ''}</small></span></span>
       <span class="col-actions" role="cell">
-        <button type="button" class="icon-button heart${favorite ? ' is-active' : ''}" data-action="favorite" aria-pressed="${favorite}" aria-label="${esc(tr(favorite ? 'removeFavorite' : 'addFavorite'))}" title="${esc(tr(favorite ? 'removeFavorite' : 'addFavorite'))}">${favorite ? '♥' : '♡'}</button>
-        <button type="button" class="icon-button" data-action="play-next" aria-label="${esc(tr('playNext'))}" title="${esc(tr('playNext'))}">⤴</button>
-        <button type="button" class="icon-button" data-action="enqueue" aria-label="${esc(tr('addToQueue'))}" title="${esc(tr('addToQueue'))}">≡+</button>
-        ${showAdd ? `<button type="button" class="icon-button" data-action="add-to-playlist" aria-label="${esc(tr('addToPlaylist'))}" title="${esc(tr('addToPlaylist'))}">＋</button>` : ''}
-        ${playlistId ? `<button type="button" class="icon-button" data-action="remove-from-playlist" data-playlist="${esc(playlistId)}" aria-label="${esc(tr('removeFromPlaylist'))}" title="${esc(tr('removeFromPlaylist'))}">×</button>` : ''}
+        <button type="button" class="icon-button heart${favorite ? ' is-active' : ''}" data-action="favorite" aria-pressed="${favorite}" aria-label="${esc(tr(favorite ? 'removeFavorite' : 'addFavorite'))}" title="${esc(tr(favorite ? 'removeFavorite' : 'addFavorite'))}">${icon('heart')}</button>
+        ${signButton('vibe-by-track', tr('vibeByTrack'), icon('spark'))}
+        ${signButton('play-next', tr('playNext'), icon('play-next'))}
+        ${signButton('enqueue', tr('addToQueue'), icon('enqueue'))}
+        ${showAdd ? signButton('add-to-playlist', tr('addToPlaylist'), icon('plus')) : ''}
+        ${playlistId ? signButton('remove-from-playlist', tr('removeFromPlaylist'), icon('close'), { playlist: playlistId }) : ''}
+        ${signButton('row-menu', tr('actions'), icon('more'), { className: 'row-menu' })}
       </span>
       <span class="col-duration" role="cell">${esc(formatDuration(track.duration))}</span>
     </div>`;
   }).join('');
-  return `<div class="track-table${reasons ? ' has-extra' : ''}" role="table" aria-label="${esc(tr('tracks'))}">
-    <div class="track-head" role="row"><span role="columnheader">#</span><span role="columnheader">${esc(tr('title'))}</span>${reasons ? `<span role="columnheader">${esc(tr('why'))}</span>` : ''}<span role="columnheader" class="sr-only">${esc(tr('actions'))}</span><span role="columnheader" class="col-duration">◷</span></div>
+  return `<div class="track-table" role="table" aria-label="${esc(tr('tracks'))}">
+    <div class="track-head" role="row"><span role="columnheader">#</span><span role="columnheader">${esc(tr('title'))}</span><span role="columnheader" class="sr-only">${esc(tr('actions'))}</span><span role="columnheader" class="col-duration">${icon('clock')}</span></div>
     ${rows}
   </div>`;
 }
@@ -701,7 +977,7 @@ function pageHeader({ eyebrow, title, meta = '', art = '', seed = title, actions
 }
 
 function bigPlayButton(action, extra = '') {
-  return `<button type="button" class="play-fab" data-action="${action}" ${extra} aria-label="${esc(tr('play'))}" title="${esc(tr('play'))}">▶</button>`;
+  return `<button type="button" class="play-fab" data-action="${action}" ${extra} aria-label="${esc(tr('play'))}" title="${esc(tr('play'))}">${icon('play')}</button>`;
 }
 
 function renderView() {
@@ -710,13 +986,13 @@ function renderView() {
   const { name, id } = state.route;
   const crumb = $('#crumb');
   if (state.connection.status === 'error' && !state.playlists.length && name !== 'search') {
-    view.innerHTML = pageHeader({ eyebrow: 'LUNA', title: tr('welcome') }) + emptyState(state.connection.message);
+    view.innerHTML = pageHeader({ eyebrow: 'LUNA', title: tr('welcome') }) + emptyState(inWords(state.connection.told));
     if (crumb) crumb.textContent = tr('home');
     return;
   }
   let html = '';
   if (name === 'home') html = renderHome();
-  else if (name === 'vibe') html = renderVibe();
+  else if (name === 'vibe') html = renderVibe({ tr });
   else if (name === 'search') html = renderSearch();
   else if (name === 'playlists') html = renderPlaylists();
   else if (name === 'playlist') html = renderPlaylist(id);
@@ -728,7 +1004,14 @@ function renderView() {
     view.querySelector('#search-results').innerHTML = renderSearchResults();
     return;
   }
+  // The wave stays in the page: a re-render would restart its animation.
+  if (name === 'vibe' && view.querySelector('#wave') && view.dataset.lang === document.documentElement.lang) {
+    renderWave();
+    return;
+  }
+  view.dataset.lang = document.documentElement.lang;
   view.innerHTML = html;
+  if (name === 'vibe') renderWave();
 }
 
 function greeting() {
@@ -737,34 +1020,39 @@ function greeting() {
 }
 
 function renderHome() {
-  const tiles = state.playlists.slice(0, 6).map(p => `<a class="quick-tile" href="#/playlist/${encodeURIComponent(p.id)}">${cover(playlistArt(p), p.id, 'art-tile')}<b>${esc(p.name)}</b><button type="button" class="tile-play" data-action="play-playlist" data-playlist="${esc(p.id)}" aria-label="${esc(tr('play'))}">▶</button></a>`).join('');
+  const tiles = state.playlists.slice(0, 6).map(p => `<a class="quick-tile" href="#/playlist/${encodeURIComponent(p.id)}">${cover(playlistArt(p), p.id, 'art-tile')}<b>${esc(p.name)}</b><button type="button" class="tile-play" data-action="play-playlist" data-playlist="${esc(p.id)}" aria-label="${esc(tr('play'))}">${icon('play')}</button></a>`).join('');
   const recent = state.recent.slice(0, 10);
   return `<section class="home-hero"><h1>${esc(greeting())}</h1><p>${esc(tr('homeCopy'))}</p></section>
     ${tiles ? `<div class="quick-grid">${tiles}</div>` : `<div class="empty-state">${esc(tr('noPlaylistsYet'))} <button type="button" class="button primary" data-action="import">${esc(tr('importPlaylist'))}</button></div>`}
-    <section class="shelf"><div class="shelf-head"><h2>${esc(tr('myVibe'))}</h2><a href="#/vibe">${esc(tr('open'))}</a></div><a class="vibe-banner" href="#/vibe"><span class="vibe-orb" aria-hidden="true"></span><span><b>${esc(tr('vibe'))}</b><small>${esc(tr('vibeCopy'))}</small></span><button type="button" class="play-fab small" data-action="play-vibe" aria-label="${esc(tr('vibePlay'))}">▶</button></a></section>
+    <section class="shelf vibe-shelf"><div class="shelf-head"><h2>${esc(tr('myVibe'))}</h2><a href="#/vibe">${esc(tr('open'))}</a></div><a class="vibe-banner" href="#/vibe"><span class="vibe-orb" aria-hidden="true"></span><span><b>${esc(tr('vibe'))}</b><small>${esc(tr('vibeCopy'))}</small></span><button type="button" class="play-fab small" data-action="play-vibe" aria-label="${esc(tr('vibePlay'))}">${icon('play')}</button></a></section>
     <section class="shelf"><div class="shelf-head"><h2>${esc(tr('recentTracks'))}</h2>${recent.length ? `<a href="#/recent">${esc(tr('all'))}</a>` : ''}</div>${trackTable(recent, { context: { type: 'recent' }, showAdd: true }) || emptyState(tr('recentEmpty'))}</section>`;
 }
 
-function renderVibe() {
-  const vibe = state.vibe;
-  const reasons = vibe ? Object.fromEntries(vibe.rows.filter(row => row.reason).map(row => [row.id, row.reason])) : null;
-  const header = pageHeader({
-    eyebrow: tr('personal'),
-    title: tr('vibe'),
-    meta: esc(tr('vibeCopy')),
-    art: '<span class="art art-header vibe-art" aria-hidden="true">✦</span>',
-    tone: 'vibe',
-    actions: `${bigPlayButton('play-vibe')}<button type="button" class="button ghost" data-action="vibe-refresh">${esc(tr('refresh'))}</button><button type="button" class="button ghost" data-action="vibe-more" ${state.vibeLoading ? 'disabled' : ''}>${esc(tr('more'))}</button>`,
+function renderWave() {
+  if (state.route.name !== 'vibe') return;
+  const id = queue.current;
+  updateVibe($('#view'), {
+    vibe: state.vibe,
+    note: inWords(state.vibe.note),
+    track: id ? { ...state.tracks[id], id } : null,
+    trackArt: id ? cover(state.tracks[id]?.thumbnail, id, 'art-now') : '',
+    look: state.look,
+    favorite: state.favorites.includes(id),
+    active: isVibe(),
+    playing: state.playback.playing,
+    tr,
   });
-  if (!vibe && state.vibeLoading) return header + emptyState(tr('loading'));
-  const notice = vibe?.notice ? `<p class="notice">${esc(vibe.notice)}</p>` : '';
-  return header + notice + (trackTable(vibe?.ids || [], { context: { type: 'vibe' }, reasons, showAdd: true }) || emptyState(tr('vibeEmpty')));
+}
+
+/** A like makes the wave flash. */
+function pulseWave() {
+  $('#view .wave-art')?.animate?.([{ filter: 'brightness(1)' }, { filter: 'brightness(1.8)' }, { filter: 'brightness(1)' }], { duration: 900, easing: 'ease-out' });
 }
 
 function renderSearchResults() {
   const search = state.search;
   if (search.status === 'loading') return `<div class="skeleton" aria-label="${esc(tr('loading'))}">${'<i></i>'.repeat(6)}</div>`;
-  if (search.status === 'error') return emptyState(search.error);
+  if (search.status === 'error') return emptyState(errorText(search.error, tr));
   if (search.status === 'empty') return emptyState(tr('noResults'));
   if (search.status === 'idle') return emptyState(tr('searchHint'));
   return trackTable(search.results.map(row => row.videoId), { context: { type: 'search' }, showAdd: true });
@@ -772,28 +1060,30 @@ function renderSearchResults() {
 
 function renderSearch() {
   return `<section class="search-page"><h1>${esc(tr('search'))}</h1>
-    <form id="search-form" class="search-form" role="search"><span aria-hidden="true">⌕</span><input id="search-input" type="search" autocomplete="off" value="${esc(state.search.query)}" placeholder="${esc(tr('searchPlaceholder'))}" aria-label="${esc(tr('searchPlaceholder'))}"><button class="button primary" type="submit">${esc(tr('search'))}</button></form>
+    <form id="search-form" class="search-form" role="search"><input id="search-input" type="search" autocomplete="off" enterkeyhint="search" value="${esc(state.search.query)}" placeholder="${esc(tr('searchPlaceholder'))}" aria-label="${esc(tr('searchPlaceholder'))}"><button class="button primary" type="submit" aria-label="${esc(tr('search'))}">${icon('search')}<span>${esc(tr('search'))}</span></button></form>
     <div id="search-results">${renderSearchResults()}</div></section>`;
 }
 
 function renderPlaylists() {
-  const cards = state.playlists.map(p => `<a class="card" href="#/playlist/${encodeURIComponent(p.id)}">${cover(playlistArt(p), p.id, 'art-card')}<button type="button" class="card-play" data-action="play-playlist" data-playlist="${esc(p.id)}" aria-label="${esc(tr('play'))}">▶</button><b>${esc(p.name)}</b><small>${esc(trackCountLabel(p.trackCount))}</small></a>`).join('');
+  const cards = state.playlists.map(p => `<a class="card" href="#/playlist/${encodeURIComponent(p.id)}">${cover(playlistArt(p), p.id, 'art-card')}<button type="button" class="card-play" data-action="play-playlist" data-playlist="${esc(p.id)}" aria-label="${esc(tr('play'))}">${icon('play')}</button><b>${esc(p.name)}</b><small>${esc(trackCountLabel(p.trackCount))}</small></a>`).join('');
+  // On a computer these two stand in the side bar.
+  const own = [['favorites', icon('heart')], ['recent', icon('clock')]].map(([name, sign]) => `<a class="card only-phone" href="#/${name}"><span class="art art-card ${name}-art" aria-hidden="true">${sign}</span><b>${esc(tr(name))}</b><small>${esc(trackCountLabel(state[name].length))}</small></a>`).join('');
   return pageHeader({
     eyebrow: tr('library'),
     title: tr('playlists'),
-    actions: `<button type="button" class="button primary" data-action="create-playlist">＋ ${esc(tr('newPlaylist'))}</button><button type="button" class="button ghost" data-action="import">↧ ${esc(tr('importPlaylist'))}</button>`,
-  }) + (cards ? `<div class="card-grid">${cards}</div>` : emptyState(tr('noPlaylistsYet')));
+    actions: `<button type="button" class="button primary" data-action="create-playlist">${icon('plus')}${esc(tr('newPlaylist'))}</button><button type="button" class="button ghost" data-action="import">${icon('import')}${esc(tr('importPlaylist'))}</button>`,
+  }) + `<div class="card-grid">${own}${cards}</div>${cards ? '' : emptyState(tr('noPlaylistsYet'))}`;
 }
 
 function renderPlaylist(id) {
   const summary = state.playlists.find(p => p.id === id);
   const detail = playlistDetails.get(id);
-  if (!summary && !detail) return emptyState(state.connection.status === 'loading' ? tr('loading') : tr('playlistMissing'));
+  if (!summary && !detail) return emptyState(state.connection.status === 'loading' ? tr('loading') : tr('error_NOT_FOUND'));
   const name = detail?.name || summary?.name || '';
   const youtube = detail?.youtube || summary?.youtube;
   const count = detail ? detail.ids.length : summary.trackCount;
   const meta = [esc(trackCountLabel(count))];
-  if (youtube?.lastSuccessAt) meta.push(esc(tr('lastSync', { date: new Date(youtube.lastSuccessAt).toLocaleString() })));
+  if (youtube?.lastSuccessAt) meta.push(esc(tr('lastSync', { date: new Date(youtube.lastSuccessAt).toLocaleString(lang()) })));
   const header = pageHeader({
     eyebrow: youtube ? tr('youtubePlaylist') : tr('playlist'),
     title: name,
@@ -801,11 +1091,12 @@ function renderPlaylist(id) {
     art: cover(summary ? playlistArt(summary) : '', id, 'art-header'),
     seed: id,
     actions: `${bigPlayButton('play-playlist', `data-playlist="${esc(id)}"`)}
-      <button type="button" class="icon-button big${queue.shuffle ? ' is-active' : ''}" data-action="shuffle-playlist" data-playlist="${esc(id)}" aria-label="${esc(tr('shufflePlay'))}" title="${esc(tr('shufflePlay'))}">⤨</button>
-      <button type="button" class="button ghost" data-action="add-track" data-playlist="${esc(id)}">＋ ${esc(tr('addTrack'))}</button>
-      ${youtube ? `<button type="button" class="button ghost" data-action="sync" data-playlist="${esc(id)}">⟳ ${esc(tr('sync'))}</button>` : ''}
-      <button type="button" class="button ghost" data-action="rename" data-playlist="${esc(id)}">${esc(tr('rename'))}</button>
-      <button type="button" class="button ghost danger-text" data-action="delete-playlist" data-playlist="${esc(id)}">${esc(tr('delete'))}</button>`,
+      <button type="button" class="icon-button big${queue.shuffle ? ' is-active' : ''}" data-action="shuffle-playlist" data-playlist="${esc(id)}" aria-label="${esc(tr('shufflePlay'))}" title="${esc(tr('shufflePlay'))}">${icon('shuffle')}</button>
+      <button type="button" class="button ghost" data-action="add-track" data-playlist="${esc(id)}">${icon('plus')}${esc(tr('addTrack'))}</button>
+      ${youtube ? `<button type="button" class="button ghost" data-action="sync" data-playlist="${esc(id)}">${icon('sync')}${esc(tr('sync'))}</button>` : ''}
+      <button type="button" class="button ghost" data-action="rename" data-playlist="${esc(id)}">${icon('edit')}${esc(tr('rename'))}</button>
+      <button type="button" class="button ghost danger-text" data-action="delete-playlist" data-playlist="${esc(id)}">${icon('trash')}${esc(tr('delete'))}</button>
+      ${signButton('playlist-menu', tr('actions'), icon('more'), { className: 'big only-phone' })}`,
   });
   if (!detail) return header + emptyState(tr('loading'));
   return header + (trackTable(detail.ids, { context: { type: 'playlist', id }, playlistId: id }) || emptyState(tr('playlistEmpty')));
@@ -816,7 +1107,7 @@ function renderTrackPage(type, ids, title, emptyText) {
     eyebrow: tr('library'),
     title,
     meta: esc(trackCountLabel(ids.length)),
-    art: `<span class="art art-header ${type}-art" aria-hidden="true">${type === 'favorites' ? '♥' : '◷'}</span>`,
+    art: `<span class="art art-header ${type}-art" aria-hidden="true">${type === 'favorites' ? icon('heart') : icon('clock')}</span>`,
     tone: type,
     actions: ids.length ? bigPlayButton('play-rows') : '',
   }) + (trackTable(ids, { context: { type }, showAdd: true }) || emptyState(emptyText));
@@ -830,23 +1121,66 @@ function highlightRows() {
   });
 }
 
+/** The page of the playlist, or of My Vibe, that plays now. */
+function playingFrom() {
+  const { type, id } = queue.context ?? {};
+  return type === 'playlist' ? `#/playlist/${encodeURIComponent(id)}` : `#/${type ?? 'home'}`;
+}
+
+/** The big picture of the open player: the small one, until YouTube's big one is here. For some videos it has none and sends a tiny grey picture. */
+function renderCover() {
+  const box = $('#player-cover');
+  const id = queue.current;
+  if (!state.playerOpen || !id || box.dataset.id === id) return;
+  box.dataset.id = id;
+  box.innerHTML = cover(state.tracks[id]?.thumbnail, id, 'art-cover');
+  const big = document.createElement('img');
+  big.referrerPolicy = 'no-referrer';
+  big.onload = () => { if (big.naturalWidth > 480 && box.dataset.id === id) box.querySelector('img')?.setAttribute('src', big.src); };
+  big.src = `https://i.ytimg.com/vi/${encodeURIComponent(id)}/maxresdefault.jpg`;
+}
+
+/** Gives the player bar and the light of My Vibe the colours of the playing track. */
+async function takeColours() {
+  const id = queue.current;
+  const look = id ? await trackLook({ id, title: state.tracks[id]?.title, mood: isVibe() ? state.vibe.settings.mood : null }) : null;
+  // A track that cannot be played is skipped at once: its colours would only flash.
+  await new Promise(resolve => { setTimeout(resolve, 400); });
+  if (id !== queue.current || look === state.look) return;
+  state.look = look;
+  dress($('#player-bar'), look);
+  renderWave();
+}
+
 function renderNowPlaying() {
   const id = queue.current;
   const track = id ? state.tracks[id] : null;
   const box = $('#now-playing');
   if (box) {
-    box.innerHTML = track
-      ? `${cover(track.thumbnail, id, 'art-now')}<span class="now-text"><b title="${esc(track.title)}">${esc(track.title)}</b><small>${esc(track.channel || 'YouTube')}</small></span><button type="button" class="icon-button heart${state.favorites.includes(id) ? ' is-active' : ''}" data-action="favorite-current" aria-label="${esc(tr(state.favorites.includes(id) ? 'removeFavorite' : 'addFavorite'))}">${state.favorites.includes(id) ? '♥' : '♡'}</button>`
+    const liked = state.favorites.includes(id), heart = tr(liked ? 'removeFavorite' : 'addFavorite');
+    const html = track
+      ? `<a class="now-link" href="${playingFrom()}" title="${esc(tr(phone.matches ? 'openPlayer' : 'openPlayingFrom'))}">${cover(track.thumbnail, id, 'art-now')}<span class="now-text"><b title="${esc(track.title)}">${esc(track.title)}</b><small>${esc(track.channel || 'YouTube')}</small></span></a>
+        <button type="button" class="icon-button heart${liked ? ' is-active' : ''}" data-action="favorite-current" aria-pressed="${liked}" aria-label="${esc(heart)}" title="${esc(heart)}">${icon('heart')}</button>
+        <button type="button" class="icon-button dislike" data-action="dislike-current" aria-label="${esc(tr('dislike'))}" title="${esc(tr('dislike'))}">${icon('dislike')}</button>`
       : `<span class="art art-now" aria-hidden="true">♫</span><span class="now-text"><b>${esc(tr('nothingPlaying'))}</b><small>${esc(tr('pickTrack'))}</small></span>`;
+    // Drawn again only when something is new, so the cover does not blink with every pause.
+    if (box.dataset.shown !== html) {
+      box.dataset.shown = html;
+      box.innerHTML = html;
+    }
   }
+  renderCover();
+  const from = $('#player-from');
+  const { type, id: playlistId } = queue.context ?? {};
+  from.href = playingFrom();
+  from.querySelector('b').textContent = type === 'playlist' ? state.playlists.find(({ id: own }) => own === playlistId)?.name ?? tr('playlist') : type ? tr(type) : '';
   const { playing, loading } = state.playback;
   const toggle = $('#play-toggle');
   if (toggle) {
-    toggle.textContent = playing ? '❚❚' : '▶';
+    toggle.classList.toggle('is-on', playing);
     toggle.setAttribute('aria-label', tr(playing ? 'pause' : 'play'));
     toggle.title = `${tr(playing ? 'pause' : 'play')} (Space)`;
-    toggle.classList.toggle('is-loading', loading);
-    toggle.disabled = !id;
+    toggle.classList.toggle('is-loading', loading || (!id && state.vibe.starting));
   }
   $('#player-bar')?.classList.toggle('is-empty', !id);
   const shuffle = $('#shuffle-toggle');
@@ -858,25 +1192,27 @@ function renderNowPlaying() {
   if (repeat) {
     repeat.classList.toggle('is-active', queue.repeat !== 'off');
     repeat.dataset.mode = queue.repeat;
-    repeat.textContent = queue.repeat === 'one' ? '↻¹' : '↻';
+    $('#repeat-toggle use').setAttribute('href', `#icon-${queue.repeat === 'one' ? 'repeat-one' : 'repeat'}`);
     repeat.setAttribute('aria-label', tr(`repeat_${queue.repeat}`));
     repeat.title = tr(`repeat_${queue.repeat}`);
   }
   renderProgress();
   highlightRows();
+  renderWave();
+  void takeColours();
 }
 
 function renderProgress() {
-  const { currentTime, duration } = state.playback;
-  $('#time-current').textContent = formatTime(currentTime);
+  const { currentTime, duration, playing } = state.playback;
+  $('#time-current').textContent = formatTime(seekingTo ?? currentTime);
   $('#time-total').textContent = formatTime(duration);
   const seek = $('#seek');
   if (!seek) return;
   seek.max = String(Math.max(1, Math.floor(duration)));
   seek.disabled = !duration;
-  if (!seeking) seek.value = String(Math.floor(currentTime));
-  seek.style.setProperty('--fill', `${duration ? (Math.min(currentTime, duration) / duration) * 100 : 0}%`);
+  if (seekingTo === null) seek.value = String(Math.floor(currentTime));
   seek.setAttribute('aria-valuetext', `${formatTime(currentTime)} / ${formatTime(duration)}`);
+  playLine.update({ time: currentTime, duration, playing });
 }
 
 function renderVolume() {
@@ -888,7 +1224,7 @@ function renderVolume() {
     range.style.setProperty('--fill', `${level}%`);
   }
   if (mute) {
-    mute.textContent = level === 0 ? '🔇' : level < 50 ? '🔉' : '🔊';
+    $('#mute-toggle use').setAttribute('href', `#icon-${level === 0 ? 'muted' : level < 50 ? 'volume-low' : 'volume'}`);
     mute.setAttribute('aria-label', tr(settings.muted ? 'unmute' : 'mute'));
     mute.setAttribute('aria-pressed', String(settings.muted));
   }
@@ -902,6 +1238,7 @@ function renderQueue() {
     toggle.classList.toggle('is-active', state.queueOpen);
     toggle.setAttribute('aria-expanded', String(state.queueOpen));
   }
+  syncBackButton();
   if (!pane) return;
   pane.hidden = !state.queueOpen;
   if (!state.queueOpen) return;
@@ -909,9 +1246,9 @@ function renderQueue() {
   const item = (id, index, isCurrent) => {
     const track = state.tracks[id] || { title: id, channel: '' };
     return `<li class="queue-item${isCurrent ? ' is-current' : ''}${queue.isUnavailable(id) ? ' is-unavailable' : ''}" data-queue-index="${index}" draggable="${isCurrent ? 'false' : 'true'}">
-      <span class="drag-handle" aria-hidden="true">⋮⋮</span>${cover(track.thumbnail, id, 'art-sm')}
+      <span class="drag-handle" aria-hidden="true">${icon('grip')}</span>${cover(track.thumbnail, id, 'art-sm')}
       <button type="button" class="queue-title" data-action="queue-jump"><b>${esc(track.title)}</b><small>${esc(track.channel || '')}</small></button>
-      ${isCurrent ? '' : `<span class="queue-tools"><button type="button" class="icon-button" data-action="queue-up" aria-label="${esc(tr('moveUp'))}">↑</button><button type="button" class="icon-button" data-action="queue-down" aria-label="${esc(tr('moveDown'))}">↓</button><button type="button" class="icon-button" data-action="queue-remove" aria-label="${esc(tr('removeFromQueue'))}">×</button></span>`}
+      ${isCurrent ? '' : `<span class="queue-tools">${signButton('queue-up', tr('moveUp'), icon('up'))}${signButton('queue-down', tr('moveDown'), icon('up'), { className: 'is-down' })}${signButton('queue-remove', tr('removeFromQueue'), icon('close'))}</span>`}
     </li>`;
   };
   const upcoming = snap.items.map((id, index) => ({ id, index })).filter(({ index }) => index > snap.index);
@@ -928,12 +1265,15 @@ cleanups.push(engine.on('state', ({ playing, loading }) => {
   state.playback.playing = playing;
   state.playback.loading = loading;
   renderNowPlaying();
-  if (playing) recordPlayback(queue.current);
+  if (!playing) return;
+  failedInARow = 0;
+  recordPlayback(queue.current);
 }));
 cleanups.push(engine.on('time', ({ currentTime, duration }) => {
   state.playback.currentTime = currentTime;
   state.playback.duration = duration;
   renderProgress();
+  measurePlay(currentTime, duration);
 }));
 cleanups.push(engine.on('ended', () => step(1, 'ended')));
 cleanups.push(engine.on('volume', renderVolume));
@@ -943,9 +1283,17 @@ cleanups.push(engine.on('error', ({ trackId }) => {
   notify(tr('trackFailed', { title: track?.title || trackId }));
   const next = queue.next('error');
   if (next) startTrack(next);
+  else if (isVibe() && ++failedInARow < 5) void rebuildVibe({ advance: true });
   else renderNowPlaying();
 }));
 cleanups.push(queue.subscribe(() => renderQueue()));
+// Some phones want a tap on the video itself before they let it sound.
+cleanups.push(engine.on('blocked', ({ blocked }) => {
+  const stage = document.getElementById(engine.hostId);
+  stage.classList.toggle('is-needed', blocked);
+  stage.dataset.hint = tr('tapVideo');
+  stage.setAttribute('aria-hidden', String(!blocked));
+}));
 
 // ---------- DOM events (registered once) ----------
 const domController = new AbortController();
@@ -980,24 +1328,33 @@ function handleAction(button, event) {
       else { queue.setShuffle(false); void playPlaylist(playlistId); }
       break;
     case 'shuffle-playlist': void playPlaylist(playlistId, { shuffle: true }); break;
-    case 'play-vibe':
-      event.preventDefault();
-      (state.vibe?.ids?.length ? Promise.resolve() : loadVibe()).then(() => playIds(state.vibe?.ids || [], null, { type: 'vibe' }));
+    case 'play-vibe': event.preventDefault(); void startVibe(); break;
+    case 'vibe-by-track': startVibeFromTrack(rowId); break;
+    case 'vibe-tune': state.vibe.tuning = !state.vibe.tuning; renderWave(); break;
+    case 'vibe-artists':
+      if (state.vibe.picking) { state.vibe.picking = false; renderWave(); } else void openArtists();
       break;
-    case 'vibe-refresh': void loadVibe({ refresh: true }); break;
-    case 'vibe-more': void loadVibe({ append: true }); break;
+    case 'vibe-artist': toggleArtist(button.dataset.artist); break;
+    case 'vibe-artists-save': void saveArtists(); break;
+    case 'vibe-reset': changeVibe(cleanVibeSettings()); break;
+    case 'vibe-option': {
+      const { group, option } = button.dataset;
+      changeVibe({ [group]: state.vibe.settings[group] === option ? null : option });
+      break;
+    }
+    case 'dislike-current': void dislikeCurrent(); break;
     case 'add-track': addTrackModal(playlistId); break;
     case 'sync': void syncPlaylist(playlistId); break;
     case 'rename': renamePlaylistModal(playlistId); break;
     case 'delete-playlist': deletePlaylistModal(playlistId); break;
     case 'create-playlist': createPlaylistModal(); break;
     case 'import': importModal(); break;
-    case 'toggle': engine.toggle(); break;
+    case 'toggle': togglePlay(); break;
     case 'next': step(1); break;
     case 'previous': step(-1); break;
     case 'shuffle': queue.toggleShuffle(); renderNowPlaying(); break;
     case 'repeat': queue.cycleRepeat(); renderNowPlaying(); break;
-    case 'mute': toggleMute(); break;
+    case 'mute': if (!openVolume(event)) toggleMute(); break;
     case 'queue': state.queueOpen = !state.queueOpen; renderQueue(); break;
     case 'queue-close': state.queueOpen = false; renderQueue(); break;
     case 'queue-jump': if (queueIndex >= 0 && queueIndex !== queue.index) startTrack(queue.jumpTo(queueIndex)); break;
@@ -1005,18 +1362,76 @@ function handleAction(button, event) {
     case 'queue-down': queue.move(queueIndex, queueIndex + 1); break;
     case 'queue-remove': queue.remove(queueIndex); break;
     case 'theme': chooseTheme(button.dataset.theme); break;
+    case 'settings': $('#settings-sheet').showModal(); syncBackButton(); break;
+    case 'player-close': void openPlayer(false); break;
+    case 'track-menu': openTrackMenu(queue.current); break;
+    case 'row-menu': openRowMenu(row); break;
+    case 'playlist-menu': openMenu({ title: state.playlists.find(({ id }) => id === state.route.id)?.name ?? tr('playlist'), lines: linesOf($$('.action-bar .button')) }); break;
     case 'reload': location.reload(); break;
     default: return;
   }
 }
 
+// A tap beside an open sheet closes it and does nothing else.
 document.addEventListener('click', event => {
-  const button = event.target.closest('[data-action]');
-  if (button && !button.disabled) {
-    handleAction(button, event);
+  const sheet = engine.blocked ? '.yt-player' : isTuning() ? '.wave-settings' : null;
+  if (!sheet || event.target.closest(`${sheet}, dialog`)) return;
+  event.preventDefault();
+  event.stopPropagation();
+  uncover();
+}, { signal, capture: true });
+
+document.addEventListener('click', event => {
+  const { target } = event;
+  if (target.matches('dialog.sheet')) {
+    target.close();
     return;
   }
+  const button = target.closest('[data-action]');
+  if (button) {
+    if (!button.disabled) handleAction(button, event);
+    return;
+  }
+  if (!phone.matches || target.closest('button, .seek-box')) return;
+  if (state.playerOpen) {
+    if (target.closest('.now-link, .player-from')) void openPlayer(false);
+  } else if (queue.current && target.closest('.player-bar, .has-track .wave-track')) {
+    event.preventDefault();
+    void openPlayer(true);
+  }
 }, { signal });
+for (const dialog of dialogs) dialog.addEventListener('close', syncBackButton, { signal });
+// A long press on a row does the same as its dots.
+document.addEventListener('contextmenu', event => {
+  const row = event.target.closest('.track-row');
+  if (!row || hasMouse.matches) return;
+  event.preventDefault();
+  openRowMenu(row);
+}, { signal });
+// Only the parts that follow the layout: another width, another way to open things.
+phone.addEventListener('change', () => {
+  void openPlayer(false);
+  render();
+}, { signal });
+$('#main-scroll').addEventListener('scroll', ({ target }) => $('.topbar').classList.toggle('is-scrolled', target.scrollTop > 90), { signal, passive: true });
+
+// Swipes: up and down open and close the player, left and right change the track.
+bindSwipe($('#player-bar'), {
+  onMove({ dx, dy }) {
+    if (!phone.matches) return;
+    if (state.playerOpen) $('#player-bar').style.transform = dy > Math.abs(dx) ? `translateY(${dy}px)` : '';
+    else $('.now-link')?.style.setProperty('transform', Math.abs(dx) > Math.abs(dy) ? `translateX(${dx / 3}px)` : 'none');
+  },
+  onEnd(way) {
+    if (!phone.matches) return;
+    $('.now-link')?.style.removeProperty('transform');
+    if (queue.current && (way === 'left' || way === 'right')) step(way === 'left' ? 1 : -1);
+    if (queue.current && way === (state.playerOpen ? 'down' : 'up')) void openPlayer(!state.playerOpen);
+    else $('#player-bar').style.transform = '';
+  },
+}, { signal });
+for (const grip of $$('.sheet-grip')) bindSwipe(grip, { onEnd(way) { if (way === 'down') uncover(); } }, { signal });
+bindReorder($('#queue-body'), (from, to) => queue.move(from, Math.max(queue.index + 1, to)), { signal });
 
 document.addEventListener('dblclick', event => {
   const row = event.target.closest('.track-row');
@@ -1025,9 +1440,17 @@ document.addEventListener('dblclick', event => {
 }, { signal });
 
 document.addEventListener('submit', event => {
-  if (event.target.id !== 'search-form') return;
-  event.preventDefault();
-  void runSearch($('#search-input').value);
+  if (event.target.id === 'search-form') {
+    event.preventDefault();
+    void runSearch($('#search-input').value);
+    if (!hasMouse.matches) $('#search-input').blur(); // The keyboard goes, the results get its place.
+  } else if (event.target.id === 'wave-artist-form') {
+    event.preventDefault();
+    const input = event.target.querySelector('input');
+    const name = input.value.trim();
+    if (name.length >= 2 && !state.vibe.artists.chosen.has(name)) toggleArtist(name);
+    input.value = '';
+  }
 }, { signal });
 
 // Queue drag & drop reordering.
@@ -1061,23 +1484,56 @@ document.addEventListener('dragend', () => {
 
 // Seek and volume sliders.
 const seekInput = $('#seek');
-seekInput.addEventListener('input', () => {
-  seeking = true;
-  $('#time-current').textContent = formatTime(Number(seekInput.value));
-  seekInput.style.setProperty('--fill', `${(Number(seekInput.value) / Math.max(1, Number(seekInput.max))) * 100}%`);
+const seekBox = $('#seek-box');
+function aim(seconds) {
+  seekingTo = seconds;
+  $('#time-current').textContent = formatTime(seconds);
+  playLine.hold(seconds / state.playback.duration);
+}
+function seekThere() {
+  const seconds = seekingTo;
+  seekingTo = null;
+  seekBox.classList.remove('is-held');
+  if (seconds === null) return;
+  playLine.release();
+  engine.seek(seconds);
+}
+seekInput.addEventListener('input', () => aim(Number(seekInput.value)), { signal });
+seekInput.addEventListener('change', seekThere, { signal });
+// A finger or a mouse may start anywhere on the line: the range of some phones wants to be caught by its small knob.
+function pointAt(event) {
+  const { left, width } = seekBox.getBoundingClientRect();
+  const share = Math.min(1, Math.max(0, (event.clientX - left) / width));
+  const seconds = share * state.playback.duration;
+  const tip = $('#seek-tip');
+  tip.textContent = formatTime(seconds);
+  tip.style.left = `${share * 100}%`;
+  if (seekBox.classList.contains('is-held')) aim(seconds);
+}
+seekBox.addEventListener('pointerdown', event => {
+  if (event.button || !state.playback.duration) return;
+  seekBox.setPointerCapture(event.pointerId);
+  seekBox.classList.add('is-held');
+  pointAt(event);
 }, { signal });
-seekInput.addEventListener('change', () => {
-  seeking = false;
-  engine.seek(Number(seekInput.value));
-}, { signal });
+seekBox.addEventListener('pointermove', pointAt, { signal });
+seekBox.addEventListener('pointerup', seekThere, { signal });
+seekBox.addEventListener('pointercancel', seekThere, { signal });
 $('#volume').addEventListener('input', event => setVolume(Number(event.target.value)), { signal });
+$('#volume-box').addEventListener('wheel', event => {
+  event.preventDefault();
+  setVolume((settings.muted ? 0 : settings.volume) - Math.sign(event.deltaY) * 5);
+}, { signal, passive: false });
+document.addEventListener('pointerdown', event => {
+  if (!event.target.closest('#volume-box')) $('#volume-box').classList.remove('is-open');
+}, { signal });
 
 // Warm up the YouTube player API on the first interaction so the first Play is quick.
 const warmUp = () => { void engine.ensurePlayer().catch(() => {}); };
 document.addEventListener('pointerdown', warmUp, { signal, once: true, capture: true });
 
 cleanups.push(bindPlaybackShortcuts(document, {
-  toggle: () => { if (queue.current) engine.toggle(); },
+  toggle: () => togglePlay(),
   seek: ({ delta }) => engine.seekBy(delta),
   mute: () => toggleMute(),
 }));
@@ -1107,9 +1563,19 @@ cleanups.push(engine.on('time', syncMediaSession));
 window.addEventListener('hashchange', onRouteChange, { signal });
 // Coming back to the Telegram window (e.g. after adding tracks on YouTube): refresh the library.
 window.addEventListener('focus', () => { void refreshPlaylists({ includeCurrent: true }); }, { signal });
-window.addEventListener('luna:lang', () => render(), { signal });
+window.addEventListener('luna:lang', () => {
+  render();
+  renderConnection();
+  if (state.me && state.me.language !== lang()) introduce().then(me => { state.me = me; }).catch(() => {});
+}, { signal });
 
-const backButtonHandler = () => history.back();
+const backButtonHandler = () => {
+  if (uncover()) return;
+  const { hash } = location;
+  history.back();
+  // Someone who came straight to this page has nothing to go back to.
+  setTimeout(() => { if (location.hash === hash) navigate('#/home'); }, 120);
+};
 try { telegram?.BackButton?.onClick?.(backButtonHandler); } catch { /* Optional API. */ }
 cleanups.push(() => { try { telegram?.BackButton?.offClick?.(backButtonHandler); } catch { /* Optional API. */ } });
 
@@ -1129,12 +1595,14 @@ $$('[data-action="theme"]').forEach(button => button.setAttribute('aria-pressed'
 
 // ---------- unmount ----------
 export function unmount() {
+  finishPlay();
   domController.abort();
   for (const cleanup of cleanups.splice(0)) {
     try { cleanup(); } catch { /* Keep tearing down. */ }
   }
   engine.destroy();
   clearTimeout(toastTimer);
+  clearTimeout(vibeSettingsTimer);
 }
 // Only when the document is really discarded (not on minimise or a bfcache hide).
 window.addEventListener('pagehide', event => { if (!event.persisted) unmount(); }, { signal });

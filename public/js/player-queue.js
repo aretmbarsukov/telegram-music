@@ -77,6 +77,7 @@ export class PlayerQueue {
     this.shuffle = false;
     this.repeat = 'off';
     this.unavailable = new Set();
+    this.chosen = new Set(); // added by the listener, so replaceUpcoming() keeps them
     this.context = null;
     this.listeners = new Set();
   }
@@ -117,6 +118,7 @@ export class PlayerQueue {
     this.original = unique;
     this.shuffle = Boolean(shuffle);
     this.context = context;
+    this.chosen.clear();
     const built = buildQueue(unique, startId, this.shuffle, this.random);
     this.items = built.queue;
     this.index = built.queue.length ? firstPlayableIndex(built.queue, 0, this.unavailable) ?? -1 : -1;
@@ -134,7 +136,9 @@ export class PlayerQueue {
   /** Index the queue would move to, without moving. */
   peekNextIndex(reason = 'manual') {
     if (this.index < 0) return null;
-    return nextPlayableIndex(this.items, this.index, this.unavailable, this.repeat, reason);
+    // My Vibe always has something new to come, so its queue never starts over.
+    const repeat = this.repeat === 'queue' && this.context?.type === 'vibe' ? 'off' : this.repeat;
+    return nextPlayableIndex(this.items, this.index, this.unavailable, repeat, reason);
   }
 
   /** Track worth preloading: what plays after the current one ends naturally. */
@@ -185,9 +189,24 @@ export class PlayerQueue {
     if (!fresh.length) return 0;
     this.items.push(...fresh);
     this.original.push(...fresh);
+    for (const id of fresh) this.chosen.add(id);
     if (this.index < 0) this.index = 0;
     this.emit();
     return fresh.length;
+  }
+
+  /** Swap what plays after the current track. Tracks the listener queued stay first. */
+  replaceUpcoming(ids) {
+    const played = this.items.slice(0, this.index + 1);
+    const chosen = this.items.slice(this.index + 1).filter(id => this.chosen.has(id));
+    const current = this.current;
+    // A track may come round again: it moves from the past to its new place.
+    const upcoming = [...new Set([...chosen, ...ids])].filter(id => id && id !== current);
+    const past = played.filter(id => id === current || !upcoming.includes(id));
+    this.items = [...past, ...upcoming];
+    this.original = [...this.items];
+    this.index = past.length - 1;
+    this.emit();
   }
 
   /** Put a track right after the current one. */
@@ -198,6 +217,7 @@ export class PlayerQueue {
     if (existing !== -1) this.items.splice(existing, 1);
     if (existing !== -1 && existing < this.index) this.index -= 1;
     this.items.splice(this.index + 1, 0, id);
+    this.chosen.add(id);
     if (!this.original.includes(id)) this.original.push(id);
     if (this.index < 0) this.index = 0;
     this.emit();

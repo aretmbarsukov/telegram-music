@@ -35,4 +35,10 @@ export default [
     },
     rules: js.configs.recommended.rules,
   },
+  {
+    // The Telegram Serverless runtime has no Node or browser globals.
+    files: ['tgcloud/**/*.js'],
+    languageOptions: { globals: { console: 'readonly' } },
+    rules: { ...js.configs.recommended.rules, 'no-unused-vars': ['error', { argsIgnorePattern: '^_', varsIgnorePattern: '^_' }] },
+  },
 ];

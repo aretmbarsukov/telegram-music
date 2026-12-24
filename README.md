@@ -2,6 +2,8 @@
 
 A mobile-first Telegram music library for managing YouTube playlists. The original browser prototype is preserved and served by the new Fastify application.
 
+> The backend is moving to Telegram Serverless (`tgcloud/`). Setup, deployment and commands: [docs/TELEGRAM_SERVERLESS.md](docs/TELEGRAM_SERVERLESS.md). The sections below describe the Fastify version on Render.
+
 ## Local development
 
 Requirements: Node.js 22+ and npm. For a zero-setup preview with Fastify routes, Prisma, temporary PostgreSQL (PGlite), and mocked YouTube data:
@@ -53,7 +55,7 @@ Every bot playlist card offers one-tap actions:
 - **🎧 Слухати у фоні** opens the original playlist in YouTube Music for synced playlists, or an official temporary YouTube playlist (`watch_videos?video_ids=…`, up to 50 videos) for local playlists. Locked-screen playback is provided by the official YouTube app and requires YouTube Premium; the Mini App itself pauses when its page is hidden.
 - **⬇️ Завантажити .m3u** sends an extended M3U file containing official YouTube links. It is a portable link list, not an audio download.
 
-The Mini App is a desktop-first player for Telegram Desktop and Telegram Web: a left sidebar (Home, My Vibe, Search, playlists, Import), a scrolling main view, an optional queue pane, and a sticky bottom player bar. Audio plays through the official YouTube IFrame Player API in a hidden stage, driven by the app's own player bar; the server audio stream is not used by the UI. Keyboard: Space play/pause, ←/→ seek 5 s (Shift: 15 s), M mute. There are no background/lock-screen workarounds; background listening stays inside the official YouTube apps via the bot's link. The web player streams audio and does not save tracks.
+The Mini App is a desktop-first player for Telegram Desktop and Telegram Web: a left sidebar (Home, My Vibe, Search, playlists, Import), a scrolling main view, an optional queue pane, and a sticky bottom player bar. Audio plays through the official YouTube IFrame Player API in a hidden stage, driven by the app's own player bar; the server audio stream is not used by the UI. Keyboard: Space play/pause, ←/→ seek 5 s (Shift: 15 s), M mute. Space or ▶ with nothing chosen starts My Vibe; the mouse wheel over the volume changes it. The light of My Vibe and the player bar take their colours from the cover of the playing track. There are no background/lock-screen workarounds; background listening stays inside the official YouTube apps via the bot's link. The web player streams audio and does not save tracks.
 
 For browser background playback, configure a working `AUDIO_STREAM_PROVIDER_URL`; if it is unavailable, the web player automatically uses the official YouTube player so the track still starts. The official YouTube app or YouTube Music handles locked-screen playback according to the user's YouTube plan.
 
@@ -61,7 +63,7 @@ The served UI uses modular `public/css/tokens.css` and `public/css/app.css`: Tel
 
 ## Мой вайб / Мій вайб
 
-`/vibe` in the bot and the **Мой вайб** tab in the Mini App build a personal selection from the user's liked tracks, playback history, and playlists. Favorites carry more profile weight than history; matching channels, title words, and duration shape the ranking, and already-liked tracks are removed when other recommendations exist. The UI serves batches of up to 20 tracks and automatically requests more as the active vibe queue nears its end, excluding tracks already queued. Discovery uses official YouTube Data API `search.list` pages for up to two favorite channels and caches each user's candidate pool for 10 minutes. Each search page costs 100 quota units; a refill request reads at most two pages and only when the current pool is nearly exhausted. If the daily budget or search is unavailable, the app continues with available library results and shows a notice. Vibe recommendations link to YouTube and do not save audio files.
+The **Мой вайб** tab is an endless personal stream: it is rebuilt after every track from the listener's likes, playlists and dislikes and from how long every track was heard, in general, at this hour and right now, and can be tuned by activity, character, mood and language, or started from any track (✦). `/vibe` in the bot sends a short selection from the same engine. How it chooses is described in `tgcloud/lib/listening.js`, `tgcloud/lib/wave.js` and `docs/HANDOFF.md`. When the daily YouTube quota runs low, it plays from saved selections.
 
 ## Background sync
 

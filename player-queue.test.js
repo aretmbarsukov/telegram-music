@@ -143,3 +143,26 @@ test('PlayerQueue skips unavailable tracks and notifies subscribers', () => {
   assert.equal(snapshots.length, 3, 'no events after unsubscribe');
   assert.deepEqual(snapshots.at(-1).upcoming, []);
 });
+
+test('PlayerQueue replaceUpcoming swaps the rest of the queue but keeps what the listener added', () => {
+  const queue = new PlayerQueue();
+  queue.load(['a', 'b', 'c', 'd']);
+  queue.next();
+  queue.playNext('mine');
+  queue.replaceUpcoming(['x', 'b', 'a', 'y']);
+  assert.equal(queue.current, 'b');
+  assert.deepEqual(queue.snapshot().upcoming, ['mine', 'x', 'a', 'y']);
+  assert.equal(queue.next(), 'mine');
+  queue.replaceUpcoming([]);
+  assert.equal(queue.current, 'mine');
+  assert.deepEqual(queue.snapshot().upcoming, []);
+});
+
+test('My Vibe never starts its queue over, even with repeat on', () => {
+  const queue = new PlayerQueue();
+  queue.setRepeat('queue');
+  queue.load(['a', 'b'], { startId: 'b', context: { type: 'playlist' } });
+  assert.equal(queue.next(), 'a');
+  queue.load(['a'], { context: { type: 'vibe' } });
+  assert.equal(queue.next('ended'), null);
+});

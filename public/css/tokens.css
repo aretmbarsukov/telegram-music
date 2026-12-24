@@ -26,9 +26,11 @@
   --shadow-lg: 0 16px 48px rgba(0, 0, 0, .5);
   --sidebar-width: 280px;
   --queue-width: 320px;
-  --player-height: 88px;
+  --player-height: 100px;
   --gap: 8px;
-  --app-height: 100vh;
+  /* What the phone itself or Telegram's own buttons cover. --app-height comes from Telegram, see telegram-bridge.js. */
+  --safe-top: calc(max(env(safe-area-inset-top, 0px), var(--tg-safe-area-inset-top, 0px)) + var(--tg-content-safe-area-inset-top, 0px));
+  --safe-bottom: max(env(safe-area-inset-bottom, 0px), var(--tg-safe-area-inset-bottom, 0px));
 }
 
 :root[data-theme="light"] {

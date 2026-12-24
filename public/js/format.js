@@ -6,6 +6,16 @@ export function escapeHtml(value = '') {
   })[char]);
 }
 
+/** A sign from the sprite in index.html. */
+export const icon = name => `<svg class="icon" aria-hidden="true"><use href="#icon-${name}"/></svg>`;
+
+/** What stands where YouTube has no title for a video, from YouTube or from our server, and our words for it. */
+const NO_TITLE = new Map([
+  ...['Deleted video', 'Private video', 'Unavailable video'].map(title => [title, 'videoGone']),
+  ...['YouTube video', 'YouTube metadata expired'].map(title => [title, 'videoUntitled']),
+]);
+export const titleText = (title, tr) => (NO_TITLE.has(title) ? tr(NO_TITLE.get(title)) : title);
+
 export function formatDuration(value = '') {
   const text = String(value ?? '');
   const match = text.match(/^PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?$/);
