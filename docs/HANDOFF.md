@@ -1,5 +1,15 @@
 # Handoff — 2026-12-22
 
+## One language at a time — 2026-12-24
+
+- Owner report: the app was in Russian, but My Vibe said «Під твої налаштування». Whatever came from the server was in Ukrainian: the captions of tracks, the notes of My Vibe, errors, and the whole bot.
+- The server sends no words to the app any more, only codes: `why` of a track (`{ code, names | title }`), `note` of My Vibe, and `code` in the parameters of an `EndpointError` (the list is `ERRORS` in `tgcloud/lib/errors.js`; its English messages are for the log). The words are in `public/i18n.js` as `why_…`, `note_…` and `error_…` in Russian, Ukrainian and French. A new code needs its words there; tests compare both sides, and look for texts written straight into the code. An unknown code (of a server newer than the page) shows nothing, or "something went wrong" for an error.
+- The fields got new names on purpose (`reason` and `notice` before): a page still open from the version before shows no caption instead of "[object Object]".
+- `main.js` keeps what stays on the page as an error or as `[key, vars]` and puts it into words when it draws (`inWords`), so a change of the language is seen at once, also in the middle of a track.
+- The bot has its texts in `tgcloud/lib/texts.js`. It writes in `users.language`: the app tells its language with `getMe` when it opens and when it is changed there. Before somebody opens the app, the bot takes the language of their Telegram (Russian for others than these three). `lib/chat-menu.js` then sets the commands and the button beside the message field for that one chat and remembers in the cache that it did. What Telegram shows to everybody else comes from `tasks/setup`: after a change of the commands run `npx tgcloud run tasks/setup "{}"` once.
+- The app itself still starts in Russian for new people, whatever language their Telegram has.
+- Checked in Chromium, at 1280 px and as a phone, with marks around every translation: no text without marks is left except names, titles and links. Titles that YouTube gives to missing videos ("Deleted video") are translated, too.
+
 ## Moods and activities know the songs — 2026-12-24 (not checked on the real library yet)
 
 - YouTube has no word for the mood of a song, and its search for one brings whatever has the word in its title. So `tgcloud/lib/song-moods.js` holds about 1500 well-known songs of 230 artists, labelled by hand on two scales: calm or energetic, sad or happy. `moods.js` reads it. Every upload of a song gets its label; a slowed version counts as calmer, a remix as livelier. For the other songs the labelled ones of the same artist speak, and those in the same lists of similar tracks (`near` of the taste map).

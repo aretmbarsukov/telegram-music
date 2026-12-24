@@ -12,14 +12,17 @@ npx tgcloud migrate  застосувати зміни в tgcloud/schema.js до
 npx tgcloud tasks    черга задач і розклад
 ```
 
+Після зміни команд бота один раз: `npx tgcloud run tasks/setup "{}"`. Адреса й ключ лишаються ті самі, а бот отримує команди й кнопку трьома мовами.
+
 ## Де що лежить
 
 | Шлях | Що це |
 |---|---|
 | `public/` | Mini App. Викладається як є, без збірки |
+| `public/i18n.js` | усі тексти застосунку трьома мовами, також для кодів від сервера (`why_…`, `note_…`, `error_…`) |
 | `public/js/serverless-api.js` | які функції викликає Mini App |
 | `tgcloud/endpoints/` | функції для Mini App (`POST /api/<назва>`) |
-| `tgcloud/handlers/` | повідомлення і кнопки бота, логіка в `tgcloud/lib/bot.js` |
+| `tgcloud/handlers/` | повідомлення і кнопки бота, логіка в `tgcloud/lib/bot.js`, тексти в `tgcloud/lib/texts.js` |
 | `tgcloud/tasks/` | фонові задачі: синхронізація, оновлення даних YouTube, налаштування |
 | `tgcloud/schema.js` | таблиці бази (SQLite) |
 | `tgcloud.jsonc` | хостинг Mini App і розклад (UTC) |
