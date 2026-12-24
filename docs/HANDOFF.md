@@ -2,8 +2,8 @@
 
 ## What is live
 
-- Since 2026-12-24, 10:44 UTC the bot runs merge commit 275c7a9 (revision 12): this branch up to fa2f333 (loved artists first, the layout for phones) with the PC sign-in and PC app of PR #21. The next version has to contain it; pushing 5dfd98a brings revision 11 back.
-- Waiting for the owner's go-ahead: one language at a time, My Vibe in Spanish, moods and activities that know the songs. No change of the database. After that push run `npx tgcloud run tasks/setup "{}"` once.
+- Since 2026-12-24, 13:58 UTC the bot runs merge commit 4c6a577 (revision 13): this branch up to 5dd09d1 with the PC sign-in and PC app of PR #21. `tasks/setup` ran once for the commands in three languages. The next version has to contain it. To go back push 275c7a9 (revision 12, the same database) and run `tasks/setup` of that version for its commands.
+- After the push all page files were compared with the commit, the live page opened in Edge at 1280 × 800 and 390 × 844 without script errors, and `tasks/tryVibe` answered in 0.2 s (usual stream) and 0.8 s (Spanish). Not checked: the texts behind the sign-in, inside Telegram.
 
 ## One language at a time — 2026-12-24
 
