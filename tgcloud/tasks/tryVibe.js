@@ -15,12 +15,12 @@ export default async function run({ userId = null, settings = {}, count = 20 } =
   const session = [];
   const lines = [];
   while (session.length < count) {
-    const { tracks, notice } = await getMyVibe(listener, { limit: STEP, settings, session: [...session] });
-    if (notice) lines.push(`! ${notice}`);
+    const { tracks, note } = await getMyVibe(listener, { limit: STEP, settings, session: [...session] });
+    if (note) lines.push(`! ${note}`);
     if (!tracks.length) break;
     for (const track of tracks) {
       session.push(track.videoId);
-      lines.push(`${track.reason} | ${track.title} | ${track.channel}`);
+      lines.push(`${Object.values(track.why).join(' ')} | ${track.title} | ${track.channel}`);
     }
   }
   return lines.join('\n');

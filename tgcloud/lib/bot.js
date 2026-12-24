@@ -7,99 +7,98 @@ import { backgroundPlaybackUrl, buildM3u, m3uFileName } from './export.js';
 import { getMyVibe } from './my-vibe.js';
 import { getPlaylist, listPlaylists } from './playlists.js';
 import { syncPlaylist, syncSource } from './sync.js';
+import { languageOf, textsIn } from './texts.js';
 import { ensureUser, getUser, updateUser } from './users.js';
 import { MINUTE, utf8 } from './util.js';
 
 const INTERVALS = [15, 30, 60, 120];
 const VIBE_PAGE = 8;
-const OPEN_APP = 'Відкрити музичний застосунок';
 
-export const COMMANDS = [
-  { command: 'start', description: 'Почати роботу' },
-  { command: 'help', description: 'Довідка та команди' },
-  { command: 'app', description: 'Відкрити музичний застосунок' },
-  { command: 'playlists', description: 'Мої плейлисти' },
-  { command: 'vibe', description: 'Мій вайб — персональна добірка' },
-  { command: 'sync', description: 'Синхронізувати плейлисти' },
-  { command: 'add', description: 'Як додати музику' },
-  { command: 'settings', description: 'Налаштування синхронізації' },
-];
+/** Whom the bot talks to: `say(key, vars)` gives a text of lib/texts.js in the language of the app. */
+async function openChat(id, from) {
+  const user = await getUser(from.id);
+  return { id, from, say: textsIn(user?.language ?? languageOf(from.language_code)) };
+}
 
 // ---------- keyboards ----------
 const button = (text, callback_data) => ({ text, callback_data });
 const keyboard = rows => ({ inline_keyboard: rows.filter(row => row.length) });
 
 /** A row with a Mini App button; empty until tasks/setup has saved the address. */
-async function appRow(text = OPEN_APP, query = '') {
+async function appRow(text, query = '') {
   const origin = await getAppOrigin();
   return origin ? [{ text, web_app: { url: `${origin}/${query}` } }] : [];
 }
+const openAppRow = ({ say }) => appRow(say('openApp'));
 
-async function reply(chatId, text, rows) {
-  return api.sendMessage({ chat_id: chatId, text, reply_markup: keyboard(rows ?? [await appRow()]) });
+async function reply(chat, text, rows) {
+  return api.sendMessage({ chat_id: chat.id, text, reply_markup: keyboard(rows ?? [await openAppRow(chat)]) });
 }
 
-async function playlistRows(playlist) {
+async function playlistRows({ say }, playlist) {
   const background = backgroundPlaybackUrl(playlist);
   return [
-    await appRow('▶️ Слухати все', `?play=${encodeURIComponent(playlist.id)}`),
-    background ? [{ text: '🎧 Слухати у фоні', url: background }] : [],
-    [button('⬇️ Завантажити .m3u', `playlist:m3u:${playlist.id}`)],
-    playlist.youtube ? [button('🔄 Синхронізувати', `playlist:sync:${playlist.id}`)] : [],
-    [button('⬅️ До плейлистів', 'playlist:list')],
+    await appRow(say('listenAll'), `?play=${encodeURIComponent(playlist.id)}`),
+    background ? [{ text: say('listenInBackground'), url: background }] : [],
+    [button(say('downloadM3u'), `playlist:m3u:${playlist.id}`)],
+    playlist.youtube ? [button(say('sync'), `playlist:sync:${playlist.id}`)] : [],
+    [button(say('backToPlaylists'), 'playlist:list')],
   ];
 }
 
 // ---------- screens ----------
-async function sendPlaylists(chatId, from) {
-  const playlists = (await listPlaylists(from.id)).slice(0, 20);
-  await reply(chatId, playlists.length ? 'Обери плейлист, щоб слухати його або отримати список посилань .m3u:' : 'Тут поки немає плейлистів.', [
+async function sendPlaylists(chat) {
+  const playlists = (await listPlaylists(chat.from.id)).slice(0, 20);
+  await reply(chat, chat.say(playlists.length ? 'choosePlaylist' : 'noPlaylists'), [
     ...playlists.map(playlist => [button(`${playlist.name.slice(0, 60)} · ${playlist.trackCount}`, `playlist:${playlist.id}`)]),
-    await appRow(),
+    await openAppRow(chat),
   ]);
 }
 
 const formatDate = iso => `${iso.slice(8, 10)}.${iso.slice(5, 7)}.${iso.slice(0, 4)}, ${iso.slice(11, 16)} UTC`;
 
-async function sendPlaylist(chatId, playlist) {
+async function sendPlaylist(chat, playlist) {
+  const { say } = chat;
   const synced = playlist.youtube?.lastSuccessAt;
   const lines = [
     playlist.name,
-    `${playlist.items.length} треків. ${synced ? `Остання синхронізація: ${formatDate(synced)}.` : 'Синхронізація ще не виконувалась.'}`,
+    `${say('trackCount', { count: playlist.items.length })} ${synced ? say('lastSync', { date: formatDate(synced) }) : say('neverSynced')}`,
     '',
-    '▶️ «Слухати все» відкриє Mini App і одразу запустить цей плейлист. 🎧 «Слухати у фоні» відкриє офіційний YouTube Music або YouTube — там заблокований екран підтримується застосунком (потрібен YouTube Premium). ⬇️ .m3u — це лише список офіційних посилань YouTube; аудіофайли не завантажуються.',
+    say('playlistHelp'),
   ];
-  await reply(chatId, lines.join('\n'), await playlistRows(playlist));
+  await reply(chat, lines.join('\n'), await playlistRows(chat, playlist));
 }
 
-async function sendM3u(chatId, playlist) {
-  if (!playlist.items.length) return reply(chatId, 'У цьому плейлисті ще немає треків.');
+async function sendM3u(chat, playlist) {
+  if (!playlist.items.length) return reply(chat, chat.say('emptyPlaylist'));
   return api.sendDocument({
-    chat_id: chatId,
+    chat_id: chat.id,
     document: new InputFile(utf8(buildM3u(playlist)), m3uFileName(playlist.name), { type: 'audio/x-mpegurl' }),
-    caption: `«${playlist.name.slice(0, 100)}» · ${playlist.items.length} треків\nM3U містить офіційні посилання YouTube. Аудіо не завантажується; для заблокованого екрана відкрий плейлист у YouTube Music або YouTube (потрібен Premium).`,
-    reply_markup: keyboard(await playlistRows(playlist)),
+    caption: chat.say('m3uCaption', { name: playlist.name.slice(0, 100), count: playlist.items.length }),
+    reply_markup: keyboard(await playlistRows(chat, playlist)),
   });
 }
 
-async function sendVibe(chatId, from) {
-  // "Ще треки" must not repeat what the chat already shows.
+async function sendVibe(chat) {
+  const { from, say } = chat;
+  // "More tracks" must not repeat what the chat already shows.
   const key = `vibe-shown:${from.id}`;
   const shown = await cache.get(key) ?? [];
   const page = await getMyVibe(from.id, { limit: VIBE_PAGE, session: shown });
-  if (!page.tracks.length) return reply(chatId, page.notice ?? 'Додай треки та познач улюблені, щоб зібрати свій вайб.');
+  const note = page.note ? [say(`note_${page.note}`)] : [];
+  if (!page.tracks.length) return reply(chat, note[0] ?? say('vibeEmpty'));
   await cache.set(key, [...shown, ...page.tracks.map(track => track.videoId)].slice(-50), { ttl: 3_600 });
   const tracks = page.tracks.map((track, index) =>
     `${index + 1}. ${track.title}${track.channel ? ` — ${track.channel}` : ''}\nhttps://www.youtube.com/watch?v=${track.videoId}`);
-  return reply(chatId, ['Мій вайб — треки під тебе:', ...tracks, ...(page.notice ? [page.notice] : [])].join('\n\n'), [
-    await appRow('▶️ Увімкнути вайб', '?view=vibe'),
-    [button('🔄 Ще треки', 'vibe:more')],
+  return reply(chat, [say('vibeTracks'), ...tracks, ...note].join('\n\n'), [
+    await appRow(say('vibePlay'), '?view=vibe'),
+    [button(say('vibeMore'), 'vibe:more')],
   ]);
 }
 
-async function syncAll(chatId, from) {
-  const sources = await db.select().from(youtubeSources).where(eq(youtubeSources.ownerId, from.id)).all();
-  if (!sources.length) return reply(chatId, 'У тебе ще немає імпортованих YouTube-плейлистів.');
+async function syncAll(chat) {
+  const sources = await db.select().from(youtubeSources).where(eq(youtubeSources.ownerId, chat.from.id)).all();
+  if (!sources.length) return reply(chat, chat.say('nothingToSync'));
   let synced = 0;
   let added = 0;
   for (const source of sources) {
@@ -110,56 +109,58 @@ async function syncAll(chatId, from) {
       console.error('Manual sync failed', source.id, error?.message);
     }
   }
-  return reply(chatId, `Синхронізацію завершено: ${synced} успішно, ${sources.length - synced} з помилкою; нових треків: ${added}.`);
+  return reply(chat, chat.say('allSynced', { synced, failed: sources.length - synced, added }));
 }
 
-async function settingsScreen(user) {
-  const notifications = user.notificationsEnabled ? 'увімкнені' : 'вимкнені';
+async function settingsScreen(chat, user) {
+  const { say } = chat;
+  const state = say(user.notificationsEnabled ? 'on' : 'off');
   return {
-    text: `Налаштування синхронізації\nІнтервал: кожні ${user.syncIntervalMins} хвилин.\nСповіщення про нові треки: ${notifications}.`,
+    text: say('settings', { minutes: user.syncIntervalMins, state }),
     reply_markup: keyboard([
-      INTERVALS.map(minutes => button(`${user.syncIntervalMins === minutes ? '✓ ' : ''}${minutes} хв`, `setting:interval:${minutes}`)),
-      [button(`Сповіщення: ${notifications}`, 'setting:notifications:toggle')],
-      await appRow(),
+      INTERVALS.map(minutes => button(`${user.syncIntervalMins === minutes ? '✓ ' : ''}${say('minutes', { minutes })}`, `setting:interval:${minutes}`)),
+      [button(say('notifications', { state }), 'setting:notifications:toggle')],
+      await openAppRow(chat),
     ]),
   };
 }
 
 // ---------- commands ----------
 const commands = {
-  async start(chatId, from) {
-    await ensureUser(from);
-    await reply(chatId, `Привіт, ${from.first_name}! Твоя музика чекає на тебе.`);
+  async start(chat) {
+    await ensureUser(chat.from);
+    await reply(chat, chat.say('hello', { name: chat.from.first_name }));
   },
-  help: chatId => reply(chatId, 'Команди: /app — відкрити застосунок; /playlists — список плейлистів і посилання .m3u; /vibe — персональна добірка на основі улюблених треків; /sync — синхронізувати YouTube-плейлисти; /add — додати музику; /settings — інтервал і сповіщення.'),
-  app: chatId => reply(chatId, 'Відкрий музичну бібліотеку:'),
+  help: chat => reply(chat, chat.say('help')),
+  app: chat => reply(chat, chat.say('openLibrary')),
   playlists: sendPlaylists,
-  vibe: (chatId, from) => sendVibe(chatId, from),
+  vibe: sendVibe,
   sync: syncAll,
-  add: chatId => reply(chatId, 'Щоб додати музику: відкрий застосунок → вибери плейлист → «Додати трек» → встав посилання на окреме YouTube-відео. Для імпорту добірки скористайся «Імпортувати плейлист».'),
-  async settings(chatId, from) {
-    await api.sendMessage({ chat_id: chatId, ...await settingsScreen(await ensureUser(from)) });
+  add: chat => reply(chat, chat.say('howToAdd')),
+  async settings(chat) {
+    await api.sendMessage({ chat_id: chat.id, ...await settingsScreen(chat, await ensureUser(chat.from)) });
   },
 };
 
 export async function onMessage(message) {
   const name = /^\/([a-z]+)(?:@\w+)?(?:\s|$)/i.exec(message.text ?? '')?.[1]?.toLowerCase();
   if (!message.from || !name || !Object.hasOwn(commands, name)) return;
-  await commands[name](message.chat.id, message.from);
+  await commands[name](await openChat(message.chat.id, message.from));
 }
 
 // ---------- inline buttons ----------
-/** `[pattern, handler(chatId, from, match, message)]`. */
+/** `[pattern, handler(chat, match, message)]`. */
 const callbacks = [
-  [/^vibe:/, (chatId, from) => sendVibe(chatId, from)],
-  [/^playlist:list$/, async (chatId, from) => { await sendPlaylists(chatId, from); }],
-  [/^playlist:m3u:([\w-]+)$/, async (chatId, from, [, id]) => { await sendM3u(chatId, await getPlaylist(from.id, id)); }],
-  [/^playlist:sync:([\w-]+)$/, async (chatId, from, [, id]) => {
-    const result = await syncPlaylist(from.id, id);
-    await reply(chatId, `Синхронізацію завершено: додано ${result.added}, прибрано ${result.removed}.`, await playlistRows(await getPlaylist(from.id, id)));
+  [/^vibe:/, sendVibe],
+  [/^playlist:list$/, sendPlaylists],
+  [/^playlist:m3u:([\w-]+)$/, async (chat, [, id]) => { await sendM3u(chat, await getPlaylist(chat.from.id, id)); }],
+  [/^playlist:sync:([\w-]+)$/, async (chat, [, id]) => {
+    const { added, removed } = await syncPlaylist(chat.from.id, id);
+    await reply(chat, chat.say('synced', { added, removed }), await playlistRows(chat, await getPlaylist(chat.from.id, id)));
   }],
-  [/^playlist:([\w-]+)$/, async (chatId, from, [, id]) => { await sendPlaylist(chatId, await getPlaylist(from.id, id)); }],
-  [/^setting:interval:(\d+)$/, async (chatId, from, [, value], message) => {
+  [/^playlist:([\w-]+)$/, async (chat, [, id]) => { await sendPlaylist(chat, await getPlaylist(chat.from.id, id)); }],
+  [/^setting:interval:(\d+)$/, async (chat, [, value], message) => {
+    const { from } = chat;
     const syncIntervalMins = Number(value);
     if (!INTERVALS.includes(syncIntervalMins)) return;
     const user = await ensureUser(from);
@@ -167,17 +168,17 @@ const callbacks = [
     await updateUser(from.id, { syncIntervalMins });
     await db.update(youtubeSources).set({ intervalMins: syncIntervalMins, nextSyncAt: Date.now() + syncIntervalMins * MINUTE })
       .where(eq(youtubeSources.ownerId, from.id)).run();
-    await refreshSettings(chatId, from, message);
+    await refreshSettings(chat, message);
   }],
-  [/^setting:notifications:toggle$/, async (chatId, from, _match, message) => {
-    const user = await ensureUser(from);
-    await updateUser(from.id, { notificationsEnabled: !user.notificationsEnabled });
-    await refreshSettings(chatId, from, message);
+  [/^setting:notifications:toggle$/, async (chat, _match, message) => {
+    const user = await ensureUser(chat.from);
+    await updateUser(user.id, { notificationsEnabled: !user.notificationsEnabled });
+    await refreshSettings(chat, message);
   }],
 ];
 
-async function refreshSettings(chatId, from, message) {
-  await api.editMessageText({ chat_id: chatId, message_id: message.message_id, ...await settingsScreen(await getUser(from.id)) });
+async function refreshSettings(chat, message) {
+  await api.editMessageText({ chat_id: chat.id, message_id: message.message_id, ...await settingsScreen(chat, await getUser(chat.from.id)) });
 }
 
 export async function onCallbackQuery(query) {
@@ -187,19 +188,12 @@ export async function onCallbackQuery(query) {
   await api.answerCallbackQuery({ callback_query_id: query.id }).catch(error => console.warn('answerCallbackQuery', error?.description));
   if (!entry || !chatId) return;
   const [pattern, handler] = entry;
+  const chat = await openChat(chatId, query.from);
   try {
-    await handler(chatId, query.from, pattern.exec(query.data), query.message);
+    await handler(chat, pattern.exec(query.data), query.message);
   } catch (error) {
     console.error('Callback failed', query.data, error);
-    await reply(chatId, callbackError(error));
+    const told = error instanceof AppError && ['NOT_FOUND', 'BUSY', 'QUOTA', 'YOUTUBE', 'PLAYLIST_UNAVAILABLE'].includes(error.code);
+    await reply(chat, chat.say(`error_${told ? error.code : 'OTHER'}`));
   }
-}
-
-function callbackError(error) {
-  if (error instanceof AppError) {
-    if (error.code === 'NOT_FOUND') return 'Плейлист не знайдено.';
-    if (error.code === 'BUSY') return 'Синхронізація вже триває.';
-    if (error.code === 'YOUTUBE') return 'YouTube зараз не відповідає. Спробуй ще раз трохи пізніше.';
-  }
-  return 'Щось пішло не так. Спробуй ще раз трохи пізніше.';
 }

@@ -5,6 +5,7 @@ import { readdir, readFile } from 'node:fs/promises';
 import { PGlite } from '@electric-sql/pglite';
 import { createFakeYouTube } from './scripts/local-tgcloud/fake-youtube.js';
 import { copyLibrary, toBatches } from './scripts/migrate-to-tgcloud.mjs';
+import { createApiClient, errorText } from './public/js/api.js';
 import { resolveEndpoint } from './public/js/serverless-api.js';
 
 const { cache, local, kv } = await import('./scripts/local-tgcloud/sdk.js');
@@ -215,7 +216,7 @@ test('My Vibe streams without repeats, spaces artists and mixes in loved tracks'
   }
   const loved = tracks.filter(track => track.familiar).length;
   assert.ok(loved >= 3 && loved <= 10, `${loved} loved tracks of 24`);
-  assert.ok(tracks.some(track => track.reason.startsWith('Схоже на «')));
+  assert.ok(tracks.some(track => track.why.code === 'similar' && track.why.title));
   assert.equal((await call('listHistory'))[0].title, tracks.at(-1).title, 'the history knows the titles');
 });
 
@@ -231,7 +232,7 @@ test('My Vibe finds similar tracks with cheap requests and caches them', async (
   await db.update(schema.recommendationSeeds).set({ expiresAt: 1 }).run();
   youtube.fail = { status: 403, reason: 'quotaExceeded' };
   const page = await call('getMyVibe');
-  assert.ok(page.tracks.length === 5 && /Ліміт YouTube/.test(page.notice), 'expired seeds are the fallback');
+  assert.ok(page.tracks.length === 5 && page.note === 'quota', 'expired seeds are the fallback');
 });
 
 test('My Vibe searches by artist when YouTube has no mixes, but leaves quota for the rest of the app', async () => {
@@ -277,7 +278,7 @@ test('My Vibe follows the settings: language, character, mood and a start track'
   assert.ok(foreign.tracks.length === 10 && foreign.tracks.every(track => !/[а-я]/i.test(track.title)));
   const favorite = await page({ settings: { character: 'favorite' } });
   assert.deepEqual(ids(favorite).slice(0, 3).sort(), ['song0000000', 'song0100000', 'song0200000']);
-  assert.ok(new Set(ids(favorite)).size === 10 && /вже прозвучало/.test(favorite.notice), 'new songs follow when the favourites are over');
+  assert.ok(new Set(ids(favorite)).size === 10 && favorite.note === 'favorites_over', 'new songs follow when the favourites are over');
   await love('song0310000');
   const popular = await page({ settings: { character: 'popular' } });
   assert.ok(popular.tracks.slice(0, 5).filter(track => track.familiar).length <= 1, 'the hits of the world, not only of the library');
@@ -323,8 +324,8 @@ test('a track YouTube knows nothing similar to leads to what is like the other s
   await call('previewLink', { url: 'https://youtu.be/song0140000' });
   const page = await call('getMyVibe', { trackId: 'song0140000', limit: 10 });
   assert.ok(!youtube.calls.includes('search'), 'no 100-unit search is needed');
-  assert.deepEqual([...new Set(page.tracks.filter(track => !track.familiar).map(track => track.reason.split(' - ')[0]))], ['Схоже на «Echo Garden']);
-  assert.ok(page.tracks.length === 10 && !page.notice, page.notice);
+  assert.ok(page.tracks.filter(track => !track.familiar).every(({ why }) => why.code === 'similar' && why.title.startsWith('Echo Garden - ')));
+  assert.ok(page.tracks.length === 10 && !page.note, page.note);
 });
 
 test('a mood brings songs, not videos about something else with music in them', async () => {
@@ -398,7 +399,7 @@ test('a new listener names artists and My Vibe plays them and what is like them'
   const { groups, chosen, max } = await call('getVibeArtists');
   assert.ok(groups.length === 4 && groups.every(group => group.names.length > 10 && group.names.length <= 16) && !chosen.length);
   assert.deepEqual(await call('setVibeArtists', { artists: ['Neon Harbor', ' neon harbor ', 'Echo Garden'] }), { chosen: ['Neon Harbor', 'Echo Garden'] });
-  await assert.rejects(call('setVibeArtists', { artists: [''] }), /Некоректне/);
+  await assert.rejects(call('setVibeArtists', { artists: [''] }), error => error.parameters.code === 'ARTIST_NAME');
   assert.deepEqual((await call('getVibeArtists')).chosen, ['Neon Harbor', 'Echo Garden']);
   assert.equal((await call('setVibeArtists', { artists: Array.from({ length: 30 }, (_, index) => `Artist ${index}`) })).chosen.length, max);
 
@@ -486,7 +487,7 @@ test('when every song was played, the one played longest ago returns', async () 
 
 test('My Vibe without a library plays the chart', async () => {
   const page = await call('getMyVibe');
-  assert.ok(page.coldStart && page.tracks.length && page.notice);
+  assert.ok(page.coldStart && page.tracks.length && page.note === 'choose');
   assert.ok((await listen(12, { react: () => 'skip' })).length === 12, 'skipping everything never stops the stream');
 });
 
@@ -651,8 +652,8 @@ test('My Vibe knows what the listener wants to hear at which hour', async t => {
   const [latinThen, latinLater] = [morning, evening].map(tracks => tracks.filter(isLatin).length);
   assert.ok(latinThen >= latinLater + 3, `${latinThen} in the morning, ${latinLater} in the evening`);
   // 8 and 20 o'clock UTC are 10 and 22 in Kyiv.
-  const reasons = tracks => new Set(tracks.map(track => track.reason));
-  assert.ok(reasons(morning).has('Ти любиш таке вранці') && reasons(evening).has('Ти любиш таке ввечері'), [...reasons(morning), ...reasons(evening)].join());
+  const reasons = tracks => new Set(tracks.map(track => track.why.code));
+  assert.ok(reasons(morning).has('morning') && reasons(evening).has('evening'), [...reasons(morning), ...reasons(evening)].join());
 });
 
 test('the plays tell how each track went', async t => {
@@ -781,7 +782,7 @@ test('new songs of loved artists lead the stream, strangers come in between', as
   ];
   const entries = (await stream({ map, tasteTracks: loved, count: 24 })).filter(entry => !entry.familiar);
   const tracks = entries.map(entry => entry.track.title);
-  assert.equal(entries.find(entry => entry.track.title === 'Любий 3 - Нова 0').reason, 'Бо ти слухаєш Любий 3');
+  assert.deepEqual(entries.find(entry => entry.track.title === 'Любий 3 - Нова 0').why, { code: 'artists', names: 'Любий 3' });
   const strangers = tracks.filter(title => title.startsWith('Чужий')).length;
   assert.ok(tracks.length === 20 && strangers >= 4 && strangers <= 6, `${strangers} of ${tracks.length}`);
 });
@@ -813,9 +814,9 @@ test('a song with a loved artist as the guest is one of a loved artist, and the 
   const loved = ['Любий 1', 'Любий 2', 'Дует & Пара', 'Король і Шут'].map(name => makeTrack(`${name} - Перша`, { liked: true }));
   const titles = ['Чужий, Любий 1 - Разом', 'Чужий 2 - Пісня (feat. Любий 2)', 'Дует & Пара - Друга', 'Чужий 3 - Сам', 'Чужий 4 і Любий 1 - Удвох', 'Король і Шут - Друга'];
   const tracks = await stream({ map: titles.map(title => ({ ...makeCandidate(title), score: 0.5 })), tasteTracks: loved, count: 6, own: { every: 99, since: 0 } });
-  assert.deepEqual(new Map(tracks.map(entry => [entry.track.title, `${entry.kind}: ${entry.reason}`])), new Map([
-    [titles[0], 'known: Бо ти слухаєш Любий 1'], [titles[1], 'known: Бо ти слухаєш Любий 2'], [titles[2], 'known: Бо ти слухаєш Дует & Пара'], [titles[3], 'stranger: Нове для тебе'],
-    [titles[4], 'known: Бо ти слухаєш Любий 1'], [titles[5], 'known: Бо ти слухаєш Король і Шут'],
+  assert.deepEqual(new Map(tracks.map(({ track, kind, why }) => [track.title, `${kind}: ${why.names ?? why.code}`])), new Map([
+    [titles[0], 'known: Любий 1'], [titles[1], 'known: Любий 2'], [titles[2], 'known: Дует & Пара'], [titles[3], 'stranger: new'],
+    [titles[4], 'known: Любий 1'], [titles[5], 'known: Король і Шут'],
   ]));
 });
 
@@ -951,7 +952,7 @@ test('a mood starts with well-known songs that have it, in the language of the l
   const titles = page.tracks.map(track => track.title);
   assert.deepEqual(titles.slice(0, 4).sort(), ['KALUSH - Додому', 'Артем Пивоваров - Моя ніч', 'Океан Ельзи - Обійми', 'Скрябін - Мам'], titles.join('; '));
   assert.ok(!titles.some(title => /часи настали|Маршрутка|Дежавю|вечорниці/.test(title)), titles.join('; '));
-  assert.deepEqual([...new Set(page.tracks.slice(0, 4).map(track => track.reason))], ['Під твої налаштування']);
+  assert.deepEqual([...new Set(page.tracks.slice(0, 4).map(track => track.why.code))], ['settings']);
 });
 
 test('a mood needs no search once the taste map has enough songs with it', async () => {
@@ -1009,7 +1010,7 @@ test('My Vibe in Spanish starts with the new hits of four countries', async () =
   assert.ok(found.length === 20 && found.every(id => COUNTRIES.some(country => youtube.charts[country].includes(id))), found.join());
   assert.ok(!found.includes(english) && !found.includes(copy) && found.includes(own), found.join());
   assert.ok(COUNTRIES.every(country => found.filter(id => id.startsWith(country)).length >= 2), 'every country has its part');
-  assert.equal(page.tracks[0].reason, 'Популярне зараз');
+  assert.equal(page.tracks[0].why.code, 'chart');
   assert.ok(!youtube.calls.includes('search') && youtube.calls.length <= 6, youtube.calls.join());
   const until = (await db.select().from(schema.recommendationSeeds).all()).filter(row => row.sourceKey.startsWith('trending:')).map(row => row.expiresAt - Date.now());
   assert.ok(until.length === 4 && until.every(left => left <= 86_400_000), 'tomorrow there are new ones');
@@ -1365,6 +1366,56 @@ test('bot commands answer with a Mini App button', async () => {
   assert.equal(sent('sendMessage').length, 9, 'other messages are ignored');
 });
 
+test('the bot writes in the language of the app, before that in the one of Telegram', async () => {
+  const greeting = async from => {
+    await say('/start', from);
+    return sent('sendMessage').at(-1).text;
+  };
+  assert.match(await greeting(mira), /^Привіт, Mira/);
+  assert.match(await greeting({ id: 3333333, first_name: 'Lucas', language_code: 'fr' }), /^Salut, Lucas/);
+  assert.match(await greeting({ id: 4444444, first_name: 'Emma', language_code: 'en' }), /^Привет, Emma/, 'like the app, which is in Russian at first');
+  assert.equal((await call('getMe', { language: 'ru' })).language, 'ru');
+  await call('getMe', { language: 'xx' });
+  assert.match(await greeting(mira), /^Привет, Mira/, 'the choice in the app goes first');
+
+  local.apiCalls.length = 0;
+  const { id } = await call('importPlaylist', { url: PLAYLIST_URL });
+  for (const text of ['/help', '/app', '/add', '/playlists', '/sync', '/vibe', '/settings']) await say(text);
+  for (const data of [`playlist:${id}`, `playlist:m3u:${id}`, `playlist:sync:${id}`, 'playlist:none', 'setting:notifications:toggle']) await press(data);
+  youtube.playlist = ['kJQP7kiw5Fk'];
+  await call('syncPlaylist', { playlistId: id });
+  const texts = local.apiCalls.flatMap(({ params }) => [params.text, params.caption, ...(params.reply_markup?.inline_keyboard.flat() ?? []).map(button => button.text)]).filter(Boolean);
+  assert.ok(texts.length > 30, String(texts.length));
+  assert.deepEqual(texts.filter(text => /[іїєґ]/i.test(text)), [], 'nothing is left in Ukrainian');
+});
+
+test('the chat with the bot has its commands and its button in the language of the app', async () => {
+  const menus = () => [...sent('setMyCommands'), ...sent('setChatMenuButton')].length;
+  await call('getMe');
+  assert.equal(menus(), 0, 'an old page does not tell its language');
+  await call('getMe', { language: 'fr' });
+  const [{ commands, scope }] = sent('setMyCommands');
+  assert.deepEqual(scope, { type: 'chat', chat_id: mira.id });
+  assert.equal(commands.find(({ command }) => command === 'playlists').description, 'Mes playlists');
+  assert.deepEqual(sent('setChatMenuButton'), [{ chat_id: mira.id, menu_button: { type: 'web_app', text: 'Musique', web_app: { url: 'https://app1.tgcloud.ai' } } }]);
+  await call('getMe', { language: 'fr' });
+  assert.equal(menus(), 2, 'Telegram keeps them');
+  // Whoever came through a link may have no chat with the bot.
+  local.onApiCall = () => { throw Object.assign(new Error('Bad Request'), { description: 'chat not found' }); };
+  try {
+    assert.equal((await call('getMe', { language: 'uk' })).language, 'uk');
+  } finally {
+    local.onApiCall = () => ({ message_id: 1 });
+  }
+});
+
+test('the bot has the same texts in every language', async () => {
+  const { LANGUAGES, TEXTS } = await import('./tgcloud/lib/texts.js');
+  assert.deepEqual([...LANGUAGES].sort(), ['fr', 'ru', 'uk']);
+  const shape = language => Object.entries(TEXTS[language]).map(([key, text]) => `${key} ${(text.match(/\{\w+\}/g) ?? []).sort()}`).sort();
+  for (const language of LANGUAGES) assert.deepEqual(shape(language), shape('ru'), language);
+});
+
 test('bot playlist card: listen, background link, M3U, sync; foreign playlists are hidden', async () => {
   const { id } = await call('importPlaylist', { url: PLAYLIST_URL });
   await press(`playlist:${id}`);
@@ -1378,7 +1429,7 @@ test('bot playlist card: listen, background link, M3U, sync; foreign playlists a
   await press(`playlist:sync:${id}`);
   assert.match(sent('sendMessage').at(-1).text, /Синхронізацію завершено/);
   await press(`playlist:${id}`, other);
-  assert.match(sent('sendMessage').at(-1).text, /не знайдено/);
+  assert.match(sent('sendMessage').at(-1).text, /не найден/);
   assert.equal(sent('answerCallbackQuery').length, 4);
 });
 
@@ -1399,6 +1450,12 @@ test('setup stores the configuration and the menu button', async () => {
   assert.equal(await kv.get('config:appOrigin'), 'https://app2.tgcloud.ai');
   assert.equal(sent('setChatMenuButton')[0].menu_button.web_app.url, 'https://app2.tgcloud.ai');
   await assert.rejects(task('setup', { appOrigin: 'http://localhost' }), /appOrigin/);
+  // Until somebody opens the app, Telegram shows the commands in its own language.
+  const described = Object.fromEntries(sent('setMyCommands').map(({ commands, language_code = 'other' }) => [language_code, commands.find(({ command }) => command === 'help').description]));
+  assert.deepEqual(described, { other: 'Помощь и команды', ru: 'Помощь и команды', uk: 'Довідка та команди', fr: 'Aide et commandes' });
+  local.apiCalls.length = 0;
+  await task('setup');
+  assert.equal(sent('setChatMenuButton')[0].menu_button.web_app.url, 'https://app2.tgcloud.ai', 'the address is known from before');
 });
 
 test('every REST request of the Mini App has a deployed endpoint', async () => {
@@ -1413,6 +1470,62 @@ test('every REST request of the Mini App has a deployed endpoint', async () => {
   assert.deepEqual([...used].sort(), [...endpoints].sort());
   assert.deepEqual(resolveEndpoint('/api/youtube/search?q=%D1%96').input, { query: 'і' });
   assert.deepEqual(resolveEndpoint('/api/playlists/p1/tracks/i1', { method: 'DELETE' }).input, { playlistId: 'p1', itemId: 'i1' });
+});
+
+/** The translations of the Mini App: { ru, uk, fr }. */
+async function appTexts() {
+  const globals = { window: {}, localStorage: { getItem: () => null }, document: { readyState: 'loading', addEventListener() {} }, CustomEvent: class {} };
+  new Function(...Object.keys(globals), await readFile('public/i18n.js', 'utf8'))(...Object.values(globals));
+  return globals.window.LunaI18n.STRINGS;
+}
+
+test('the app has words in each of its languages for whatever the server answers', async () => {
+  const strings = await appTexts();
+  const { ERRORS } = await import('./tgcloud/lib/errors.js');
+  const why = ['liked', 'own', 'settings', 'night', 'morning', 'day', 'evening', 'artists', 'similar', 'chart', 'latest', 'new'];
+  const keys = [...Object.keys(ERRORS).map(code => `error_${code}`), ...why.map(code => `why_${code}`), ...['choose', 'favorites_over', 'settings_over', 'quota', 'youtube'].map(code => `note_${code}`)];
+  for (const [language, texts] of Object.entries(strings)) assert.deepEqual(keys.filter(key => !texts[key]), [], language);
+  assert.match(strings.uk.why_similar, /\{title\}/);
+  assert.match(strings.uk.why_artists, /\{names\}/);
+});
+
+test('an error of the server is told in the language of the app', async () => {
+  const strings = await appTexts();
+  const outages = [];
+  const failing = error => createApiClient({
+    telegram: { initData: 'signed', Serverless: { call: (_name, _input, done) => done(error) } },
+    getHealth: async () => ({ ok: true, serverless: true }),
+    setConnection: failure => outages.push(failure),
+  })('/api/me').then(() => null, failure => ['ru', 'uk', 'fr'].map(language => errorText(failure, key => strings[language][key] ?? key)));
+  const missing = await call('getPlaylist', { playlistId: 'none' }).catch(error => Object.assign(error, { type: 'ENDPOINT_ERROR' }));
+  assert.deepEqual(await failing(missing), ['Плейлист не найден.', 'Плейлист не знайдено.', 'Playlist introuvable.']);
+  assert.equal(outages.length, 0, 'an answer is no outage');
+  assert.deepEqual(await failing(Object.assign(new Error('Internal error'), { type: 'INTERNAL' })), ['Сервер недоступен. Попробуй позже.', 'Сервер недоступний. Спробуй пізніше.', strings.fr.error_OFFLINE]);
+  assert.equal(outages.length, 1);
+  const unknown = Object.assign(new Error('Something new'), { type: 'ENDPOINT_ERROR', parameters: { code: 'FROM_A_NEWER_SERVER' } });
+  assert.equal((await failing(unknown))[0], strings.ru.error_BAD_REQUEST);
+  assert.equal(errorText(new TypeError('x is not a function'), key => strings.fr[key] ?? key), strings.fr.error_BAD_REQUEST, 'a fault of the app itself');
+});
+
+test('a video that has no title is named in the language of the app', async () => {
+  const { titleText } = await import('./public/js/format.js');
+  const { trackView } = await import('./tgcloud/lib/metadata.js');
+  const strings = await appTexts();
+  const inFrench = key => strings.fr[key] ?? key;
+  assert.equal(titleText('Deleted video', inFrench), 'Vidéo supprimée ou privée', 'the words of YouTube');
+  assert.equal(titleText(trackView({ metadata_status: 'EXPIRED' }).title, inFrench), 'Vidéo YouTube');
+  assert.equal(titleText(trackView({}).title, inFrench), 'Vidéo YouTube');
+  assert.equal(titleText('Кино - Группа крови', inFrench), 'Кино - Группа крови');
+});
+
+test('the caption of a track is put into words by the app', async () => {
+  const { whyText } = await import('./public/js/vibe-view.js');
+  const strings = await appTexts();
+  const tr = (key, vars = {}) => Object.entries(vars).reduce((text, [name, value]) => text.replaceAll(`{${name}}`, () => value), strings.ru[key] ?? key);
+  assert.equal(whyText({ code: 'settings' }, tr), 'Под твои настройки');
+  assert.equal(whyText({ code: 'similar', title: 'Кино - Группа крови' }, tr), 'Похоже на «Кино - Группа крови»');
+  assert.equal(whyText({ code: 'from_a_newer_server' }, tr), '');
+  assert.equal(whyText(undefined, tr), '');
 });
 
 test('copies the PostgreSQL library with ids, order and settings intact', async () => {

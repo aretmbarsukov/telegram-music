@@ -46,7 +46,7 @@ export function resolveEndpoint(path, { method = 'GET', body } = {}) {
 /** Calls an endpoint through Telegram, or directly on the local dev server. */
 function call(telegram, name, input) {
   if (telegram?.initData) {
-    if (!telegram.Serverless?.call) return Promise.reject(new Error('Онови Telegram, щоб відкрити застосунок'));
+    if (!telegram.Serverless?.call) return Promise.reject(Object.assign(new Error('This Telegram is too old'), { type: 'OLD_TELEGRAM' }));
     return new Promise((resolve, reject) => {
       telegram.Serverless.call(name, input, (error, result) => (error ? reject(error) : resolve(result)));
     });
@@ -54,7 +54,7 @@ function call(telegram, name, input) {
   return fetch(`/api/${name}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(input) })
     .then(response => response.json())
     .then(data => {
-      if (!data.ok) throw Object.assign(new Error(data.description), { type: data.error_type });
+      if (!data.ok) throw Object.assign(new Error(data.description), { type: data.error_type, parameters: data.parameters });
       return data.result;
     });
 }
@@ -64,9 +64,11 @@ export async function serverlessRequest(telegram, path, options, setConnection) 
   try {
     return await call(telegram, name, input);
   } catch (error) {
-    const message = error?.message || 'Сервер недоступний';
-    // An ENDPOINT_ERROR is an answer (a duplicate, a bad link); the rest are outages.
-    if (error?.type !== 'ENDPOINT_ERROR') setConnection?.(message, 'error');
-    throw new Error(message, { cause: error });
+    // An ENDPOINT_ERROR is an answer (a duplicate, a bad link) and brings its code, see tgcloud/lib/errors.js; the rest are outages.
+    const answered = error?.type === 'ENDPOINT_ERROR';
+    const code = answered ? error.parameters?.code : error?.type === 'OLD_TELEGRAM' ? 'OLD_TELEGRAM' : 'OFFLINE';
+    const failure = Object.assign(new Error(error?.message || name, { cause: error }), { code });
+    if (!answered) setConnection?.(failure);
+    throw failure;
   }
 }

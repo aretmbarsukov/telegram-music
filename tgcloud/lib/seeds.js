@@ -82,7 +82,8 @@ const isLookup = seed => ['similar', 'popular', 'latest', 'trending'].includes(s
  * Candidates for every seed. A seed cached in `recommendation_seeds` never
  * reaches YouTube (an empty answer is cached too). When YouTube fails or
  * `budget` ({ searches, lookups, until }, spent here) runs out, expired rows
- * are served. `left`: how many seeds still wait for YouTube.
+ * are served. `left`: how many seeds still wait for YouTube; `note`: 'quota' or
+ * 'youtube' when it did not answer.
  */
 export async function loadSeedCandidates(seeds, budget, now) {
   if (!seeds.length) return { candidates: [], left: 0 };
@@ -92,7 +93,7 @@ export async function loadSeedCandidates(seeds, budget, now) {
   const allowed = missing.filter(seed => budget[isLookup(seed) ? 'lookups' : 'searches']-- > 0);
   const found = new Map(rows.map(row => [row.sourceKey, row.candidates]));
   let left = missing.length;
-  let notice;
+  let note;
   for (const wave of chunks(allowed, WAVE)) {
     if (Date.now() > budget.until) break;
     for (const [sourceKey, value] of await fetchSeeds(wave)) {
@@ -106,10 +107,8 @@ export async function loadSeedCandidates(seeds, budget, now) {
         continue;
       }
       if (!(value instanceof YouTubeError)) throw value;
-      notice = value.reason === 'daily_quota_budget_reached' || value.reason === 'quotaExceeded'
-        ? 'Ліміт YouTube на сьогодні вичерпано, тож граємо зі збережених добірок.'
-        : 'YouTube зараз недоступний, тож граємо зі збережених добірок.';
+      note = value.code === 'QUOTA' ? 'quota' : 'youtube';
     }
   }
-  return { candidates: seeds.flatMap(seed => found.get(seed.sourceKey) ?? []), left, notice };
+  return { candidates: seeds.flatMap(seed => found.get(seed.sourceKey) ?? []), left, note };
 }

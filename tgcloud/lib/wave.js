@@ -93,7 +93,7 @@ export function topicTiers({ activity, mood, language }, profile, genres) {
   return tiers;
 }
 
-/** Tracks similar to a video. `label` names it in the reason shown to the listener. */
+/** Tracks similar to a video. `label` names it in the caption shown to the listener. */
 export function similarSeed(track, weight = 1) {
   return { sourceKey: `similar:${track.videoId}`, kind: 'similar', videoId: track.videoId, label: track.title ?? '', weight };
 }
@@ -280,21 +280,22 @@ function sessionSeedWeights(candidates, session, taste) {
 
 function partOfDay(time) {
   const hour = new Date(time).getUTCHours();
-  return hour < 5 || hour > 22 ? 'вночі' : hour < 11 ? 'вранці' : hour < 17 ? 'вдень' : 'ввечері';
+  return hour < 5 || hour > 22 ? 'night' : hour < 11 ? 'morning' : hour < 17 ? 'day' : 'evening';
 }
 
 /** From this effect of the hour on, it is what speaks for a track. */
 const TELLING = 0.4;
 
+/** Why a track plays, for the app to put into words: a `code` and the names that belong to it, see `why_…` in public/i18n.js. */
 function reasonFor(entry, profile, now, strict) {
-  if (entry.familiar) return entry.taste?.liked ? 'З улюбленого' : 'З твоєї музики';
-  if (entry.seed?.kind === 'topic' || entry.fitting) return 'Під твої налаштування';
-  if (entry.moment > TELLING) return `Ти любиш таке ${partOfDay(now)}`;
+  if (entry.familiar) return { code: entry.taste?.liked ? 'liked' : 'own' };
+  if (entry.seed?.kind === 'topic' || entry.fitting) return { code: 'settings' };
+  if (entry.moment > TELLING) return { code: partOfDay(now) };
   const names = strict ? [] : entry.loved.map(key => profile.artists.find(artist => artist.key === key)?.label).filter(Boolean);
-  if (names.length) return `Бо ти слухаєш ${names.slice(0, 2).join(' & ')}`;
+  if (names.length) return { code: 'artists', names: names.slice(0, 2).join(' & ') };
   const label = entry.seed?.kind === 'similar' ? entry.seed.label : entry.label;
-  if (label) return `Схоже на «${label.slice(0, 80)}»`;
-  return entry.seed?.kind === 'trending' ? 'Популярне зараз' : entry.seed?.kind === 'latest' ? 'Новинка' : 'Нове для тебе';
+  if (label) return { code: 'similar', title: label.slice(0, 80) };
+  return { code: entry.seed?.kind === 'trending' ? 'chart' : entry.seed?.kind === 'latest' ? 'latest' : 'new' };
 }
 
 /** From 10 December to the old New Year on 14 January. */
@@ -439,7 +440,7 @@ export function buildPool({ candidates, seeds, tasteTracks, map = [], genres = n
     entry.skipped = !entry.familiar && skippedSongs.has(key);
     entry.direction = entry.seed?.sourceKey ?? entry.label ?? null;
     entry.moment = effects.moment;
-    entry.reason = reasonFor(entry, profile, now, strict);
+    entry.why = reasonFor(entry, profile, now, strict);
     entries.push(entry);
   }
   return entries.sort((a, b) => b.score - a.score);
@@ -572,7 +573,7 @@ export function pickNext(pool, { picked = [], history, session, settings, limit,
 }
 
 /** What the Mini App gets for a picked entry of the pool. */
-export const toTrack = ({ track, reason, familiar }) => ({
+export const toTrack = ({ track, why, familiar }) => ({
   videoId: track.videoId,
   title: track.title,
   channel: track.channel ?? null,
@@ -581,5 +582,5 @@ export const toTrack = ({ track, reason, familiar }) => ({
   duration: track.duration ?? null,
   availability: 'AVAILABLE',
   familiar,
-  reason,
+  why,
 });

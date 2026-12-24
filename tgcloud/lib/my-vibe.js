@@ -101,18 +101,18 @@ const isStrict = ({ settings, start }) => Boolean(start || hasMood(settings) || 
 
 /**
  * The settings, then what to fall back to when nothing new fits them. The
- * language stays: another one is never what the listener meant. `notice` is
- * shown when the stream goes on to the next wish.
+ * language stays: another one is never what the listener meant. `note` is told
+ * when the stream goes on to the next wish.
  */
 function widerWishes(settings, start) {
   const wishes = [{ settings, start }];
   if (settings.character === 'favorite') {
-    wishes[0].notice = 'Улюблене під ці налаштування вже прозвучало, тож додаємо нове, схоже на нього.';
+    wishes[0].note = 'favorites_over';
     wishes.push({ settings: { ...settings, character: null }, start });
   }
   if (start || hasMood(settings)) {
     const last = wishes.at(-1);
-    last.notice ??= 'Нових треків саме під ці налаштування більше немає, тож додаємо схожі на твою музику.';
+    last.note ??= 'settings_over';
     wishes.push({ settings: { ...last.settings, mood: null, activity: null }, start: null });
   }
   return wishes;
@@ -122,6 +122,8 @@ function widerWishes(settings, start) {
  * The next tracks of My Vibe, chosen from what the listener did up to now.
  * The Mini App asks again after every track and replaces what is queued.
  * utcOffset: of the listener, in minutes
+ * `why` of a track and `note` are codes: the app has the words for them in its
+ * languages, see `why_…` and `note_…` in public/i18n.js.
  */
 export async function getMyVibe(userId, { limit = 5, settings = {}, session = [], trackId = null, utcOffset = KYIV, now = Date.now() } = {}) {
   const until = Date.now() + LAST_WAVE_MS;
@@ -139,7 +141,7 @@ export async function getMyVibe(userId, { limit = 5, settings = {}, session = []
     const first = plays.findIndex(play => play.current);
     plays.splice(first < 0 ? plays.length : first, 0, { ...start, at: now, own: null, known: null, quick: false, outcome: 2, current: true });
   }
-  let notice = coldStart ? 'Вибери улюблених виконавців або постав ♥ кільком трекам, і вайб стане твоїм.' : undefined;
+  let note = coldStart ? 'choose' : undefined;
 
   const budget = { searches: await hasSpareQuota() ? SEARCHES_PER_REQUEST : 0, lookups: LOOKUPS_PER_REQUEST, until };
   const seeds = [];
@@ -196,7 +198,7 @@ export async function getMyVibe(userId, { limit = 5, settings = {}, session = []
           seeds.push(...fresh);
           candidates.push(...loaded.candidates);
           relearn(loaded.candidates);
-          if (loaded.notice) notice = loaded.notice;
+          if (loaded.note) note = loaded.note;
           rebuild();
           tiers++;
         }
@@ -210,12 +212,12 @@ export async function getMyVibe(userId, { limit = 5, settings = {}, session = []
       strangers: strict ? null : { every: strangerEvery(model), since: slots.strangers },
     });
     if (picked.length >= limit) break;
-    if (wish.notice) notice ??= wish.notice;
+    if (wish.note) note ??= wish.note;
   }
   picked = pickNext(pool, { picked, history, session, settings: {}, limit, repeat: true });
   // The history, the likes and the profile need to know the new tracks. They may
   // come from the seed cache, so they count as fetched a cache lifetime ago.
   const known = new Set(taste.filter(track => track.title).map(track => track.videoId));
   await saveMetadata(picked.map(entry => entry.track).filter(track => !known.has(track.videoId)), now - RECOMMENDATIONS_TTL_MS);
-  return { tracks: picked.map(toTrack), coldStart, ...(notice ? { notice } : {}) };
+  return { tracks: picked.map(toTrack), coldStart, ...(note ? { note } : {}) };
 }
