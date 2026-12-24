@@ -1,4 +1,4 @@
-// Luna player for Telegram on computers and phones, and Luna for Windows.
+// Luna player for Telegram on computers and phones, Luna for Windows and Luna on televisions (tv/).
 // One long-lived YouTube player + PlayerQueue sit outside the views, so moving
 // between Home, Vibe, Search and playlists never interrupts playback. Views are
 // re-rendered as HTML strings; all interaction goes through a handful of
@@ -14,23 +14,34 @@ import { bindReorder, bindSwipe } from './gestures.js';
 import { initializeTelegramWebApp, applyTelegramTheme } from './telegram-bridge.js';
 import { createApiClient, errorText, fetchHealth } from './api.js';
 import { connectMiniPlayer, desktop, readPcLink } from './desktop-bridge.js';
+import { tv } from './tv-bridge.js';
+import { readLink, readSignature, readTvId, seal } from './tv-link.js';
+import { announcePlayer, createRemote, playerId } from './remote.js';
 import { cleanVibeSettings, renderVibe, updateVibe } from './vibe-view.js';
 import { dress, trackLook } from './track-colours.js';
 import { createTurns } from './turns.js';
 import { escapeHtml as esc, formatDuration, formatTime, icon, paletteFor, parsePlaylistId, parseVideoId, safeThumbnail, titleText } from './format.js';
 
 const SETTINGS_KEY = 'luna:settings-v1';
+const CONTROLLED_KEY = 'luna:controlled';
+/** So many tracks go to another player at once, and so many of its queue come back. */
+const SENT_TRACKS = 50;
+const TOLD_TRACKS = 15;
 /** The Luna for Windows that was confirmed on this computer, see connectPc(). */
 const PC_KEY = 'luna:pc';
 const VIBE_STALE_MS = 15 * 60_000;
+/** A television builds a long list in parts: all at once would take it seconds. */
+const TV_ROWS = 60;
 
-const telegram = desktop ? null : window.Telegram?.WebApp;
+const telegram = desktop || tv ? null : window.Telegram?.WebApp;
 const localApi = ['localhost', '127.0.0.1'].includes(location.hostname);
 const $ = selector => document.querySelector(selector);
 const $$ = selector => [...document.querySelectorAll(selector)];
-/** The layout with the menu at the bottom, see app.css: phones, and windows as narrow as one. */
-const phone = window.matchMedia('(max-width: 760px), (max-height: 500px) and (hover: none)');
+/** The layout with the menu at the bottom, see app.css: phones, and windows as narrow as one. A television opens its player and sheets the same way. */
+const phone = window.matchMedia(tv ? 'all' : '(max-width: 760px), (max-height: 500px) and (hover: none)');
 const hasMouse = window.matchMedia('(hover: hover)');
+/** Phones and tablets control the others: Luna in Telegram there, or locally a page for fingers. */
+const isHandheld = !desktop && !tv && (telegram?.initData ? ['android', 'android_x', 'ios'].includes(telegram.platform) || !hasMouse.matches : !hasMouse.matches);
 const likesCalm = window.matchMedia('(prefers-reduced-motion: reduce)');
 /** The language of the app. */
 const lang = () => window.LunaI18n?.getLang?.() ?? 'ru';
@@ -59,13 +70,15 @@ function loadSettings() {
       theme: ['light', 'dark', 'system'].includes(saved.theme) ? saved.theme : 'system',
       volume: Number.isFinite(saved.volume) ? Math.min(100, Math.max(0, saved.volume)) : 80,
       muted: Boolean(saved.muted),
+      clip: Boolean(saved.clip), // Only on televisions: the video instead of the cover.
       vibe: cleanVibeSettings(saved.vibe),
     };
   } catch {
-    return { theme: 'system', volume: 80, muted: false, vibe: cleanVibeSettings() };
+    return { theme: 'system', volume: 80, muted: false, clip: false, vibe: cleanVibeSettings() };
   }
 }
 const settings = loadSettings();
+if (tv && settings.theme === 'system') settings.theme = 'dark'; // A television does not say which one it prefers.
 function saveSettings() {
   try {
     const previous = JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{}') || {};
@@ -186,7 +199,10 @@ function trackCountLabel(count) {
 
 // ---------- data loading ----------
 /** The bot writes in the language of the app, so the server has to know it. */
-const introduce = () => api(`/api/me?language=${lang()}`);
+const introduce = async () => api(`/api/me?language=${lang()}&signedAt=${readSignature(await signedData()).signedAt}`);
+
+/** What Telegram signed for this app. */
+const signedData = async () => telegram?.initData || await (desktop ?? tv)?.getInitData() || '';
 
 async function bootstrap() {
   setConnection('loading', ['connecting']);
@@ -196,7 +212,7 @@ async function bootstrap() {
     render();
     return;
   }
-  if (!telegram?.initData && !desktop && !(localApi && health.devAuthEnabled)) {
+  if (!telegram?.initData && !desktop && !tv && !(localApi && health.devAuthEnabled)) {
     setConnection('error', ['error_NO_USER']);
     render();
     return;
@@ -214,16 +230,20 @@ async function bootstrap() {
     state.recent = [...new Set(history.map(rememberTrack).filter(Boolean))];
     state.favorites = favorites.map(rememberTrack).filter(Boolean);
     setConnection('ready');
+    if (!tv) void renewTelevisions();
   } catch (error) {
     setConnection('error', ['libraryFailed', { message: error }]);
   }
   render();
+  joinRemote();
   const deepLink = new URLSearchParams(location.search);
   if (deepLink.get('view') === 'vibe' && !location.hash) navigate('#/vibe');
   else if (state.route.name === 'vibe' && state.me) void preloadVibe();
   const playId = deepLink.get('play');
   if (playId) void playPlaylist(playId);
-  $('#pc-app').hidden = Boolean(desktop) || !navigator.userAgent.includes('Windows');
+  $('#pc-app').hidden = Boolean(desktop || tv) || !navigator.userAgent.includes('Windows');
+  const tvId = readTvId(location.search);
+  if (tvId && telegram?.initData) void connectTvModal(tvId);
 }
 
 function mapPlaylistSummary(p) {
@@ -335,6 +355,231 @@ async function runSearch(query) {
   if (state.route.name === 'search') renderView();
 }
 
+// ---------- another player, controlled from here ----------
+const remote = createRemote({
+  list: watch => api(`/api/players${watch ? `?watch=${watch}` : ''}`, { quiet: true }),
+  send: (player, name, value) => api(`/api/players/${player}/commands`, { method: 'POST', body: JSON.stringify({ name, value }), quiet: true }),
+  isHidden: () => document.hidden,
+  onList: onPlayers,
+  onState: showRemote,
+  onLost() {
+    notify(tr('deviceLost', { device: deviceName(controlled) }));
+    takeBack();
+  },
+  onFail: error => notify(error ? tr('commandFailed', { message: error }) : tr('deviceSilent', { device: deviceName(controlled) })),
+});
+/** The controlled player as it was last told, and what plays here when it is let go. */
+let controlled = null;
+let ownQueue = null;
+let wasBlocked = false;
+let reconnects = true;
+/** The volume that the slider moves: of this Luna or of the controlled one. */
+let sound = settings;
+
+/** Two of a kind get numbers. */
+function deviceName(player) {
+  if (!player) return '';
+  const same = remote.players.filter(({ kind }) => kind === player.kind);
+  const name = tr(`device_${player.kind}`);
+  return same.length > 1 ? `${name} ${same.findIndex(({ id }) => id === player.id) + 1}` : name;
+}
+
+function rememberControlled(id) {
+  try {
+    if (id) localStorage.setItem(CONTROLLED_KEY, id);
+    else localStorage.removeItem(CONTROLLED_KEY);
+  } catch { /* It has to be chosen again next time. */ }
+}
+
+function onPlayers() {
+  if (reconnects) {
+    // Opened again: whoever controlled the television goes on with it, unless something plays here.
+    reconnects = false;
+    let id = null;
+    try { id = localStorage.getItem(CONTROLLED_KEY); } catch { /* Nothing was kept. */ }
+    const player = remote.players.find(other => other.id === id);
+    if (player && !queue.current) takeControl(player);
+  }
+  if (devicesShown) openDevices();
+  renderPlaysElsewhere();
+}
+
+function takeControl(player) {
+  if (!ownQueue) {
+    engine.pause();
+    finishPlay();
+    ownQueue = queue.save();
+  }
+  controlled = player;
+  sound = { volume: player.state.volume, muted: player.state.muted };
+  wasBlocked = false;
+  rememberControlled(player.id);
+  remote.connect(player.id);
+  showRemote(player);
+  renderPlaysElsewhere();
+}
+
+/** The phone plays for itself again. */
+function takeBack() {
+  if (!ownQueue) return;
+  remote.disconnect();
+  rememberControlled(null);
+  controlled = null;
+  sound = settings;
+  Object.assign(state.playback, { playing: engine.playing, loading: false, currentTime: engine.currentTime, duration: engine.duration });
+  seekingTo = null;
+  queue.restore(ownQueue);
+  ownQueue = null;
+  if (!queue.current) void openPlayer(false);
+  renderNowPlaying();
+  renderVolume();
+  renderPlaysElsewhere();
+}
+
+/** Shows what the controlled player does, in the same places as what plays here. */
+function showRemote(player) {
+  controlled = player;
+  const { state: told, age } = player;
+  const ids = [told.track, ...told.next].filter(Boolean).map(track => rememberTrack({ ...track, title: track.name }));
+  const [id] = ids;
+  if (id) {
+    if (told.track.why) state.vibe.reasons[id] = told.track.why;
+    if (told.favorite !== state.favorites.includes(id)) state.favorites = told.favorite ? [id, ...state.favorites] : state.favorites.filter(other => other !== id);
+  }
+  queue.mirror({ items: ids, shuffle: told.shuffle, repeat: told.repeat, context: told.context });
+  Object.assign(state.playback, {
+    playing: told.playing, loading: told.loading, duration: told.duration,
+    currentTime: told.playing ? Math.min(told.duration || Infinity, told.time + age / 1000) : told.time,
+  });
+  sound = { volume: told.volume, muted: told.muted };
+  if (told.blocked && !wasBlocked) notify(tr('deviceTap', { device: deviceName(player) }));
+  wasBlocked = told.blocked;
+  renderNowPlaying();
+  renderVolume();
+}
+
+/** For the start of music there: the tracks from this one on, with their names. */
+const packTracks = ids => ids.map(id => state.tracks[id]).filter(Boolean).map(({ id, name, channel, thumbnail, duration }) => ({ id, name, channel, thumbnail, duration }));
+
+/** The list of players is open and follows what comes and goes. */
+let devicesShown = false;
+function openDevices() {
+  const lineOf = player => ({
+    sign: icon(player.kind === 'tv' ? 'tv' : 'computer'), label: deviceName(player), chosen: remote.target === player.id,
+    note: player.state.track ? titleText(player.state.track.name, tr) : tr('deviceIdle'), run: () => takeControl(player),
+  });
+  const lines = remote.players.length ? [{ sign: icon('phone'), label: tr('thisDevice'), chosen: !remote.target, run: takeBack }, ...remote.players.map(lineOf)] : [];
+  openMenu({ title: tr('devices'), note: tr(lines.length ? 'devicesCopy' : 'devicesNone'), lines });
+  devicesShown = true;
+}
+
+/** On the first page: something plays elsewhere, one tap takes it over. */
+const playsElsewhere = () => (isHandheld && !remote.target ? remote.players.find(({ state: told }) => told.playing && told.track) : null);
+function elsewhereBanner() {
+  const player = playsElsewhere();
+  if (!player) return '';
+  const { track } = player.state;
+  return `<button type="button" class="elsewhere" data-action="control" data-player="${esc(player.id)}">${cover(track.thumbnail, track.id, 'art-sm')}<span class="title-text"><small>${esc(tr('playsOn', { device: deviceName(player) }))}</small><b>${esc(titleText(track.name, tr))}</b></span><span class="elsewhere-go">${esc(tr('control'))}</span></button>`;
+}
+function renderPlaysElsewhere() {
+  const box = $('#elsewhere');
+  const html = elsewhereBanner();
+  if (box && box.dataset.shown !== html) {
+    box.dataset.shown = html;
+    box.innerHTML = html;
+  }
+}
+
+// ---------- this player, controlled from a phone ----------
+let beacon = null;
+const remoteCommands = {
+  play: () => { if (!queue.current) void startVibe(); else if (!engine.playing) engine.play(); },
+  pause: () => engine.pause(),
+  next: () => { if (queue.current) step(1); },
+  previous: () => { if (queue.current) step(-1); },
+  seek: seconds => engine.seek(seconds),
+  volume: percent => setVolume(Number(percent) || 0),
+  mute: muted => { if (Boolean(muted) !== settings.muted) toggleMute(); },
+  shuffle: on => { queue.setShuffle(on); renderNowPlaying(); },
+  repeat: mode => { queue.setRepeat(mode); renderNowPlaying(); },
+  async start({ context, startId, shuffle, tracks }) {
+    if (typeof shuffle === 'boolean') queue.setShuffle(shuffle);
+    if (tracks) playIds(tracks.map(rememberSent).filter(Boolean), startId, context);
+    else {
+      try {
+        playIds((await loadPlaylist(context.id, { force: true })).ids, startId, context);
+      } catch (error) {
+        notify(tr('playlistFailed', { message: error }));
+      }
+    }
+  },
+  vibe({ settings: wished, start }) {
+    clearTimeout(vibeSettingsTimer);
+    Object.assign(state.vibe.settings, cleanVibeSettings(wished));
+    Object.assign(state.vibe, { start: start && { id: start.id, title: start.title }, next: [] });
+    vibeTurns.forget();
+    saveSettings();
+    void startVibe({ restart: true });
+  },
+  dislike: id => { if (queue.current === id) void dislikeCurrent(); },
+  favorite: ({ id, liked }) => showFavorite(id, liked),
+  add({ track, next }) {
+    const id = rememberSent(track);
+    const isFirst = !queue.current;
+    if (next) queue.playNext(id);
+    else queue.enqueue([id]);
+    if (isFirst) startTrack(queue.current);
+  },
+  jump: id => { const index = queue.items.indexOf(id); if (index >= 0 && index !== queue.index) startTrack(queue.jumpTo(index)); },
+  move({ id, to }) { const from = queue.items.indexOf(id); if (from > queue.index) queue.move(from, queue.index + Math.max(1, to)); },
+  remove: id => { const index = queue.items.indexOf(id); if (index > queue.index) queue.remove(index); },
+};
+const rememberSent = track => (/^[\w-]{11}$/.test(track?.id) ? rememberTrack({ ...track, title: track.name }) : null);
+
+function tellPhone() {
+  const id = queue.current;
+  const [track, ...next] = id ? packTracks(queue.items.slice(queue.index, queue.index + 1 + TOLD_TRACKS)) : [];
+  return {
+    track: track ? { ...track, why: state.vibe.reasons[id] ?? null } : null,
+    next,
+    playing: state.playback.playing, loading: state.playback.loading, blocked: engine.blocked,
+    time: Math.round(engine.currentTime * 10) / 10, duration: Math.round(engine.duration * 10) / 10,
+    volume: settings.volume, muted: settings.muted, shuffle: queue.shuffle, repeat: queue.repeat, context: queue.context,
+    favorite: state.favorites.includes(id),
+  };
+}
+
+/** Joins the remote control: a phone looks for players, everything else lets itself be controlled. */
+function joinRemote() {
+  if (!health?.serverless || !state.me) return;
+  // A page that only signs the PC app in closes in a moment: it is no player.
+  if (readPcLink(location.search, telegram?.initData, telegram?.initDataUnsafe?.start_param)) return;
+  if (isHandheld) {
+    $('#devices-button').hidden = false;
+    renderDevice();
+    void remote.look();
+  } else if (beacon) beacon.resume();
+  else {
+    beacon = announcePlayer({
+      report: input => api('/api/players', { method: 'POST', body: JSON.stringify(input), quiet: true }),
+      player: playerId(localStorage), kind: tv ? 'tv' : desktop ? 'pc' : 'telegram', read: tellPhone,
+      run: (name, value) => { if (Object.hasOwn(remoteCommands, name)) void remoteCommands[name](value); },
+    });
+  }
+}
+
+/** Says on the player which one it controls. */
+function renderDevice() {
+  const chip = $('#player-device');
+  const name = deviceName(controlled);
+  chip.hidden = !isHandheld || !state.me;
+  chip.classList.toggle('is-active', Boolean(controlled));
+  chip.querySelector('span').textContent = name || tr('devices');
+  $('#devices-button').classList.toggle('is-active', Boolean(controlled));
+  $('#player-bar').classList.toggle('is-remote', Boolean(controlled));
+  $('#player-from-label').textContent = controlled ? tr('controls', { device: name }) : tr('playingFrom');
+}
+
 // ---------- playback ----------
 function startTrack(id) {
   if (!id) return;
@@ -354,12 +599,24 @@ function playIds(ids, startId, context) {
     notify(tr('nothingToPlay'));
     return;
   }
+  if (remote.target) {
+    // It knows the playlists itself; of other lists it gets a part.
+    const from = Math.max(0, playable.indexOf(startId));
+    const tracks = context?.type === 'playlist' ? null : packTracks([...playable.slice(from), ...playable.slice(0, from)].slice(0, SENT_TRACKS));
+    remote.send('start', { context, startId, tracks });
+    expect(playable[from], context);
+    return;
+  }
   // A copy, so that every choice has its own context: startVibe() tells by it that something else was chosen.
   const first = queue.load(playable, { startId: playable.includes(startId) ? startId : null, context: context && { ...context } });
   startTrack(first);
 }
 
 async function playPlaylist(id, { shuffle = false } = {}) {
+  if (remote.send('start', { context: { type: 'playlist', id }, startId: null, shuffle })) {
+    expect(null);
+    return;
+  }
   try {
     const detail = await loadPlaylist(id);
     if (shuffle) queue.setShuffle(true);
@@ -369,7 +626,28 @@ async function playPlaylist(id, { shuffle = false } = {}) {
   }
 }
 
+/** The controlled player was told to play this: shown as loading until it says what it does. */
+function expect(id, context = queue.context) {
+  const at = queue.items.indexOf(id);
+  if (id) queue.mirror({ items: at < 0 ? [id] : queue.items.slice(at), shuffle: queue.shuffle, repeat: queue.repeat, context });
+  Object.assign(state.playback, { playing: false, loading: true, currentTime: 0, duration: 0 });
+  renderNowPlaying();
+}
+
+function seekTo(seconds) {
+  if (!remote.send('seek', seconds)) {
+    engine.seek(seconds);
+    return;
+  }
+  state.playback.currentTime = seconds;
+  renderProgress();
+}
+
 function step(direction, reason = 'manual') {
+  if (remote.send(direction > 0 ? 'next' : 'previous')) {
+    if (direction > 0 && queue.length > 1) expect(queue.items[1]);
+    return;
+  }
   if (direction < 0 && engine.currentTime > 3) {
     engine.seek(0);
     return;
@@ -417,6 +695,7 @@ function finishPlay() {
 // My Vibe is rebuilt after every track, like and dislike: what the server
 // chooses now replaces everything that was waiting in the queue.
 async function rebuildVibe({ advance = false } = {}) {
+  if (remote.target) return; // The controlled player does it.
   const played = () => queue.snapshot().items.slice(0, queue.index + 1);
   const { index } = queue;
   await reported;
@@ -435,14 +714,27 @@ async function rebuildVibe({ advance = false } = {}) {
 
 /** Play with nothing chosen starts My Vibe. */
 function togglePlay() {
-  if (queue.current) engine.toggle();
-  else void startVibe();
+  if (!queue.current) {
+    void startVibe();
+    return;
+  }
+  const { playing } = state.playback;
+  if (!remote.send(playing ? 'pause' : 'play')) {
+    engine.toggle();
+    return;
+  }
+  Object.assign(state.playback, { playing: !playing, loading: false });
+  renderNowPlaying();
 }
 
 async function startVibe({ restart = false } = {}) {
   const { vibe } = state;
   if (isVibe() && queue.current && !restart) {
-    engine.toggle();
+    togglePlay();
+    return;
+  }
+  if (remote.send('vibe', { settings: vibe.settings, start: vibe.start })) {
+    expect(null);
     return;
   }
   const { context } = queue;
@@ -526,6 +818,11 @@ function startVibeFromTrack(id) {
 async function dislikeCurrent() {
   const id = queue.current;
   if (!id) return;
+  if (remote.send('dislike', id)) {
+    notify(tr('disliked'));
+    if (queue.length > 1) expect(queue.items[1]);
+    return;
+  }
   state.favorites = state.favorites.filter(item => item !== id);
   const saved = api(`/api/tracks/${encodeURIComponent(id)}/signal`, { method: 'POST', body: JSON.stringify({ signal: 'dislike' }) }).catch(() => {});
   notify(tr('disliked'));
@@ -547,7 +844,13 @@ function recordPlayback(id) {
 }
 
 function setVolume(percent) {
-  settings.volume = Math.round(Math.min(100, Math.max(0, percent)));
+  const volume = Math.round(Math.min(100, Math.max(0, percent)));
+  if (remote.send('volume', volume)) {
+    sound = { volume, muted: volume === 0 && sound.muted };
+    renderVolume();
+    return;
+  }
+  settings.volume = volume;
   settings.muted = settings.volume === 0 ? settings.muted : false;
   engine.setVolume(settings.volume / 100);
   engine.setMuted(settings.muted);
@@ -563,6 +866,11 @@ function openVolume({ pointerType }) {
 }
 
 function toggleMute() {
+  if (remote.send('mute', !sound.muted)) {
+    sound = { ...sound, muted: !sound.muted };
+    renderVolume();
+    return;
+  }
   settings.muted = !settings.muted;
   if (!settings.muted && settings.volume === 0) settings.volume = 50;
   engine.setVolume(settings.volume / 100);
@@ -576,17 +884,24 @@ async function toggleFavorite(id) {
   const wasFavorite = state.favorites.includes(id);
   try {
     await api(`/api/favorites/${encodeURIComponent(id)}`, { method: wasFavorite ? 'DELETE' : 'POST' });
-    state.favorites = wasFavorite ? state.favorites.filter(item => item !== id) : [id, ...state.favorites];
-    renderNowPlaying();
-    // A list of a thousand rows is not built anew for one heart, unless the list itself changes.
-    if (['favorites', 'playlists', 'vibe'].includes(state.route.name)) renderView();
-    else renderHeart(id);
-    if (isVibe() && id === queue.current) {
-      if (!wasFavorite) pulseWave();
-      void rebuildVibe();
-    }
+    remote.send('favorite', { id, liked: !wasFavorite });
+    showFavorite(id, !wasFavorite);
   } catch (error) {
     notify(tr('favoriteFailed', { message: error }));
+  }
+}
+
+/** After a like was given or taken back, here or on the phone that controls this player. */
+function showFavorite(id, liked) {
+  const others = state.favorites.filter(item => item !== id);
+  state.favorites = liked ? [id, ...others] : others;
+  renderNowPlaying();
+  // A list of a thousand rows is not built anew for one heart, unless the list itself changes.
+  if (['favorites', 'playlists', 'vibe'].includes(state.route.name)) renderView();
+  else renderHeart(id);
+  if (isVibe() && id === queue.current) {
+    if (liked) pulseWave();
+    void rebuildVibe();
   }
 }
 
@@ -624,18 +939,19 @@ async function addToPlaylist(playlistId, videoId) {
 }
 
 // ---------- what lies over the page ----------
-/** A phone has no room for rows of buttons: they wait here. `lines`: { sign, label, run, danger }. */
+/** A phone has no room for rows of buttons: they wait here. `lines`: { sign, label, run, danger, note, chosen }. */
 function openMenu({ art = '', title, note = '', lines }) {
   const sheet = $('#menu-sheet');
+  devicesShown = false;
   const body = $('#menu-body');
-  body.innerHTML = `<div class="sheet-head">${art}<span class="title-text"><b id="menu-title">${esc(title)}</b>${note ? `<small>${esc(note)}</small>` : ''}</span></div>${lines.map(({ sign, label, danger }, index) => `<button type="button" class="sheet-line${danger ? ' danger-text' : ''}" data-line="${index}">${sign}<span>${esc(label)}</span></button>`).join('')}`;
+  body.innerHTML = `<div class="sheet-head">${art}<span class="title-text"><b id="menu-title">${esc(title)}</b>${note ? `<small>${esc(note)}</small>` : ''}</span></div>${lines.map(({ sign, label, danger, note: about, chosen }, index) => `<button type="button" class="sheet-line${danger ? ' danger-text' : ''}${chosen ? ' is-chosen' : ''}"${chosen === undefined ? '' : ` aria-pressed="${chosen}"`} data-line="${index}">${sign}<span>${esc(label)}${about ? `<small>${esc(about)}</small>` : ''}</span></button>`).join('')}`;
   body.onclick = event => {
     const line = event.target.closest('[data-line]');
     if (!line) return;
     sheet.close();
     lines[Number(line.dataset.line)].run();
   };
-  sheet.showModal();
+  if (!sheet.open) sheet.showModal();
   syncBackButton();
 }
 
@@ -752,7 +1068,7 @@ function importModal() {
   let preview = null;
   openModal({
     title: tr('importPlaylist'),
-    body: `<p class="modal-copy">${esc(tr('importCopy'))}</p><label class="field-label" for="playlist-url">${esc(tr('playlistLink'))}</label><input class="field" id="playlist-url" placeholder="https://youtube.com/playlist?list=…"><p class="notice" id="import-preview"></p>`,
+    body: `<p class="modal-copy">${esc(tr('importCopy'))}</p><label class="field-label" for="playlist-url">${esc(tr('playlistLink'))}</label><input class="field" id="playlist-url" placeholder="https://youtube.com/playlist?list=…"><p class="notice" id="import-preview"></p>${tv?.phoneHint() ?? ''}`,
     submit: tr('check'),
     onSubmit: async ({ setSubmitLabel }) => {
       const url = $('#playlist-url').value.trim();
@@ -781,7 +1097,7 @@ function importModal() {
 function addTrackModal(playlistId) {
   openModal({
     title: tr('addTrack'),
-    body: `<label class="field-label" for="video-url">${esc(tr('videoLink'))}</label><input class="field" id="video-url" placeholder="https://youtu.be/…"><label class="field-label" for="target-playlist">${esc(tr('playlist'))}</label><select class="field" id="target-playlist">${playlistOptions(playlistId)}</select>`,
+    body: `<label class="field-label" for="video-url">${esc(tr('videoLink'))}</label><input class="field" id="video-url" placeholder="https://youtu.be/…"><label class="field-label" for="target-playlist">${esc(tr('playlist'))}</label><select class="field" id="target-playlist">${playlistOptions(playlistId)}</select>${tv?.phoneHint() ?? ''}`,
     submit: tr('add'),
     onSubmit: async () => {
       const url = $('#video-url').value.trim();
@@ -799,6 +1115,10 @@ function addTrackModal(playlistId) {
 
 function addToPlaylistModal(videoId) {
   if (!state.playlists.length) return notify(tr('createPlaylistFirst'));
+  if (tv) {
+    openMenu({ title: tr('addToPlaylist'), note: state.tracks[videoId]?.title, lines: state.playlists.map(p => ({ sign: cover(playlistArt(p), p.id, 'art-sm'), label: p.name, run: () => addToPlaylist(p.id, videoId) })) });
+    return;
+  }
   openModal({
     title: tr('addToPlaylist'),
     body: `<p class="modal-copy">${esc(state.tracks[videoId]?.title || '')}</p><label class="field-label" for="target-playlist">${esc(tr('playlist'))}</label><select class="field" id="target-playlist">${playlistOptions()}</select>`,
@@ -868,6 +1188,50 @@ function connectPcModal(link) {
       modalError(tr('pcCopyFailed'));
     }
   };
+}
+
+/** The signed data goes to a television encrypted, see tv-link.js. */
+async function signInTv(link) {
+  const initData = await signedData();
+  const box = await seal(link, { initData, lang: lang() });
+  await api('/api/tv', { method: 'POST', body: JSON.stringify({ topic: link.topic, box, id: link.id, signedAt: readSignature(initData).signedAt }) });
+}
+
+/** Telegram's data is good for a day, and a television cannot get newer data by itself. */
+async function renewTelevisions() {
+  try {
+    for (const id of state.me.televisions?.due ?? []) await signInTv(await readLink(id));
+  } catch (error) {
+    console.warn('Television not renewed', error);
+  }
+}
+
+function forgetTvsModal() {
+  openModal({
+    title: tr('tvForget'),
+    body: `<p class="modal-copy">${esc(tr('tvForgetCopy'))}</p>`,
+    submit: tr('signOutShort'),
+    danger: true,
+    onSubmit: async () => {
+      await api('/api/tv', { method: 'DELETE' });
+      state.me.televisions = null;
+    },
+  });
+}
+
+/** Opened from the bot to sign in Luna on a television. */
+async function connectTvModal(id) {
+  const link = await readLink(id);
+  openModal({
+    title: tr('tvConnectTitle'),
+    body: `<p class="modal-copy">${esc(tr('tvConnectCopy'))}</p><p class="tv-code">${esc(link.code)}</p>`,
+    submit: tr('pcConnect'),
+    onSubmit: async () => {
+      await signInTv(link);
+      if (state.me) state.me.televisions = { count: 1, due: [] };
+      notify(tr('tvConnected'));
+    },
+  });
 }
 
 function renamePlaylistModal(id) {
@@ -965,7 +1329,7 @@ function onRouteChange() {
   if (state.route.name === 'home' || state.route.name === 'playlists') void refreshPlaylists();
   if (state.route.name === 'vibe' && state.me && !isVibe() && !state.vibe.loading && Date.now() - state.vibe.fetchedAt > VIBE_STALE_MS) void preloadVibe();
   // On a phone the keyboard would cover half of the page before anybody asked for it.
-  if (state.route.name === 'search' && hasMouse.matches) setTimeout(() => $('#search-input')?.focus(), 0);
+  if (state.route.name === 'search' && hasMouse.matches && !tv) setTimeout(() => $('#search-input')?.focus(), 0);
 }
 
 // ---------- rendering ----------
@@ -1010,7 +1374,7 @@ function trackTable(ids, { context, playlistId = null, showAdd = false } = {}) {
   state.rowsContext = context;
   if (!ids.length) return '';
   const current = queue.current;
-  const rows = ids.map((id, index) => {
+  const rowOf = (id, index) => {
     const track = state.tracks[id] || { title: id, channel: 'YouTube' };
     const unavailable = track.availability === 'UNAVAILABLE' || queue.isUnavailable(id);
     const favorite = state.favorites.includes(id);
@@ -1028,11 +1392,25 @@ function trackTable(ids, { context, playlistId = null, showAdd = false } = {}) {
       </span>
       <span class="col-duration" role="cell">${esc(formatDuration(track.duration))}</span>
     </div>`;
-  }).join('');
+  };
+  state.rowOf = rowOf;
+  const rows = (tv ? ids.slice(0, rowsShown.get(location.hash) ?? TV_ROWS) : ids).map(rowOf).join('');
   return `<div class="track-table" role="table" aria-label="${esc(tr('tracks'))}">
     <div class="track-head" role="row"><span role="columnheader">#</span><span role="columnheader">${esc(tr('title'))}</span><span role="columnheader" class="sr-only">${esc(tr('actions'))}</span><span role="columnheader" class="col-duration">${icon('clock')}</span></div>
     ${rows}
   </div>`;
+}
+
+/** How many rows of a page a television has built, by the address of the page. */
+const rowsShown = new Map();
+
+/** Builds the next rows of a long list on a television. */
+function moreRows() {
+  const table = $('.track-table');
+  const shown = $$('.track-row').length;
+  if (!table || shown >= state.rows.length) return;
+  rowsShown.set(location.hash, shown + TV_ROWS);
+  table.insertAdjacentHTML('beforeend', state.rows.slice(shown, shown + TV_ROWS).map((id, at) => state.rowOf(id, shown + at)).join(''));
 }
 
 function pageHeader({ eyebrow, title, meta = '', art = '', seed = title, actions = '', tone }) {
@@ -1090,6 +1468,7 @@ function renderHome() {
   const tiles = state.playlists.slice(0, 6).map(p => `<a class="quick-tile" href="#/playlist/${encodeURIComponent(p.id)}">${cover(playlistArt(p), p.id, 'art-tile')}<b>${esc(p.name)}</b><button type="button" class="tile-play" data-action="play-playlist" data-playlist="${esc(p.id)}" aria-label="${esc(tr('play'))}">${icon('play')}</button></a>`).join('');
   const recent = state.recent.slice(0, 10);
   return `<section class="home-hero"><h1>${esc(greeting())}</h1><p>${esc(tr('homeCopy'))}</p></section>
+    <div id="elsewhere">${elsewhereBanner()}</div>
     ${tiles ? `<div class="quick-grid">${tiles}</div>` : `<div class="empty-state">${esc(tr('noPlaylistsYet'))} <button type="button" class="button primary" data-action="import">${esc(tr('importPlaylist'))}</button></div>`}
     <section class="shelf vibe-shelf"><div class="shelf-head"><h2>${esc(tr('myVibe'))}</h2><a href="#/vibe">${esc(tr('open'))}</a></div><a class="vibe-banner" href="#/vibe"><span class="vibe-orb" aria-hidden="true"></span><span><b>${esc(tr('vibe'))}</b><small>${esc(tr('vibeCopy'))}</small></span><button type="button" class="play-fab small" data-action="play-vibe" aria-label="${esc(tr('vibePlay'))}">${icon('play')}</button></a></section>
     <section class="shelf"><div class="shelf-head"><h2>${esc(tr('recentTracks'))}</h2>${recent.length ? `<a href="#/recent">${esc(tr('all'))}</a>` : ''}</div>${trackTable(recent, { context: { type: 'recent' }, showAdd: true }) || emptyState(tr('recentEmpty'))}</section>`;
@@ -1226,7 +1605,7 @@ function renderNowPlaying() {
   if (box) {
     const liked = state.favorites.includes(id), heart = tr(liked ? 'removeFavorite' : 'addFavorite');
     const html = track
-      ? `<a class="now-link" href="${playingFrom()}" title="${esc(tr(phone.matches ? 'openPlayer' : 'openPlayingFrom'))}">${cover(track.thumbnail, id, 'art-now')}<span class="now-text"><b title="${esc(track.title)}">${esc(track.title)}</b><small>${esc(track.channel || 'YouTube')}</small></span></a>
+      ? `<a class="now-link" href="${playingFrom()}" title="${esc(tr(phone.matches ? 'openPlayer' : 'openPlayingFrom'))}">${cover(track.thumbnail, id, 'art-now')}<span class="now-text"><b title="${esc(track.title)}">${esc(track.title)}</b><small>${controlled ? `<span class="on-device">${icon(controlled.kind === 'tv' ? 'tv' : 'computer')}${esc(deviceName(controlled))}</span>` : ''}${esc(track.channel || 'YouTube')}</small></span></a>
         <button type="button" class="icon-button heart${liked ? ' is-active' : ''}" data-action="favorite-current" aria-pressed="${liked}" aria-label="${esc(heart)}" title="${esc(heart)}">${icon('heart')}</button>
         <button type="button" class="icon-button dislike" data-action="dislike-current" aria-label="${esc(tr('dislike'))}" title="${esc(tr('dislike'))}">${icon('dislike')}</button>`
       : `<span class="art art-now" aria-hidden="true">♫</span><span class="now-text"><b>${esc(tr('nothingPlaying'))}</b><small>${esc(tr('pickTrack'))}</small></span>`;
@@ -1237,6 +1616,7 @@ function renderNowPlaying() {
     }
   }
   renderCover();
+  renderDevice();
   const from = $('#player-from');
   const { type, id: playlistId } = queue.context ?? {};
   from.href = playingFrom();
@@ -1286,15 +1666,15 @@ function renderProgress() {
 function renderVolume() {
   const range = $('#volume');
   const mute = $('#mute-toggle');
-  const level = settings.muted ? 0 : settings.volume;
+  const level = sound.muted ? 0 : sound.volume;
   if (range) {
     range.value = String(level);
     range.style.setProperty('--fill', `${level}%`);
   }
   if (mute) {
     $('#mute-toggle use').setAttribute('href', `#icon-${level === 0 ? 'muted' : level < 50 ? 'volume-low' : 'volume'}`);
-    mute.setAttribute('aria-label', tr(settings.muted ? 'unmute' : 'mute'));
-    mute.setAttribute('aria-pressed', String(settings.muted));
+    mute.setAttribute('aria-label', tr(sound.muted ? 'unmute' : 'mute'));
+    mute.setAttribute('aria-pressed', String(sound.muted));
   }
 }
 
@@ -1329,7 +1709,9 @@ function renderQueue() {
 
 // ---------- engine & queue wiring ----------
 const cleanups = [];
+cleanups.push(() => { beacon?.stop(); remote.stop(); });
 cleanups.push(engine.on('state', ({ playing, loading }) => {
+  if (remote.target) return;
   state.playback.playing = playing;
   state.playback.loading = loading;
   renderNowPlaying();
@@ -1338,14 +1720,16 @@ cleanups.push(engine.on('state', ({ playing, loading }) => {
   recordPlayback(queue.current);
 }));
 cleanups.push(engine.on('time', ({ currentTime, duration }) => {
+  if (remote.target) return;
   state.playback.currentTime = currentTime;
   state.playback.duration = duration;
   renderProgress();
   measurePlay(currentTime, duration);
 }));
-cleanups.push(engine.on('ended', () => step(1, 'ended')));
+cleanups.push(engine.on('ended', () => { if (!remote.target) step(1, 'ended'); }));
 cleanups.push(engine.on('volume', renderVolume));
 cleanups.push(engine.on('error', ({ trackId }) => {
+  if (remote.target) return;
   queue.markUnavailable(trackId);
   const track = state.tracks[trackId];
   notify(tr('trackFailed', { title: track?.title || trackId }));
@@ -1355,11 +1739,13 @@ cleanups.push(engine.on('error', ({ trackId }) => {
   else renderNowPlaying();
 }));
 cleanups.push(queue.subscribe(() => renderQueue()));
+for (const type of ['state', 'volume', 'blocked']) cleanups.push(engine.on(type, () => beacon?.touch()));
+cleanups.push(queue.subscribe(() => beacon?.touch()));
 // Some phones want a tap on the video itself before they let it sound.
 cleanups.push(engine.on('blocked', ({ blocked }) => {
   const stage = document.getElementById(engine.hostId);
   stage.classList.toggle('is-needed', blocked);
-  stage.dataset.hint = tr('tapVideo');
+  stage.dataset.hint = tr(tv ? 'tvPressOk' : 'tapVideo');
   stage.setAttribute('aria-hidden', String(!blocked));
 }));
 
@@ -1371,6 +1757,16 @@ function rowContextIds() {
   return [...state.rows];
 }
 
+/** Moves a line of the queue, never before the playing track. */
+function moveInQueue(from, to) {
+  const place = Math.max(queue.index + 1, to);
+  remote.send('move', { id: queue.items[from], to: place - queue.index });
+  queue.move(from, place);
+}
+
+/** Puts a track into the queue of the controlled player. */
+const sendTrack = (id, next) => remote.send('add', { track: packTracks([id])[0], next });
+
 function handleAction(button, event) {
   const action = button.dataset.action;
   const row = button.closest('.track-row');
@@ -1380,20 +1776,20 @@ function handleAction(button, event) {
   const playlistId = button.dataset.playlist;
   switch (action) {
     case 'play-row':
-      if (rowId === queue.current) engine.toggle();
+      if (rowId === queue.current) togglePlay();
       else playIds(rowContextIds(), rowId, state.rowsContext);
       break;
     case 'play-rows': playIds(rowContextIds(), null, state.rowsContext); break;
     case 'favorite': toggleFavorite(rowId); break;
     case 'favorite-current': toggleFavorite(queue.current); break;
-    case 'play-next': queue.playNext(rowId); notify(tr('willPlayNext')); break;
-    case 'enqueue': notify(queue.enqueue([rowId]) ? tr('addedToQueue') : tr('alreadyQueued')); break;
+    case 'play-next': if (!sendTrack(rowId, true)) queue.playNext(rowId); notify(tr('willPlayNext')); break;
+    case 'enqueue': notify(sendTrack(rowId, false) || queue.enqueue([rowId]) ? tr('addedToQueue') : tr('alreadyQueued')); break;
     case 'add-to-playlist': addToPlaylistModal(rowId); break;
     case 'remove-from-playlist': removeFromPlaylist(playlistId, rowId); break;
     case 'play-playlist':
       event.preventDefault();
-      if (queue.context?.type === 'playlist' && queue.context.id === playlistId && queue.current) engine.toggle();
-      else { queue.setShuffle(false); void playPlaylist(playlistId); }
+      if (queue.context?.type === 'playlist' && queue.context.id === playlistId && queue.current) togglePlay();
+      else { if (!remote.target) queue.setShuffle(false); void playPlaylist(playlistId); }
       break;
     case 'shuffle-playlist': void playPlaylist(playlistId, { shuffle: true }); break;
     case 'play-vibe': event.preventDefault(); void startVibe(); break;
@@ -1421,18 +1817,40 @@ function handleAction(button, event) {
     case 'toggle': togglePlay(); break;
     case 'next': step(1); break;
     case 'previous': step(-1); break;
-    case 'shuffle': queue.toggleShuffle(); renderNowPlaying(); break;
-    case 'repeat': queue.cycleRepeat(); renderNowPlaying(); break;
+    case 'shuffle': queue.toggleShuffle(); remote.send('shuffle', queue.shuffle); renderNowPlaying(); break;
+    case 'repeat': queue.cycleRepeat(); remote.send('repeat', queue.repeat); renderNowPlaying(); break;
     case 'mute': if (!openVolume(event)) toggleMute(); break;
     case 'queue': state.queueOpen = !state.queueOpen; renderQueue(); break;
     case 'queue-close': state.queueOpen = false; renderQueue(); break;
-    case 'queue-jump': if (queueIndex >= 0 && queueIndex !== queue.index) startTrack(queue.jumpTo(queueIndex)); break;
-    case 'queue-up': queue.move(queueIndex, Math.max(queue.index + 1, queueIndex - 1)); break;
-    case 'queue-down': queue.move(queueIndex, queueIndex + 1); break;
-    case 'queue-remove': queue.remove(queueIndex); break;
+    case 'queue-jump':
+      if (queueIndex < 0 || queueIndex === queue.index) break;
+      if (remote.send('jump', queue.items[queueIndex])) expect(queue.items[queueIndex]);
+      else startTrack(queue.jumpTo(queueIndex));
+      break;
+    case 'queue-up': moveInQueue(queueIndex, queueIndex - 1); break;
+    case 'queue-down': moveInQueue(queueIndex, queueIndex + 1); break;
+    case 'queue-remove': remote.send('remove', queue.items[queueIndex]); queue.remove(queueIndex); break;
+    case 'devices': openDevices(); void remote.look(); break;
+    case 'control': {
+      const player = remote.players.find(({ id }) => id === button.dataset.player);
+      if (!player) break;
+      takeControl(player);
+      if (phone.matches) void openPlayer(true);
+      break;
+    }
     case 'theme': chooseTheme(button.dataset.theme); break;
-    case 'settings': $('#settings-sheet').showModal(); syncBackButton(); break;
+    case 'settings': $('#tv-forget').hidden = Boolean(tv) || !state.me?.televisions?.count; $('#settings-sheet').showModal(); syncBackButton(); break;
     case 'player-close': void openPlayer(false); break;
+    case 'player-open': if (queue.current) void openPlayer(true); break;
+    case 'clip': settings.clip = !settings.clip; saveSettings(); tv?.showClip(settings.clip); break;
+    case 'sign-out':
+      $('#settings-sheet').close();
+      openModal({ title: tr('signOut'), body: `<p class="modal-copy">${esc(tr('signOutCopy'))}</p>`, submit: tr('signOut'), danger: true, onSubmit: () => tv.signOut(id => api('/api/tv', { method: 'DELETE', body: JSON.stringify({ id }) })) });
+      break;
+    case 'tv-forget':
+      $('#settings-sheet').close();
+      forgetTvsModal();
+      break;
     case 'track-menu': openTrackMenu(queue.current); break;
     case 'row-menu': openRowMenu(row); break;
     case 'playlist-menu': openMenu({ title: state.playlists.find(({ id }) => id === state.route.id)?.name ?? tr('playlist'), lines: linesOf($$('.action-bar .button')) }); break;
@@ -1470,6 +1888,7 @@ document.addEventListener('click', event => {
   }
 }, { signal });
 for (const dialog of dialogs) dialog.addEventListener('close', syncBackButton, { signal });
+$('#menu-sheet').addEventListener('close', () => { devicesShown = false; }, { signal });
 // A long press on a row does the same as its dots.
 document.addEventListener('contextmenu', event => {
   const row = event.target.closest('.track-row');
@@ -1500,7 +1919,7 @@ bindSwipe($('#player-bar'), {
   },
 }, { signal });
 for (const grip of $$('.sheet-grip')) bindSwipe(grip, { onEnd(way) { if (way === 'down') uncover(); } }, { signal });
-bindReorder($('#queue-body'), (from, to) => queue.move(from, Math.max(queue.index + 1, to)), { signal });
+bindReorder($('#queue-body'), moveInQueue, { signal });
 
 document.addEventListener('dblclick', event => {
   const row = event.target.closest('.track-row');
@@ -1543,7 +1962,7 @@ document.addEventListener('drop', event => {
   if (dragIndex < 0 || !target) return;
   event.preventDefault();
   const to = Number(target.dataset.queueIndex);
-  queue.move(dragIndex, Math.max(queue.index + 1, to));
+  moveInQueue(dragIndex, to);
   dragIndex = -1;
 }, { signal });
 document.addEventListener('dragend', () => {
@@ -1565,7 +1984,7 @@ function seekThere() {
   seekBox.classList.remove('is-held');
   if (seconds === null) return;
   playLine.release();
-  engine.seek(seconds);
+  seekTo(seconds);
 }
 seekInput.addEventListener('input', () => aim(Number(seekInput.value)), { signal });
 seekInput.addEventListener('change', seekThere, { signal });
@@ -1591,7 +2010,7 @@ seekBox.addEventListener('pointercancel', seekThere, { signal });
 $('#volume').addEventListener('input', event => setVolume(Number(event.target.value)), { signal });
 $('#volume-box').addEventListener('wheel', event => {
   event.preventDefault();
-  setVolume((settings.muted ? 0 : settings.volume) - Math.sign(event.deltaY) * 5);
+  setVolume((sound.muted ? 0 : sound.volume) - Math.sign(event.deltaY) * 5);
 }, { signal, passive: false });
 document.addEventListener('pointerdown', event => {
   if (!event.target.closest('#volume-box')) $('#volume-box').classList.remove('is-open');
@@ -1603,7 +2022,7 @@ document.addEventListener('pointerdown', warmUp, { signal, once: true, capture: 
 
 cleanups.push(bindPlaybackShortcuts(document, {
   toggle: () => togglePlay(),
-  seek: ({ delta }) => engine.seekBy(delta),
+  seek: ({ delta }) => seekTo(state.playback.currentTime + delta),
   mute: () => toggleMute(),
 }));
 
@@ -1661,7 +2080,10 @@ if (desktop) {
 
 window.addEventListener('hashchange', onRouteChange, { signal });
 // Coming back to the Telegram window (e.g. after adding tracks on YouTube): refresh the library.
-window.addEventListener('focus', () => { void refreshPlaylists({ includeCurrent: true }); }, { signal });
+window.addEventListener('focus', () => {
+  void refreshPlaylists({ includeCurrent: true });
+  if (isHandheld && state.me && health?.serverless) void remote.look();
+}, { signal });
 window.addEventListener('luna:lang', () => {
   render();
   renderConnection();
@@ -1720,3 +2142,6 @@ if (new URLSearchParams(location.search).get('pc') === 'done') {
 }
 
 window.Luna = Object.freeze({ queue, engine, unmount });
+
+/** For the remote control of a television, see tv/src/. */
+export const app = Object.freeze({ state, settings, queue, engine, tr, bootstrap, navigate, uncover, openPlayer, openModal, openRowMenu, togglePlay, step, aim, seekThere, moreRows });

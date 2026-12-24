@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name" translatable="false">Luna</string>
+    <string name="offline_title">Немає зв’язку</string>
+    <string name="offline_text">Luna не може відкритися. Перевір інтернет на телевізорі.</string>
+    <string name="retry">Спробувати ще раз</string>
+    <string name="old_title">Потрібне оновлення</string>
+    <string name="old_text">Онови «Android System WebView» у Google Play на телевізорі й відкрий Luna ще раз.</string>
+</resources>

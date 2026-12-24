@@ -52,6 +52,13 @@ function createStore() {
   const expiry = ttl => (ttl ? Date.now() + ttl * 1000 : Infinity);
   return {
     get: async key => read(key)?.value ?? null,
+    getMany: async keys => keys.map(key => read(key)?.value ?? null),
+    async compareAndSwap(key, expected, value, { ttl } = {}) {
+      const current = read(key)?.value ?? null;
+      if (JSON.stringify(current) !== JSON.stringify(expected)) return { ok: false, value: current };
+      values.set(key, { value: JSON.parse(JSON.stringify(value)), expiresAt: expiry(ttl) });
+      return { ok: true, value };
+    },
     async set(key, value, { ttl } = {}) {
       read(key);
       values.set(key, { value, expiresAt: expiry(ttl) });

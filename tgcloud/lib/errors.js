@@ -17,6 +17,8 @@ export const ERRORS = {
   QUOTA: 'YouTube API quota is exhausted',
   PLAYLIST_UNAVAILABLE: 'Playlist is missing or is not public',
   VIDEO_UNAVAILABLE: 'Video is missing or unavailable',
+  PLAYER_GONE: 'The player is not open any more',
+  TV_RELAY: 'The television cannot be reached',
   PLAYLIST_TOO_LARGE: 'Playlist exceeds the current import page limit',
 };
 

@@ -1595,7 +1595,7 @@ test('setup stores the configuration and the menu button', async () => {
 test('every REST request of the Mini App has a deployed endpoint', async () => {
   const endpoints = new Set((await readdir('tgcloud/endpoints')).map(file => file.replace('.js', '')));
   const requests = [
-    ['/api/me'], ['/api/pc-app'], ['/api/playlists'], ['/api/playlists', 'POST'], ['/api/playlists/p1'], ['/api/playlists/p1', 'PATCH'], ['/api/playlists/p1', 'DELETE'],
+    ['/api/me'], ['/api/pc-app'], ['/api/tv', 'POST'], ['/api/tv', 'DELETE'], ['/api/players'], ['/api/players', 'POST'], ['/api/players/a1/commands', 'POST'], ['/api/playlists'], ['/api/playlists', 'POST'], ['/api/playlists/p1'], ['/api/playlists/p1', 'PATCH'], ['/api/playlists/p1', 'DELETE'],
     ['/api/playlists/p1/sync', 'POST'], ['/api/playlists/p1/tracks', 'POST'], ['/api/playlists/p1/tracks/i1', 'DELETE'], ['/api/history'], ['/api/history', 'POST'], ['/api/history/h1', 'PATCH'],
     ['/api/favorites'], ['/api/favorites/v1', 'POST'], ['/api/favorites/v1', 'DELETE'], ['/api/recommendations/my-vibe', 'POST'], ['/api/recommendations/artists'], ['/api/recommendations/artists', 'PUT'], ['/api/tracks/v1/signal', 'POST'],
     ['/api/youtube/search?q=%D1%96'], ['/api/youtube/preview', 'POST'], ['/api/youtube/import', 'POST'],
@@ -1694,4 +1694,107 @@ test('copies the PostgreSQL library with ids, order and settings intact', async 
   assert.deepEqual([user.syncIntervalMins, user.notificationsEnabled], [120, false]);
   assert.equal((await db.select().from(schema.youtubeSources).get()).status, 'FAILED', 'a running sync is not copied as running');
   assert.ok(toBatches(Array.from({ length: 500 }, () => ({ title: '"'.repeat(100) }))).every(batch => JSON.stringify(batch).length < 20_000));
+});
+
+test('a television signs in: the bot opens the app with its key, the server hands the box to the relay', async () => {
+  const id = `${'aB3'.repeat(13)}xy_-`;
+  await say(`/start tv_${id}`);
+  assert.match(buttons(sent('sendMessage').at(-1))[0].web_app.url, new RegExp(`\\?tv=${id}$`));
+  await say('/start tv_evil');
+  assert.doesNotMatch(JSON.stringify(sent('sendMessage').at(-1)), /tv=/);
+
+  const before = local.fetch;
+  const requests = [];
+  local.fetch = async (url, options) => { requests.push([String(url), options]); return { ok: requests.length < 2, status: requests.length < 2 ? 200 : 429 }; };
+  try {
+    const topic = `luna-tv-${'0a'.repeat(16)}`;
+    assert.deepEqual(await call('connectTv', { topic, box: 'aa.bb.cc' }), { sent: true });
+    assert.equal(requests[0][0], `https://ntfy.sh/${topic}`);
+    assert.equal(requests[0][1].body, 'aa.bb.cc');
+    await assert.rejects(call('connectTv', { topic, box: 'aa.bb.cc' }), { parameters: { code: 'TV_RELAY' } });
+    for (const input of [{}, { topic: '../x', box: 'aa.bb.cc' }, { topic, box: 'not a box' }, { topic, box: `a.b.${'c'.repeat(4000)}` }]) await assert.rejects(call('connectTv', input));
+    assert.equal(requests.length, 2);
+  } finally {
+    local.fetch = before;
+  }
+});
+
+test('a television that has signed in gets newer data from every Luna that opens', async () => {
+  const id = 'a'.repeat(43);
+  const other = 'b'.repeat(43);
+  const topic = `luna-tv-${'0a'.repeat(16)}`;
+  const day = 1_800_000_000;
+  const televisions = async (signedAt, user) => (await call('getMe', { signedAt }, user)).televisions;
+  const before = local.fetch;
+  const requests = [];
+  let answers = [];
+  local.fetch = async (url, options) => { requests.push(options); return { ok: true, status: 200, ...answers.shift() }; };
+  try {
+    assert.deepEqual(await televisions(day), { count: 0, due: [] });
+    await call('connectTv', { topic, box: 'aa.bb.cc', id, signedAt: day });
+    assert.deepEqual(requests.map(({ headers }) => headers.Delay), [undefined, '11h'], 'a second copy for a television that is off, as the relay forgets after 12 hours');
+    assert.deepEqual(await televisions(day), { count: 1, due: [] });
+    assert.deepEqual(await televisions(day - 86_400), { count: 1, due: [] }, 'older data is no use');
+    assert.deepEqual(await televisions(String(day + 4 * 3600)), { count: 1, due: [id] });
+    assert.deepEqual(await televisions(undefined), { count: 1, due: [] });
+    assert.deepEqual(await televisions(day + 86_400, { ...mira, id: 77 }), { count: 0, due: [] }, 'nobody learns of the televisions of others');
+
+    answers = [{ ok: false, status: 429 }];
+    await assert.rejects(call('connectTv', { topic, box: 'aa.bb.cc', id, signedAt: day + 86_400 }));
+    assert.deepEqual((await televisions(day + 86_400)).due, [id], 'what did not arrive is sent again');
+    answers = [{}, { ok: false, status: 429 }];
+    assert.deepEqual(await call('connectTv', { topic, box: 'aa.bb.cc', id, signedAt: day + 86_400 }), { sent: true });
+    assert.deepEqual((await televisions(day + 86_400)).due, []);
+
+    await call('connectTv', { topic, box: 'aa.bb.cc', id: other, signedAt: day });
+    await call('forgetTvs', { id });
+    assert.deepEqual(await televisions(day + 86_400), { count: 1, due: [other] });
+    await call('forgetTvs');
+    assert.deepEqual(await televisions(day + 86_400), { count: 0, due: [] });
+    for (const input of [{ id: 'x', signedAt: day }, { id }, { id, signedAt: 'soon' }]) await assert.rejects(call('connectTv', { topic, box: 'aa.bb.cc', ...input }));
+    await assert.rejects(call('forgetTvs', { id: 'x' }));
+  } finally {
+    local.fetch = before;
+  }
+});
+
+test('a phone controls a player: it sees what plays, and its commands arrive once and in order', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
+  const [tv, pc] = ['0123456789abcdef', 'fedcba9876543210'];
+  const state = { track: { id: 'AAAA0000001', name: 'Song' }, playing: true, time: 12 };
+  const report = (player, done, user) => call('reportPlayer', { player, kind: player === tv ? 'tv' : 'pc', state, ...(done ? { done } : {}) }, user);
+  await assert.rejects(call('sendCommand', { player: tv, name: 'next' }), { parameters: { code: 'PLAYER_GONE' } });
+  let { now: done, watched } = await report(tv);
+  assert.equal(watched, false, 'nobody looks yet');
+  await report(pc);
+
+  t.mock.timers.tick(2000);
+  const players = await call('listPlayers', { watch: tv });
+  assert.deepEqual(players.map(({ id, kind, age }) => [id, kind, age]), [[tv, 'tv', 2000], [pc, 'pc', 2000]]);
+  assert.deepEqual(players[0].state, state);
+  assert.deepEqual(await call('listPlayers', {}, other), [], 'only the own players');
+  await assert.rejects(call('sendCommand', { player: tv, name: 'next' }, other), { parameters: { code: 'PLAYER_GONE' } });
+
+  const ids = [];
+  for (const [name, value] of [['next'], ['volume', 30]]) ids.push((await call('sendCommand', { player: tv, name, value })).id);
+  assert.ok(ids[1] > ids[0] && ids[0] > done, 'also within one millisecond');
+  let answer = await report(tv, done);
+  assert.equal(answer.watched, true);
+  assert.deepEqual(answer.commands, [{ id: ids[0], name: 'next', value: null }, { id: ids[1], name: 'volume', value: 30 }]);
+  assert.deepEqual((await report(pc, done)).commands, [], 'the other one gets nothing');
+  done = ids[1];
+  assert.deepEqual((await report(tv, done)).commands, []);
+  assert.equal((await call('listPlayers'))[0].done, done, 'the phone learns that it was done');
+
+  await call('sendCommand', { player: tv, name: 'next' });
+  await call('sendCommand', { player: tv, name: 'vibe', value: { settings: {} } });
+  assert.deepEqual((await report(tv, done)).commands.map(({ name }) => name), ['vibe'], 'new music replaces what waited before it');
+  assert.deepEqual((await report(tv)).commands, [], 'a player that has just started does not carry out old commands');
+  await call('sendCommand', { player: tv, name: 'pause' });
+  t.mock.timers.tick(31_000);
+  assert.deepEqual((await report(tv, done)).commands, [], 'nor does one that slept');
+  assert.deepEqual((await call('listPlayers')).map(({ id }) => id), [tv], 'a player that says nothing is gone');
+
+  for (const input of [{ player: tv, name: 'eval' }, { player: '../x', name: 'next' }, { player: tv, name: 'start', value: 'x'.repeat(30_000) }]) await assert.rejects(call('sendCommand', input), { parameters: { code: 'BAD_REQUEST' } });
+  for (const input of [{ player: tv, kind: 'fridge', state }, { player: tv, kind: 'tv' }, { player: tv, kind: 'tv', state: { x: 'x'.repeat(13_000) } }]) await assert.rejects(call('reportPlayer', input), { parameters: { code: 'BAD_REQUEST' } });
 });

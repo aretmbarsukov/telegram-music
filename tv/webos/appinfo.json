@@ -1,0 +1,15 @@
+{
+  "id": "ai.tgcloud.luna",
+  "version": "1.0.0",
+  "vendor": "Luna",
+  "type": "web",
+  "main": "index.html",
+  "title": "Luna",
+  "icon": "icon.png",
+  "largeIcon": "icon-large.png",
+  "splashBackground": "splash.png",
+  "bgColor": "#0c0a14",
+  "resolution": "1920x1080",
+  "disableBackHistoryAPI": true,
+  "requiredACG": []
+}

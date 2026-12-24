@@ -29,6 +29,8 @@ export const TEXTS = {
     pcAppDownload: '⬇️ Скачать для Windows',
     pcQuestion: 'Подключить Luna на твоём компьютере к этому аккаунту? Нажимай кнопку, только если ты только что открыл Luna на ПК.',
     pcConnect: '💻 Подключить ПК',
+    tvQuestion: 'Подключить Luna на телевизоре к этому аккаунту? Нажимай кнопку, только если ты только что отсканировал код со своего телевизора.',
+    tvConnect: '📺 Подключить телевизор',
 
     choosePlaylist: 'Выбери плейлист, чтобы слушать его или получить список ссылок .m3u:',
     noPlaylists: 'Здесь пока нет плейлистов.',
@@ -101,6 +103,8 @@ export const TEXTS = {
     pcAppDownload: '⬇️ Завантажити для Windows',
     pcQuestion: 'Підключити Luna на твоєму комп’ютері до цього акаунта? Натисни кнопку, лише якщо ти щойно відкрив Luna на ПК.',
     pcConnect: '💻 Підключити ПК',
+    tvQuestion: 'Підключити Luna на телевізорі до цього акаунта? Натисни кнопку, лише якщо ти щойно відсканував код зі свого телевізора.',
+    tvConnect: '📺 Підключити телевізор',
 
     choosePlaylist: 'Обери плейлист, щоб слухати його або отримати список посилань .m3u:',
     noPlaylists: 'Тут поки немає плейлистів.',
@@ -173,6 +177,8 @@ export const TEXTS = {
     pcAppDownload: '⬇️ Télécharger pour Windows',
     pcQuestion: 'Connecter Luna sur ton ordinateur à ce compte ? Appuie sur le bouton seulement si tu viens d’ouvrir Luna sur le PC.',
     pcConnect: '💻 Connecter le PC',
+    tvQuestion: 'Connecter Luna sur la télé à ce compte ? Appuie sur le bouton seulement si tu viens de scanner le code sur ta télé.',
+    tvConnect: '📺 Connecter la télé',
 
     choosePlaylist: 'Choisis une playlist pour l’écouter ou recevoir la liste de liens .m3u :',
     noPlaylists: 'Aucune playlist pour l’instant.',

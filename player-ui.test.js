@@ -5,7 +5,7 @@ import { test } from 'node:test';
 const read = path => readFile(path, 'utf8');
 const miniAppScripts = [
   'public/js/main.js', 'public/js/player-queue.js', 'public/js/media-keys.js',
-  'public/js/keyboard.js', 'public/js/gestures.js', 'public/js/telegram-bridge.js', 'public/js/theme-boot.js', 'public/js/format.js', 'public/js/api.js', 'public/js/vibe-view.js', 'public/js/vibe-light.js', 'public/js/track-colours.js', 'public/js/turns.js', 'public/js/play-line.js',
+  'public/js/keyboard.js', 'public/js/gestures.js', 'public/js/telegram-bridge.js', 'public/js/theme-boot.js', 'public/js/format.js', 'public/js/api.js', 'public/js/vibe-view.js', 'public/js/vibe-light.js', 'public/js/track-colours.js', 'public/js/turns.js', 'public/js/play-line.js', 'public/js/remote.js',
 ];
 
 test('Mini App has the desktop layout: sidebar, main view, queue pane and sticky player bar', async () => {
@@ -20,7 +20,7 @@ test('Mini App has the desktop layout: sidebar, main view, queue pane and sticky
   assert.match(html, /<input id="seek"[^>]*type="range"/);
   assert.match(html, /<input id="volume"[^>]*type="range"/);
   assert.doesNotMatch(html, /<iframe|<audio/i, 'audio elements and the fallback player are created by script');
-  assert.match(html, /src="\/js\/main\.js\?v=40"/);
+  assert.match(html, /src="\/js\/main\.js\?v=44"/);
 });
 
 test('a phone gets a menu within reach of the thumb, a player over the whole screen and sheets from below', async () => {
@@ -49,7 +49,7 @@ test('a phone gets a menu within reach of the thumb, a player over the whole scr
 
 test('every element main.js looks up by id exists in the served HTML', async () => {
   const [source, html] = await Promise.all([read('public/js/main.js'), read('public/index.html')]);
-  const dynamic = new Set(['search-form', 'search-input', 'search-results', 'modal-submit', 'modal-error', 'playlist-name', 'playlist-url', 'import-preview', 'video-url', 'target-playlist', 'queue-body', 'pc-copy']);
+  const dynamic = new Set(['search-form', 'search-input', 'search-results', 'modal-submit', 'modal-error', 'playlist-name', 'playlist-url', 'import-preview', 'video-url', 'target-playlist', 'queue-body', 'pc-copy', 'elsewhere']);
   for (const [, id] of source.matchAll(/\$\('#([\w-]+)/g)) {
     if (dynamic.has(id) && !html.includes(`id="${id}"`)) assert.match(source, new RegExp(`id="${id}"`), `#${id} is rendered by main.js`);
     else assert.ok(html.includes(`id="${id}"`), `missing #${id}`);
@@ -114,7 +114,7 @@ test('desktop CSS uses a grid shell with responsive breakpoints', async () => {
 test('every text comes from the translations, so that the app speaks one language at a time', async () => {
   const withoutComments = source => source.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|\s)\/\/.*$/gm, '$1');
   // Lists of words to look for in titles are no texts.
-  const scripts = [...miniAppScripts.filter(path => !path.endsWith('track-colours.js')), 'public/js/serverless-api.js'];
+  const scripts = [...miniAppScripts.filter(path => !path.endsWith('track-colours.js')), 'public/js/serverless-api.js', 'public/js/tv-link.js', ...(await readdir('tv/src')).filter(name => name.endsWith('.js')).map(name => `tv/src/${name}`)];
   const server = ['bot', 'chat-menu', 'endpoint', 'errors', 'library', 'my-vibe', 'notifications', 'playlists', 'seeds', 'sync', 'users'].map(name => `tgcloud/lib/${name}.js`);
   const endpoints = (await readdir('tgcloud/endpoints')).map(name => `tgcloud/endpoints/${name}`);
   for (const path of [...scripts, ...server, ...endpoints]) assert.deepEqual(withoutComments(await read(path)).match(/.*[а-яёіїєґ]{2}.*/gi) ?? [], [], path);

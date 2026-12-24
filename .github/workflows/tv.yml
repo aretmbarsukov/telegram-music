@@ -1,0 +1,65 @@
+# Luna for televisions: builds both packages and tries the APK on an Android TV.
+name: Luna for TV
+on:
+  push:
+    paths: ['tv/**', 'public/**', '.github/workflows/tv.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: tv-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      ANDROID_AVD_HOME: ${{ github.workspace }}/../avd
+    strategy:
+      fail-fast: false
+      matrix:
+        api: [31, 34]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 24 }
+      - run: npm ci --ignore-scripts
+      - run: node tv/build.mjs --check
+      - run: npm run tv:lg
+      - run: LUNA_ORIGIN=http://127.0.0.1:8787 node tv/android/build.mjs luna-tv-test.apk
+      - name: Install an Android TV
+        timeout-minutes: 6
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+          for folder in cmdline-tools/latest/bin emulator platform-tools; do echo "$ANDROID_HOME/$folder" >> "$GITHUB_PATH"; done
+          image="system-images;android-${{ matrix.api }};android-tv;x86"
+          (yes || true) | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "$image" emulator platform-tools > /dev/null
+          mkdir -p "$ANDROID_AVD_HOME"
+          echo no | "$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager" create avd -n tv -k "$image" -d tv_1080p
+      - name: Start it
+        timeout-minutes: 6
+        run: |
+          adb start-server # Makes the key that the emulator has to know from the start.
+          nohup emulator -avd tv -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -memory 3072 > emulator.log 2>&1 &
+          for _ in $(seq 60); do
+            [ "$(timeout 5 adb shell getprop sys.boot_completed 2> /dev/null | tr -d '\r')" = 1 ] && ready=1 && break
+            pgrep -f 'avd tv' > /dev/null || break
+            sleep 4
+          done
+          if [ "$ready" != 1 ]; then adb devices; tail -40 emulator.log; exit 1; fi
+          # A new television updates its Google services at once, and Android closes every app that uses them.
+          adb shell pm disable-user com.android.vending
+          sleep 60
+      - name: The app under a remote control
+        run: timeout 600 node tv/android/test.mjs luna-tv-test.apk shots
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: 'screenshots-${{ matrix.api }}', path: shots, if-no-files-found: ignore }
+      - name: Small pictures in the log
+        # A cloud session can read the log, but not download the files.
+        if: always()
+        run: |
+          timeout 20 adb logcat -d | grep -E 'tgcloud.luna|AndroidRuntime|DEBUG  *:|Fatal signal|lowmemorykiller|cr_' | tail -90
+          sudo NEEDRESTART_MODE=a timeout 120 apt-get install -qq -y imagemagick > /dev/null
+          for file in shots/*.png; do convert "$file" -resize 640 -quality 60 small.jpg && echo "SHOT ${file##*/} $(base64 -w0 small.jpg)"; done

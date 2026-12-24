@@ -142,6 +142,12 @@ const commands = {
       await reply(chat, say('pcQuestion'), [await appRow(say('pcConnect'), `?pc=${pc[1]}.${pc[2]}`)]);
       return;
     }
+    // Luna on a television shows this link as a QR code: tv_<one-time public key>, see public/js/tv-link.js.
+    const tv = /^tv_([\w-]{43})$/.exec(payload);
+    if (tv) {
+      await reply(chat, say('tvQuestion'), [await appRow(say('tvConnect'), `?tv=${tv[1]}`)]);
+      return;
+    }
     // t.me/<bot>?start=pc: a link to share the PC app.
     if (payload === 'pc') return sendPcApp(chat);
     await reply(chat, say('hello', { name: from.first_name }), [await openAppRow(chat), [button(say('pcApp'), 'pc')]]);
