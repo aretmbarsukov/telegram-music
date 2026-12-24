@@ -5,6 +5,8 @@
 // the TV cannot ask our own server for it. Only the TV has the private half:
 // neither the relay nor somebody who took a picture of the screen can open
 // the box.
+// Telegram's signed data is good for about a day. The TV keeps its key, and
+// each Luna that opens in Telegram or on the computer sends it newer data.
 
 const encoder = new TextEncoder();
 const CURVE = { name: 'ECDH', namedCurve: 'P-256' };
@@ -13,6 +15,14 @@ const toBase64Url = bytes => btoa(String.fromCharCode(...bytes)).replace(/\+/g, 
 const fromBase64Url = text => Uint8Array.from(atob(text.replace(/-/g, '+').replace(/_/g, '/')), char => char.charCodeAt(0));
 const toHex = bytes => Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('');
 const exportPoint = async key => new Uint8Array(await crypto.subtle.exportKey('raw', key));
+
+/** Who signed data belongs to and when Telegram signed it, in Unix seconds. */
+export function readSignature(initData) {
+  const fields = new URLSearchParams(initData);
+  let userId = null;
+  try { userId = JSON.parse(fields.get('user')).id; } catch { /* No data yet. */ }
+  return { userId, signedAt: Number(fields.get('auth_date')) || 0 };
+}
 
 /** The id of `?tv=<id>`, or null. */
 export const readTvId = search => /^[\w-]{43}$/.exec(new URLSearchParams(search).get('tv') || '')?.[0] ?? null;

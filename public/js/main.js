@@ -15,7 +15,7 @@ import { initializeTelegramWebApp, applyTelegramTheme } from './telegram-bridge.
 import { createApiClient, errorText, fetchHealth } from './api.js';
 import { connectMiniPlayer, desktop, readPcLink } from './desktop-bridge.js';
 import { tv } from './tv-bridge.js';
-import { readLink, readTvId, seal } from './tv-link.js';
+import { readLink, readSignature, readTvId, seal } from './tv-link.js';
 import { cleanVibeSettings, renderVibe, updateVibe } from './vibe-view.js';
 import { dress, trackLook } from './track-colours.js';
 import { createTurns } from './turns.js';
@@ -192,7 +192,10 @@ function trackCountLabel(count) {
 
 // ---------- data loading ----------
 /** The bot writes in the language of the app, so the server has to know it. */
-const introduce = () => api(`/api/me?language=${lang()}`);
+const introduce = async () => api(`/api/me?language=${lang()}&signedAt=${readSignature(await signedData()).signedAt}`);
+
+/** What Telegram signed for this app. */
+const signedData = async () => telegram?.initData || await (desktop ?? tv)?.getInitData() || '';
 
 async function bootstrap() {
   setConnection('loading', ['connecting']);
@@ -220,6 +223,7 @@ async function bootstrap() {
     state.recent = [...new Set(history.map(rememberTrack).filter(Boolean))];
     state.favorites = favorites.map(rememberTrack).filter(Boolean);
     setConnection('ready');
+    if (!tv) void renewTelevisions();
   } catch (error) {
     setConnection('error', ['libraryFailed', { message: error }]);
   }
@@ -882,7 +886,36 @@ function connectPcModal(link) {
   };
 }
 
-/** Opened from the bot to sign in Luna on a television: the signed data goes there encrypted, see tv-link.js. */
+/** The signed data goes to a television encrypted, see tv-link.js. */
+async function signInTv(link) {
+  const initData = await signedData();
+  const box = await seal(link, { initData, lang: lang() });
+  await api('/api/tv', { method: 'POST', body: JSON.stringify({ topic: link.topic, box, id: link.id, signedAt: readSignature(initData).signedAt }) });
+}
+
+/** Telegram's data is good for a day, and a television cannot get newer data by itself. */
+async function renewTelevisions() {
+  try {
+    for (const id of state.me.televisions?.due ?? []) await signInTv(await readLink(id));
+  } catch (error) {
+    console.warn('Television not renewed', error);
+  }
+}
+
+function forgetTvsModal() {
+  openModal({
+    title: tr('tvForget'),
+    body: `<p class="modal-copy">${esc(tr('tvForgetCopy'))}</p>`,
+    submit: tr('signOutShort'),
+    danger: true,
+    onSubmit: async () => {
+      await api('/api/tv', { method: 'DELETE' });
+      state.me.televisions = null;
+    },
+  });
+}
+
+/** Opened from the bot to sign in Luna on a television. */
 async function connectTvModal(id) {
   const link = await readLink(id);
   openModal({
@@ -890,8 +923,8 @@ async function connectTvModal(id) {
     body: `<p class="modal-copy">${esc(tr('tvConnectCopy'))}</p><p class="tv-code">${esc(link.code)}</p>`,
     submit: tr('pcConnect'),
     onSubmit: async () => {
-      const box = await seal(link, { initData: telegram.initData, lang: window.LunaI18n?.getLang?.() });
-      await api('/api/tv', { method: 'POST', body: JSON.stringify({ topic: link.topic, box }) });
+      await signInTv(link);
+      if (state.me) state.me.televisions = { count: 1, due: [] };
       notify(tr('tvConnected'));
     },
   });
@@ -1472,13 +1505,17 @@ function handleAction(button, event) {
     case 'queue-down': queue.move(queueIndex, queueIndex + 1); break;
     case 'queue-remove': queue.remove(queueIndex); break;
     case 'theme': chooseTheme(button.dataset.theme); break;
-    case 'settings': $('#settings-sheet').showModal(); syncBackButton(); break;
+    case 'settings': $('#tv-forget').hidden = Boolean(tv) || !state.me?.televisions?.count; $('#settings-sheet').showModal(); syncBackButton(); break;
     case 'player-close': void openPlayer(false); break;
     case 'player-open': if (queue.current) void openPlayer(true); break;
     case 'clip': settings.clip = !settings.clip; saveSettings(); tv?.showClip(settings.clip); break;
     case 'sign-out':
       $('#settings-sheet').close();
-      openModal({ title: tr('signOut'), body: `<p class="modal-copy">${esc(tr('signOutCopy'))}</p>`, submit: tr('signOut'), danger: true, onSubmit: () => tv.signOut() });
+      openModal({ title: tr('signOut'), body: `<p class="modal-copy">${esc(tr('signOutCopy'))}</p>`, submit: tr('signOut'), danger: true, onSubmit: () => tv.signOut(id => api('/api/tv', { method: 'DELETE', body: JSON.stringify({ id }) })) });
+      break;
+    case 'tv-forget':
+      $('#settings-sheet').close();
+      forgetTvsModal();
       break;
     case 'track-menu': openTrackMenu(queue.current); break;
     case 'row-menu': openRowMenu(row); break;

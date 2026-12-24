@@ -7,7 +7,7 @@
   <meta name="theme-color" content="#0b0b10">
   <title>Луна — плеер</title>
   <link rel="preconnect" href="https://i.ytimg.com">
-  <link rel="stylesheet" href="/tv/app.css?v=5c4533cc0c">
+  <link rel="stylesheet" href="/tv/app.css?v=7718603fca">
 </head>
 <body>
   <!-- Signs drawn with lines; icon() in format.js and <use> show them. Letters like ▶ or ☀ would turn into coloured emoji on phones. -->
@@ -160,9 +160,10 @@
         <button type="button" data-action="theme" data-theme="dark"><svg class="icon" aria-hidden="true"><use href="#icon-moon"/></svg><span data-i18n="dark">Тёмная</span></button>
         <button type="button" data-action="theme" data-theme="system"><svg class="icon" aria-hidden="true"><use href="#icon-system"/></svg><span data-i18n="auto">Авто</span></button>
       </div>
+      <button type="button" class="sheet-line danger-text" id="tv-forget" data-action="tv-forget" data-i18n="tvForget" hidden>Выйти на телевизорах</button>
     </div>
   </dialog>
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
-  <script src="/tv/app.js?v=5c4533cc0c"></script>
+  <script src="/tv/app.js?v=7718603fca"></script>
 </body>
 </html>

@@ -1595,7 +1595,7 @@ test('setup stores the configuration and the menu button', async () => {
 test('every REST request of the Mini App has a deployed endpoint', async () => {
   const endpoints = new Set((await readdir('tgcloud/endpoints')).map(file => file.replace('.js', '')));
   const requests = [
-    ['/api/me'], ['/api/pc-app'], ['/api/tv', 'POST'], ['/api/playlists'], ['/api/playlists', 'POST'], ['/api/playlists/p1'], ['/api/playlists/p1', 'PATCH'], ['/api/playlists/p1', 'DELETE'],
+    ['/api/me'], ['/api/pc-app'], ['/api/tv', 'POST'], ['/api/tv', 'DELETE'], ['/api/playlists'], ['/api/playlists', 'POST'], ['/api/playlists/p1'], ['/api/playlists/p1', 'PATCH'], ['/api/playlists/p1', 'DELETE'],
     ['/api/playlists/p1/sync', 'POST'], ['/api/playlists/p1/tracks', 'POST'], ['/api/playlists/p1/tracks/i1', 'DELETE'], ['/api/history'], ['/api/history', 'POST'], ['/api/history/h1', 'PATCH'],
     ['/api/favorites'], ['/api/favorites/v1', 'POST'], ['/api/favorites/v1', 'DELETE'], ['/api/recommendations/my-vibe', 'POST'], ['/api/recommendations/artists'], ['/api/recommendations/artists', 'PUT'], ['/api/tracks/v1/signal', 'POST'],
     ['/api/youtube/search?q=%D1%96'], ['/api/youtube/preview', 'POST'], ['/api/youtube/import', 'POST'],
@@ -1714,6 +1714,45 @@ test('a television signs in: the bot opens the app with its key, the server hand
     await assert.rejects(call('connectTv', { topic, box: 'aa.bb.cc' }), { parameters: { code: 'TV_RELAY' } });
     for (const input of [{}, { topic: '../x', box: 'aa.bb.cc' }, { topic, box: 'not a box' }, { topic, box: `a.b.${'c'.repeat(4000)}` }]) await assert.rejects(call('connectTv', input));
     assert.equal(requests.length, 2);
+  } finally {
+    local.fetch = before;
+  }
+});
+
+test('a television that has signed in gets newer data from every Luna that opens', async () => {
+  const id = 'a'.repeat(43);
+  const other = 'b'.repeat(43);
+  const topic = `luna-tv-${'0a'.repeat(16)}`;
+  const day = 1_800_000_000;
+  const televisions = async (signedAt, user) => (await call('getMe', { signedAt }, user)).televisions;
+  const before = local.fetch;
+  const requests = [];
+  let answers = [];
+  local.fetch = async (url, options) => { requests.push(options); return { ok: true, status: 200, ...answers.shift() }; };
+  try {
+    assert.deepEqual(await televisions(day), { count: 0, due: [] });
+    await call('connectTv', { topic, box: 'aa.bb.cc', id, signedAt: day });
+    assert.deepEqual(requests.map(({ headers }) => headers.Delay), [undefined, '11h'], 'a second copy for a television that is off, as the relay forgets after 12 hours');
+    assert.deepEqual(await televisions(day), { count: 1, due: [] });
+    assert.deepEqual(await televisions(day - 86_400), { count: 1, due: [] }, 'older data is no use');
+    assert.deepEqual(await televisions(String(day + 4 * 3600)), { count: 1, due: [id] });
+    assert.deepEqual(await televisions(undefined), { count: 1, due: [] });
+    assert.deepEqual(await televisions(day + 86_400, { ...mira, id: 77 }), { count: 0, due: [] }, 'nobody learns of the televisions of others');
+
+    answers = [{ ok: false, status: 429 }];
+    await assert.rejects(call('connectTv', { topic, box: 'aa.bb.cc', id, signedAt: day + 86_400 }));
+    assert.deepEqual((await televisions(day + 86_400)).due, [id], 'what did not arrive is sent again');
+    answers = [{}, { ok: false, status: 429 }];
+    assert.deepEqual(await call('connectTv', { topic, box: 'aa.bb.cc', id, signedAt: day + 86_400 }), { sent: true });
+    assert.deepEqual((await televisions(day + 86_400)).due, []);
+
+    await call('connectTv', { topic, box: 'aa.bb.cc', id: other, signedAt: day });
+    await call('forgetTvs', { id });
+    assert.deepEqual(await televisions(day + 86_400), { count: 1, due: [other] });
+    await call('forgetTvs');
+    assert.deepEqual(await televisions(day + 86_400), { count: 0, due: [] });
+    for (const input of [{ id: 'x', signedAt: day }, { id }, { id, signedAt: 'soon' }]) await assert.rejects(call('connectTv', { topic, box: 'aa.bb.cc', ...input }));
+    await assert.rejects(call('forgetTvs', { id: 'x' }));
   } finally {
     local.fetch = before;
   }

@@ -4,7 +4,7 @@
 import './compat.js';
 import { exit, host, isConnected, onExpired } from './host.js';
 import '../../public/i18n.js';
-import { connect } from './connect.js';
+import { connect, keepConnected } from './connect.js';
 import { buildShell } from './shell.js';
 
 const SPOKEN = { uk: 'uk', ru: 'ru', fr: 'fr' };
@@ -21,7 +21,8 @@ async function start() {
   const leave = event => { if ([461, 27].includes(event.keyCode)) exit(); };
   window.addEventListener('keydown', leave);
   host.back = exit;
-  if (!isConnected()) await connect();
+  if (isConnected()) void keepConnected();
+  else await connect();
   window.removeEventListener('keydown', leave);
 
   const { app } = await import('../../public/js/main.js');

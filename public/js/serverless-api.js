@@ -11,6 +11,7 @@ const ROUTES = [
   ['GET', /^\/api\/me$/, 'getMe'],
   ['GET', /^\/api\/pc-app$/, 'getPcApp'],
   ['POST', /^\/api\/tv$/, 'connectTv'],
+  ['DELETE', /^\/api\/tv$/, 'forgetTvs'],
   ['GET', /^\/api\/playlists$/, 'listPlaylists'],
   ['POST', /^\/api\/playlists$/, 'createPlaylist'],
   ['GET', /^\/api\/playlists\/([^/]+)$/, 'getPlaylist', ['playlistId']],
