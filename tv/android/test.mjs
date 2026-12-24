@@ -22,7 +22,6 @@ const until = async (what, check, seconds = 20) => {
     try { last = await check(); if (last) return last; } catch (error) { last = error.message; }
     await sleep(300);
   }
-  shot('failed');
   throw new Error(`Waited in vain: ${what} (${last})`);
 };
 
@@ -90,7 +89,7 @@ try {
   await page('document.querySelector(".sidebar [data-nav=search]").focus()');
   await key('DPAD_CENTER');
   await until('the search', () => page('location.hash.startsWith("#/search")'));
-  assert.equal(await page('document.activeElement.tagName'), 'INPUT');
+  await until('the field in focus', () => page('document.activeElement.tagName === "INPUT"'));
   const keyboard = () => /mInputShown=true/.test(shell('dumpsys', 'input_method'));
   assert.equal(keyboard(), false, 'the keyboard waits for OK');
   await key('DPAD_CENTER');
@@ -149,6 +148,9 @@ try {
   await key('DPAD_CENTER');
   await until('the end', () => !inFront());
   console.log('All of it works');
+} catch (error) {
+  shot('failed');
+  throw error;
 } finally {
   server.kill();
   socket?.close();
