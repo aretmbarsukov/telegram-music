@@ -1,9 +1,13 @@
 // The Mini App's audio source: the official YouTube IFrame Player API, kept in
 // a small off-screen stage and driven entirely by Luna's own player bar.
-// Events: state, time, ended, error, volume. destroy() removes the player.
+// Events: state, time, ended, error, volume, blocked. destroy() removes the player.
+// Some phones start no sound before a tap on the video itself: `blocked` says
+// so, and says false once the video plays or nobody wants it any more.
 
 const API_SRC = 'https://www.youtube.com/iframe_api';
-const STATE = { ENDED: 0, PLAYING: 1, PAUSED: 2, BUFFERING: 3, CUED: 5 };
+const STATE = { UNSTARTED: -1, ENDED: 0, PLAYING: 1, PAUSED: 2, BUFFERING: 3, CUED: 5 };
+/** A video that did nothing for so long waits for a tap, also where the browser does not tell. */
+const STUCK_MS = 8000;
 
 let apiPromise = null;
 function loadApi(win, doc) {
@@ -33,6 +37,8 @@ export class YouTubePlayer {
     this.wantsPlay = false;
     this.startAt = 0;
     this.timer = null;
+    this.stuck = null;
+    this.blocked = false;
     this.volume = 1;
     this.muted = false;
     this.destroyed = false;
@@ -67,8 +73,10 @@ export class YouTubePlayer {
         events: {
           onReady: () => { this.applyVolume(); resolve(this.player); },
           onStateChange: event => this.onState(event.data),
+          onAutoplayBlocked: () => this.setBlocked(this.wantsPlay),
           onError: event => {
             this.wantsPlay = false;
+            this.watch();
             this.emit('error', { trackId: this.trackId, code: Number(event.data) });
           },
         },
@@ -94,8 +102,22 @@ export class YouTubePlayer {
     } else if (state === STATE.PAUSED) {
       this.stopTimer();
     }
+    this.watch();
     this.emitState();
     this.emitTime();
+  }
+
+  setBlocked(blocked) {
+    if (this.blocked === blocked) return;
+    this.blocked = blocked;
+    this.emit('blocked', { blocked });
+  }
+
+  /** Waits for the video to begin, if anybody wants it to play. */
+  watch() {
+    this.win.clearTimeout(this.stuck);
+    if (!this.wantsPlay || this.playing) this.setBlocked(false);
+    else if (![STATE.BUFFERING, STATE.PAUSED].includes(this.state)) this.stuck = this.win.setTimeout(() => this.setBlocked(true), STUCK_MS);
   }
 
   emitState() {
@@ -139,6 +161,7 @@ export class YouTubePlayer {
       if (this.trackId !== trackId || this.destroyed) return;
       if (autoplay) player.loadVideoById(trackId);
       else player.cueVideoById(trackId);
+      this.watch();
       this.applyVolume();
     } catch (error) {
       this.emit('error', { trackId, code: -1, message: error.message });
@@ -153,6 +176,7 @@ export class YouTubePlayer {
 
   pause() {
     this.wantsPlay = false;
+    this.watch();
     this.player?.pauseVideo?.();
     this.emitState();
   }
@@ -195,6 +219,7 @@ export class YouTubePlayer {
   stop() {
     this.wantsPlay = false;
     this.trackId = null;
+    this.watch();
     this.stopTimer();
     try { this.player?.stopVideo?.(); } catch { /* Not ready. */ }
     this.state = -1;

@@ -1,4 +1,4 @@
-// Luna desktop player for Telegram Desktop / Telegram Web.
+// Luna player for Telegram on computers and phones.
 // One long-lived YouTube player + PlayerQueue sit outside the views, so moving
 // between Home, Vibe, Search and playlists never interrupts playback. Views are
 // re-rendered as HTML strings; all interaction goes through a handful of
@@ -10,6 +10,7 @@ import { YouTubePlayer } from './youtube-player.js';
 import { bindPlaybackShortcuts } from './keyboard.js';
 import { bindMediaSession } from './media-keys.js';
 import { createPlayLine } from './play-line.js';
+import { bindReorder, bindSwipe } from './gestures.js';
 import { initializeTelegramWebApp, applyTelegramTheme } from './telegram-bridge.js';
 import { createApiClient, fetchHealth } from './api.js';
 import { cleanVibeSettings, renderVibe, updateVibe } from './vibe-view.js';
@@ -24,6 +25,10 @@ const telegram = window.Telegram?.WebApp;
 const localApi = ['localhost', '127.0.0.1'].includes(location.hostname);
 const $ = selector => document.querySelector(selector);
 const $$ = selector => [...document.querySelectorAll(selector)];
+/** The layout with the menu at the bottom, see app.css: phones, and windows as narrow as one. */
+const phone = window.matchMedia('(max-width: 760px), (max-height: 500px) and (hover: none)');
+const hasMouse = window.matchMedia('(hover: hover)');
+const likesCalm = window.matchMedia('(prefers-reduced-motion: reduce)');
 const tr = (key, vars) => {
   let text = window.LunaI18n?.t?.(key) || key;
   if (vars) for (const [name, value] of Object.entries(vars)) text = text.replaceAll(`{${name}}`, String(value));
@@ -65,6 +70,7 @@ const state = {
   route: { name: 'home', id: null },
   connection: { status: 'loading', message: '' },
   queueOpen: false,
+  playerOpen: false, // Only on phones: over the whole screen.
   playback: { playing: false, loading: false, currentTime: 0, duration: 0 },
   look: null, // Of the playing track, see track-colours.js.
   rows: [],
@@ -573,11 +579,86 @@ async function addToPlaylist(playlistId, videoId) {
   }
 }
 
+// ---------- what lies over the page ----------
+/** A phone has no room for rows of buttons: they wait here. `lines`: { sign, label, run, danger }. */
+function openMenu({ art = '', title, note = '', lines }) {
+  const sheet = $('#menu-sheet');
+  const body = $('#menu-body');
+  body.innerHTML = `<div class="sheet-head">${art}<span class="title-text"><b id="menu-title">${esc(title)}</b>${note ? `<small>${esc(note)}</small>` : ''}</span></div>${lines.map(({ sign, label, danger }, index) => `<button type="button" class="sheet-line${danger ? ' danger-text' : ''}" data-line="${index}">${sign}<span>${esc(label)}</span></button>`).join('')}`;
+  body.onclick = event => {
+    const line = event.target.closest('[data-line]');
+    if (!line) return;
+    sheet.close();
+    lines[Number(line.dataset.line)].run();
+  };
+  sheet.showModal();
+  syncBackButton();
+}
+
+/** Lines that press the buttons which stand there on a computer. */
+const linesOf = buttons => buttons.map(button => ({
+  sign: button.querySelector('.icon')?.outerHTML ?? '', label: button.title || button.textContent.trim(), danger: button.classList.contains('danger-text'), run: () => handleAction(button),
+}));
+
+function openRowMenu(row) {
+  const { id } = row.dataset;
+  const track = state.tracks[id] ?? { title: id };
+  openMenu({ art: cover(track.thumbnail, id, 'art-sm'), title: track.title, note: track.channel, lines: linesOf([...row.querySelectorAll('.col-actions .icon-button:not(.row-menu)')]) });
+}
+
+function openTrackMenu(id) {
+  const track = state.tracks[id];
+  if (!track) return;
+  openMenu({ art: cover(track.thumbnail, id, 'art-sm'), title: track.title, note: track.channel, lines: [
+    { sign: icon('plus'), label: tr('addToPlaylist'), run: () => addToPlaylistModal(id) },
+    { sign: icon('spark'), label: tr('vibeByTrack'), run: () => startVibeFromTrack(id) },
+  ] });
+}
+
+/** On a phone the small player opens over the whole screen. */
+async function openPlayer(open) {
+  if (open === state.playerOpen) return;
+  const bar = $('#player-bar');
+  state.playerOpen = open;
+  if (!open && !likesCalm.matches) await bar.animate([{ transform: bar.style.transform || 'none' }, { transform: 'translateY(100%)' }], { duration: 230, easing: 'ease-in' }).finished;
+  bar.style.transform = '';
+  bar.classList.toggle('is-open', state.playerOpen);
+  for (const part of [$('#main'), $('#tabbar')]) part.inert = state.playerOpen;
+  renderCover();
+  syncBackButton();
+}
+
+const dialogs = $$('dialog');
+const isTuning = () => phone.matches && state.route.name === 'vibe' && (state.vibe.tuning || state.vibe.picking);
+
+/** Closes what lies on top of the page. False when nothing does. */
+function uncover() {
+  const dialog = dialogs.find(({ open }) => open);
+  if (engine.blocked) engine.pause();
+  else if (dialog) dialog.close();
+  else if (phone.matches && state.queueOpen) { state.queueOpen = false; renderQueue(); }
+  else if (state.playerOpen) void openPlayer(false);
+  else if (isTuning()) { state.vibe.tuning = state.vibe.picking = false; renderWave(); }
+  else return false;
+  syncBackButton();
+  return true;
+}
+
+/** Telegram's button in the header (on Android also the phone's own) leaves the page or what lies over it. */
+function syncBackButton() {
+  const back = telegram?.BackButton;
+  if (!back) return;
+  const isCovered = dialogs.some(({ open }) => open) || state.playerOpen || (phone.matches && state.queueOpen) || isTuning();
+  if (state.route.name === 'home' && !isCovered) back.hide();
+  else back.show();
+}
+
 // ---------- modals ----------
 function openModal({ title, body, submit, onSubmit, danger = false }) {
   const dialog = $('#modal');
   $('#modal-content').innerHTML = `<h2 class="modal-title">${esc(title)}</h2>${body}<p id="modal-error" class="form-error" role="alert" hidden></p><div class="modal-actions"><button type="submit" value="cancel" class="button ghost" formnovalidate>${esc(tr('cancel'))}</button><button type="button" id="modal-submit" class="button ${danger ? 'danger' : 'primary'}">${esc(submit)}</button></div>`;
   dialog.showModal();
+  syncBackButton();
   const submitButton = $('#modal-submit');
   submitButton.onclick = async () => {
     const error = $('#modal-error');
@@ -764,8 +845,8 @@ function onRouteChange() {
   renderSidebar();
   renderView();
   $('#main-scroll')?.scrollTo?.({ top: 0 });
-  const back = telegram?.BackButton;
-  if (back) state.route.name === 'home' ? back.hide() : back.show();
+  void openPlayer(false);
+  syncBackButton();
   if (state.route.name === 'playlist' && state.route.id) {
     // Always refetch: tracks added on YouTube arrive through the server sync.
     const hadCache = playlistDetails.has(state.route.id);
@@ -776,7 +857,8 @@ function onRouteChange() {
   }
   if (state.route.name === 'home' || state.route.name === 'playlists') void refreshPlaylists();
   if (state.route.name === 'vibe' && state.me && !isVibe() && !state.vibe.loading && Date.now() - state.vibe.fetchedAt > VIBE_STALE_MS) void preloadVibe();
-  if (state.route.name === 'search') setTimeout(() => $('#search-input')?.focus(), 0);
+  // On a phone the keyboard would cover half of the page before anybody asked for it.
+  if (state.route.name === 'search' && hasMouse.matches) setTimeout(() => $('#search-input')?.focus(), 0);
 }
 
 // ---------- rendering ----------
@@ -791,7 +873,8 @@ function render() {
 function renderSidebar() {
   const route = state.route;
   $$('[data-nav]').forEach(link => {
-    const active = link.dataset.nav === route.name || (link.dataset.nav === 'playlists' && route.name === 'playlist' && !route.id);
+    const active = link.dataset.nav === route.name || (link.dataset.nav === 'playlists' && route.name === 'playlist' && !route.id)
+      || (link.dataset.nav === 'library' && ['playlists', 'playlist', 'favorites', 'recent'].includes(route.name));
     link.classList.toggle('active', active);
     if (active) link.setAttribute('aria-current', 'page');
     else link.removeAttribute('aria-current');
@@ -810,6 +893,11 @@ function emptyState(message) {
   return `<div class="empty-state">${esc(message)}</div>`;
 }
 
+/** A round button with a sign instead of words. */
+function signButton(action, label, sign, { playlist = '', className = '' } = {}) {
+  return `<button type="button" class="icon-button${className ? ` ${className}` : ''}" data-action="${action}"${playlist ? ` data-playlist="${esc(playlist)}"` : ''} aria-label="${esc(label)}" title="${esc(label)}">${sign}</button>`;
+}
+
 function trackTable(ids, { context, playlistId = null, showAdd = false } = {}) {
   state.rows = ids;
   state.rowsContext = context;
@@ -820,21 +908,22 @@ function trackTable(ids, { context, playlistId = null, showAdd = false } = {}) {
     const unavailable = track.availability === 'UNAVAILABLE' || queue.isUnavailable(id);
     const favorite = state.favorites.includes(id);
     return `<div class="track-row${id === current ? ' is-current' : ''}${unavailable ? ' is-unavailable' : ''}" role="row" data-row="${index}" data-id="${esc(id)}" tabindex="-1">
-      <span class="col-index" role="cell"><span class="index-number">${index + 1}</span><span class="index-eq" aria-hidden="true"><i></i><i></i><i></i></span><button class="row-play" type="button" data-action="play-row" aria-label="${esc(tr('play'))}">▶</button></span>
-      <span class="col-title" role="cell">${cover(track.thumbnail, id, 'art-row')}<span class="title-text"><b title="${esc(track.title)}">${esc(track.title)}</b><small>${esc(unavailable ? tr('unavailable') : track.channel || 'YouTube')}</small></span></span>
+      <span class="col-index" role="cell"><span class="index-number">${index + 1}</span><span class="index-eq" aria-hidden="true"><i></i><i></i><i></i></span><button class="row-play" type="button" data-action="play-row" aria-label="${esc(`${tr('play')}: ${track.title}`)}">${icon('play')}</button></span>
+      <span class="col-title" role="cell">${cover(track.thumbnail, id, 'art-row')}<span class="title-text"><b title="${esc(track.title)}">${esc(track.title)}</b><small>${esc(unavailable ? tr('unavailable') : track.channel || 'YouTube')}${track.duration ? `<span class="row-length"> · ${esc(formatDuration(track.duration))}</span>` : ''}</small></span></span>
       <span class="col-actions" role="cell">
-        <button type="button" class="icon-button heart${favorite ? ' is-active' : ''}" data-action="favorite" aria-pressed="${favorite}" aria-label="${esc(tr(favorite ? 'removeFavorite' : 'addFavorite'))}" title="${esc(tr(favorite ? 'removeFavorite' : 'addFavorite'))}">${favorite ? '♥' : '♡'}</button>
-        <button type="button" class="icon-button" data-action="vibe-by-track" aria-label="${esc(tr('vibeByTrack'))}" title="${esc(tr('vibeByTrack'))}">✦</button>
-        <button type="button" class="icon-button" data-action="play-next" aria-label="${esc(tr('playNext'))}" title="${esc(tr('playNext'))}">⤴</button>
-        <button type="button" class="icon-button" data-action="enqueue" aria-label="${esc(tr('addToQueue'))}" title="${esc(tr('addToQueue'))}">≡+</button>
-        ${showAdd ? `<button type="button" class="icon-button" data-action="add-to-playlist" aria-label="${esc(tr('addToPlaylist'))}" title="${esc(tr('addToPlaylist'))}">＋</button>` : ''}
-        ${playlistId ? `<button type="button" class="icon-button" data-action="remove-from-playlist" data-playlist="${esc(playlistId)}" aria-label="${esc(tr('removeFromPlaylist'))}" title="${esc(tr('removeFromPlaylist'))}">×</button>` : ''}
+        <button type="button" class="icon-button heart${favorite ? ' is-active' : ''}" data-action="favorite" aria-pressed="${favorite}" aria-label="${esc(tr(favorite ? 'removeFavorite' : 'addFavorite'))}" title="${esc(tr(favorite ? 'removeFavorite' : 'addFavorite'))}">${icon('heart')}</button>
+        ${signButton('vibe-by-track', tr('vibeByTrack'), icon('spark'))}
+        ${signButton('play-next', tr('playNext'), icon('play-next'))}
+        ${signButton('enqueue', tr('addToQueue'), icon('enqueue'))}
+        ${showAdd ? signButton('add-to-playlist', tr('addToPlaylist'), icon('plus')) : ''}
+        ${playlistId ? signButton('remove-from-playlist', tr('removeFromPlaylist'), icon('close'), { playlist: playlistId }) : ''}
+        ${signButton('row-menu', tr('actions'), icon('more'), { className: 'row-menu' })}
       </span>
       <span class="col-duration" role="cell">${esc(formatDuration(track.duration))}</span>
     </div>`;
   }).join('');
   return `<div class="track-table" role="table" aria-label="${esc(tr('tracks'))}">
-    <div class="track-head" role="row"><span role="columnheader">#</span><span role="columnheader">${esc(tr('title'))}</span><span role="columnheader" class="sr-only">${esc(tr('actions'))}</span><span role="columnheader" class="col-duration">◷</span></div>
+    <div class="track-head" role="row"><span role="columnheader">#</span><span role="columnheader">${esc(tr('title'))}</span><span role="columnheader" class="sr-only">${esc(tr('actions'))}</span><span role="columnheader" class="col-duration">${icon('clock')}</span></div>
     ${rows}
   </div>`;
 }
@@ -848,7 +937,7 @@ function pageHeader({ eyebrow, title, meta = '', art = '', seed = title, actions
 }
 
 function bigPlayButton(action, extra = '') {
-  return `<button type="button" class="play-fab" data-action="${action}" ${extra} aria-label="${esc(tr('play'))}" title="${esc(tr('play'))}">▶</button>`;
+  return `<button type="button" class="play-fab" data-action="${action}" ${extra} aria-label="${esc(tr('play'))}" title="${esc(tr('play'))}">${icon('play')}</button>`;
 }
 
 function renderView() {
@@ -891,11 +980,11 @@ function greeting() {
 }
 
 function renderHome() {
-  const tiles = state.playlists.slice(0, 6).map(p => `<a class="quick-tile" href="#/playlist/${encodeURIComponent(p.id)}">${cover(playlistArt(p), p.id, 'art-tile')}<b>${esc(p.name)}</b><button type="button" class="tile-play" data-action="play-playlist" data-playlist="${esc(p.id)}" aria-label="${esc(tr('play'))}">▶</button></a>`).join('');
+  const tiles = state.playlists.slice(0, 6).map(p => `<a class="quick-tile" href="#/playlist/${encodeURIComponent(p.id)}">${cover(playlistArt(p), p.id, 'art-tile')}<b>${esc(p.name)}</b><button type="button" class="tile-play" data-action="play-playlist" data-playlist="${esc(p.id)}" aria-label="${esc(tr('play'))}">${icon('play')}</button></a>`).join('');
   const recent = state.recent.slice(0, 10);
   return `<section class="home-hero"><h1>${esc(greeting())}</h1><p>${esc(tr('homeCopy'))}</p></section>
     ${tiles ? `<div class="quick-grid">${tiles}</div>` : `<div class="empty-state">${esc(tr('noPlaylistsYet'))} <button type="button" class="button primary" data-action="import">${esc(tr('importPlaylist'))}</button></div>`}
-    <section class="shelf"><div class="shelf-head"><h2>${esc(tr('myVibe'))}</h2><a href="#/vibe">${esc(tr('open'))}</a></div><a class="vibe-banner" href="#/vibe"><span class="vibe-orb" aria-hidden="true"></span><span><b>${esc(tr('vibe'))}</b><small>${esc(tr('vibeCopy'))}</small></span><button type="button" class="play-fab small" data-action="play-vibe" aria-label="${esc(tr('vibePlay'))}">▶</button></a></section>
+    <section class="shelf vibe-shelf"><div class="shelf-head"><h2>${esc(tr('myVibe'))}</h2><a href="#/vibe">${esc(tr('open'))}</a></div><a class="vibe-banner" href="#/vibe"><span class="vibe-orb" aria-hidden="true"></span><span><b>${esc(tr('vibe'))}</b><small>${esc(tr('vibeCopy'))}</small></span><button type="button" class="play-fab small" data-action="play-vibe" aria-label="${esc(tr('vibePlay'))}">${icon('play')}</button></a></section>
     <section class="shelf"><div class="shelf-head"><h2>${esc(tr('recentTracks'))}</h2>${recent.length ? `<a href="#/recent">${esc(tr('all'))}</a>` : ''}</div>${trackTable(recent, { context: { type: 'recent' }, showAdd: true }) || emptyState(tr('recentEmpty'))}</section>`;
 }
 
@@ -930,17 +1019,19 @@ function renderSearchResults() {
 
 function renderSearch() {
   return `<section class="search-page"><h1>${esc(tr('search'))}</h1>
-    <form id="search-form" class="search-form" role="search"><span aria-hidden="true">⌕</span><input id="search-input" type="search" autocomplete="off" value="${esc(state.search.query)}" placeholder="${esc(tr('searchPlaceholder'))}" aria-label="${esc(tr('searchPlaceholder'))}"><button class="button primary" type="submit">${esc(tr('search'))}</button></form>
+    <form id="search-form" class="search-form" role="search"><input id="search-input" type="search" autocomplete="off" enterkeyhint="search" value="${esc(state.search.query)}" placeholder="${esc(tr('searchPlaceholder'))}" aria-label="${esc(tr('searchPlaceholder'))}"><button class="button primary" type="submit" aria-label="${esc(tr('search'))}">${icon('search')}<span>${esc(tr('search'))}</span></button></form>
     <div id="search-results">${renderSearchResults()}</div></section>`;
 }
 
 function renderPlaylists() {
-  const cards = state.playlists.map(p => `<a class="card" href="#/playlist/${encodeURIComponent(p.id)}">${cover(playlistArt(p), p.id, 'art-card')}<button type="button" class="card-play" data-action="play-playlist" data-playlist="${esc(p.id)}" aria-label="${esc(tr('play'))}">▶</button><b>${esc(p.name)}</b><small>${esc(trackCountLabel(p.trackCount))}</small></a>`).join('');
+  const cards = state.playlists.map(p => `<a class="card" href="#/playlist/${encodeURIComponent(p.id)}">${cover(playlistArt(p), p.id, 'art-card')}<button type="button" class="card-play" data-action="play-playlist" data-playlist="${esc(p.id)}" aria-label="${esc(tr('play'))}">${icon('play')}</button><b>${esc(p.name)}</b><small>${esc(trackCountLabel(p.trackCount))}</small></a>`).join('');
+  // On a computer these two stand in the side bar.
+  const own = [['favorites', icon('heart')], ['recent', icon('clock')]].map(([name, sign]) => `<a class="card only-phone" href="#/${name}"><span class="art art-card ${name}-art" aria-hidden="true">${sign}</span><b>${esc(tr(name))}</b><small>${esc(trackCountLabel(state[name].length))}</small></a>`).join('');
   return pageHeader({
     eyebrow: tr('library'),
     title: tr('playlists'),
-    actions: `<button type="button" class="button primary" data-action="create-playlist">＋ ${esc(tr('newPlaylist'))}</button><button type="button" class="button ghost" data-action="import">↧ ${esc(tr('importPlaylist'))}</button>`,
-  }) + (cards ? `<div class="card-grid">${cards}</div>` : emptyState(tr('noPlaylistsYet')));
+    actions: `<button type="button" class="button primary" data-action="create-playlist">${icon('plus')}${esc(tr('newPlaylist'))}</button><button type="button" class="button ghost" data-action="import">${icon('import')}${esc(tr('importPlaylist'))}</button>`,
+  }) + `<div class="card-grid">${own}${cards}</div>${cards ? '' : emptyState(tr('noPlaylistsYet'))}`;
 }
 
 function renderPlaylist(id) {
@@ -960,10 +1051,11 @@ function renderPlaylist(id) {
     seed: id,
     actions: `${bigPlayButton('play-playlist', `data-playlist="${esc(id)}"`)}
       <button type="button" class="icon-button big${queue.shuffle ? ' is-active' : ''}" data-action="shuffle-playlist" data-playlist="${esc(id)}" aria-label="${esc(tr('shufflePlay'))}" title="${esc(tr('shufflePlay'))}">${icon('shuffle')}</button>
-      <button type="button" class="button ghost" data-action="add-track" data-playlist="${esc(id)}">＋ ${esc(tr('addTrack'))}</button>
-      ${youtube ? `<button type="button" class="button ghost" data-action="sync" data-playlist="${esc(id)}">⟳ ${esc(tr('sync'))}</button>` : ''}
-      <button type="button" class="button ghost" data-action="rename" data-playlist="${esc(id)}">${esc(tr('rename'))}</button>
-      <button type="button" class="button ghost danger-text" data-action="delete-playlist" data-playlist="${esc(id)}">${esc(tr('delete'))}</button>`,
+      <button type="button" class="button ghost" data-action="add-track" data-playlist="${esc(id)}">${icon('plus')}${esc(tr('addTrack'))}</button>
+      ${youtube ? `<button type="button" class="button ghost" data-action="sync" data-playlist="${esc(id)}">${icon('sync')}${esc(tr('sync'))}</button>` : ''}
+      <button type="button" class="button ghost" data-action="rename" data-playlist="${esc(id)}">${icon('edit')}${esc(tr('rename'))}</button>
+      <button type="button" class="button ghost danger-text" data-action="delete-playlist" data-playlist="${esc(id)}">${icon('trash')}${esc(tr('delete'))}</button>
+      ${signButton('playlist-menu', tr('actions'), icon('more'), { className: 'big only-phone' })}`,
   });
   if (!detail) return header + emptyState(tr('loading'));
   return header + (trackTable(detail.ids, { context: { type: 'playlist', id }, playlistId: id }) || emptyState(tr('playlistEmpty')));
@@ -974,7 +1066,7 @@ function renderTrackPage(type, ids, title, emptyText) {
     eyebrow: tr('library'),
     title,
     meta: esc(trackCountLabel(ids.length)),
-    art: `<span class="art art-header ${type}-art" aria-hidden="true">${type === 'favorites' ? '♥' : '◷'}</span>`,
+    art: `<span class="art art-header ${type}-art" aria-hidden="true">${type === 'favorites' ? icon('heart') : icon('clock')}</span>`,
     tone: type,
     actions: ids.length ? bigPlayButton('play-rows') : '',
   }) + (trackTable(ids, { context: { type }, showAdd: true }) || emptyState(emptyText));
@@ -992,6 +1084,19 @@ function highlightRows() {
 function playingFrom() {
   const { type, id } = queue.context ?? {};
   return type === 'playlist' ? `#/playlist/${encodeURIComponent(id)}` : `#/${type ?? 'home'}`;
+}
+
+/** The big picture of the open player: the small one, until YouTube's big one is here. For some videos it has none and sends a tiny grey picture. */
+function renderCover() {
+  const box = $('#player-cover');
+  const id = queue.current;
+  if (!state.playerOpen || !id || box.dataset.id === id) return;
+  box.dataset.id = id;
+  box.innerHTML = cover(state.tracks[id]?.thumbnail, id, 'art-cover');
+  const big = document.createElement('img');
+  big.referrerPolicy = 'no-referrer';
+  big.onload = () => { if (big.naturalWidth > 480 && box.dataset.id === id) box.querySelector('img')?.setAttribute('src', big.src); };
+  big.src = `https://i.ytimg.com/vi/${encodeURIComponent(id)}/maxresdefault.jpg`;
 }
 
 /** Gives the player bar and the light of My Vibe the colours of the playing track. */
@@ -1013,7 +1118,7 @@ function renderNowPlaying() {
   if (box) {
     const liked = state.favorites.includes(id), heart = tr(liked ? 'removeFavorite' : 'addFavorite');
     const html = track
-      ? `<a class="now-link" href="${playingFrom()}" title="${esc(tr('openPlayingFrom'))}">${cover(track.thumbnail, id, 'art-now')}<span class="now-text"><b title="${esc(track.title)}">${esc(track.title)}</b><small>${esc(track.channel || 'YouTube')}</small></span></a>
+      ? `<a class="now-link" href="${playingFrom()}" title="${esc(tr(phone.matches ? 'openPlayer' : 'openPlayingFrom'))}">${cover(track.thumbnail, id, 'art-now')}<span class="now-text"><b title="${esc(track.title)}">${esc(track.title)}</b><small>${esc(track.channel || 'YouTube')}</small></span></a>
         <button type="button" class="icon-button heart${liked ? ' is-active' : ''}" data-action="favorite-current" aria-pressed="${liked}" aria-label="${esc(heart)}" title="${esc(heart)}">${icon('heart')}</button>
         <button type="button" class="icon-button dislike" data-action="dislike-current" aria-label="${esc(tr('dislike'))}" title="${esc(tr('dislike'))}">${icon('dislike')}</button>`
       : `<span class="art art-now" aria-hidden="true">♫</span><span class="now-text"><b>${esc(tr('nothingPlaying'))}</b><small>${esc(tr('pickTrack'))}</small></span>`;
@@ -1023,6 +1128,11 @@ function renderNowPlaying() {
       box.innerHTML = html;
     }
   }
+  renderCover();
+  const from = $('#player-from');
+  const { type, id: playlistId } = queue.context ?? {};
+  from.href = playingFrom();
+  from.querySelector('b').textContent = type === 'playlist' ? state.playlists.find(({ id: own }) => own === playlistId)?.name ?? tr('playlist') : type ? tr(type) : '';
   const { playing, loading } = state.playback;
   const toggle = $('#play-toggle');
   if (toggle) {
@@ -1087,6 +1197,7 @@ function renderQueue() {
     toggle.classList.toggle('is-active', state.queueOpen);
     toggle.setAttribute('aria-expanded', String(state.queueOpen));
   }
+  syncBackButton();
   if (!pane) return;
   pane.hidden = !state.queueOpen;
   if (!state.queueOpen) return;
@@ -1094,9 +1205,9 @@ function renderQueue() {
   const item = (id, index, isCurrent) => {
     const track = state.tracks[id] || { title: id, channel: '' };
     return `<li class="queue-item${isCurrent ? ' is-current' : ''}${queue.isUnavailable(id) ? ' is-unavailable' : ''}" data-queue-index="${index}" draggable="${isCurrent ? 'false' : 'true'}">
-      <span class="drag-handle" aria-hidden="true">⋮⋮</span>${cover(track.thumbnail, id, 'art-sm')}
+      <span class="drag-handle" aria-hidden="true">${icon('grip')}</span>${cover(track.thumbnail, id, 'art-sm')}
       <button type="button" class="queue-title" data-action="queue-jump"><b>${esc(track.title)}</b><small>${esc(track.channel || '')}</small></button>
-      ${isCurrent ? '' : `<span class="queue-tools"><button type="button" class="icon-button" data-action="queue-up" aria-label="${esc(tr('moveUp'))}">↑</button><button type="button" class="icon-button" data-action="queue-down" aria-label="${esc(tr('moveDown'))}">↓</button><button type="button" class="icon-button" data-action="queue-remove" aria-label="${esc(tr('removeFromQueue'))}">×</button></span>`}
+      ${isCurrent ? '' : `<span class="queue-tools">${signButton('queue-up', tr('moveUp'), icon('up'))}${signButton('queue-down', tr('moveDown'), icon('up'), { className: 'is-down' })}${signButton('queue-remove', tr('removeFromQueue'), icon('close'))}</span>`}
     </li>`;
   };
   const upcoming = snap.items.map((id, index) => ({ id, index })).filter(({ index }) => index > snap.index);
@@ -1135,6 +1246,13 @@ cleanups.push(engine.on('error', ({ trackId }) => {
   else renderNowPlaying();
 }));
 cleanups.push(queue.subscribe(() => renderQueue()));
+// Some phones want a tap on the video itself before they let it sound.
+cleanups.push(engine.on('blocked', ({ blocked }) => {
+  const stage = document.getElementById(engine.hostId);
+  stage.classList.toggle('is-needed', blocked);
+  stage.dataset.hint = tr('tapVideo');
+  stage.setAttribute('aria-hidden', String(!blocked));
+}));
 
 // ---------- DOM events (registered once) ----------
 const domController = new AbortController();
@@ -1203,18 +1321,69 @@ function handleAction(button, event) {
     case 'queue-down': queue.move(queueIndex, queueIndex + 1); break;
     case 'queue-remove': queue.remove(queueIndex); break;
     case 'theme': chooseTheme(button.dataset.theme); break;
+    case 'settings': $('#settings-sheet').showModal(); syncBackButton(); break;
+    case 'player-close': void openPlayer(false); break;
+    case 'track-menu': openTrackMenu(queue.current); break;
+    case 'row-menu': openRowMenu(row); break;
+    case 'playlist-menu': openMenu({ title: state.playlists.find(({ id }) => id === state.route.id)?.name ?? tr('playlist'), lines: linesOf($$('.action-bar .button')) }); break;
     case 'reload': location.reload(); break;
     default: return;
   }
 }
 
+// A tap beside an open sheet closes it and does nothing else.
 document.addEventListener('click', event => {
-  const button = event.target.closest('[data-action]');
-  if (button && !button.disabled) {
-    handleAction(button, event);
+  const sheet = engine.blocked ? '.yt-player' : isTuning() ? '.wave-settings' : null;
+  if (!sheet || event.target.closest(`${sheet}, dialog`)) return;
+  event.preventDefault();
+  event.stopPropagation();
+  uncover();
+}, { signal, capture: true });
+
+document.addEventListener('click', event => {
+  const { target } = event;
+  if (target.matches('dialog.sheet')) {
+    target.close();
     return;
   }
+  const button = target.closest('[data-action]');
+  if (button) {
+    if (!button.disabled) handleAction(button, event);
+    return;
+  }
+  if (!phone.matches || target.closest('button, .seek-box')) return;
+  if (state.playerOpen) {
+    if (target.closest('.now-link, .player-from')) void openPlayer(false);
+  } else if (queue.current && target.closest('.player-bar, .has-track .wave-track')) {
+    event.preventDefault();
+    void openPlayer(true);
+  }
 }, { signal });
+for (const dialog of dialogs) dialog.addEventListener('close', syncBackButton, { signal });
+// Only the parts that follow the layout: another width, another way to open things.
+phone.addEventListener('change', () => {
+  void openPlayer(false);
+  render();
+}, { signal });
+$('#main-scroll').addEventListener('scroll', ({ target }) => $('.topbar').classList.toggle('is-scrolled', target.scrollTop > 90), { signal, passive: true });
+
+// Swipes: up and down open and close the player, left and right change the track.
+bindSwipe($('#player-bar'), {
+  onMove({ dx, dy }) {
+    if (!phone.matches) return;
+    if (state.playerOpen) $('#player-bar').style.transform = dy > Math.abs(dx) ? `translateY(${dy}px)` : '';
+    else $('.now-link')?.style.setProperty('transform', Math.abs(dx) > Math.abs(dy) ? `translateX(${dx / 3}px)` : 'none');
+  },
+  onEnd(way) {
+    if (!phone.matches) return;
+    $('.now-link')?.style.removeProperty('transform');
+    if (queue.current && (way === 'left' || way === 'right')) step(way === 'left' ? 1 : -1);
+    if (queue.current && way === (state.playerOpen ? 'down' : 'up')) void openPlayer(!state.playerOpen);
+    else $('#player-bar').style.transform = '';
+  },
+}, { signal });
+for (const grip of $$('.sheet-grip')) bindSwipe(grip, { onEnd(way) { if (way === 'down') uncover(); } }, { signal });
+bindReorder($('#queue-body'), (from, to) => queue.move(from, Math.max(queue.index + 1, to)), { signal });
 
 document.addEventListener('dblclick', event => {
   const row = event.target.closest('.track-row');
@@ -1226,6 +1395,7 @@ document.addEventListener('submit', event => {
   if (event.target.id === 'search-form') {
     event.preventDefault();
     void runSearch($('#search-input').value);
+    if (!hasMouse.matches) $('#search-input').blur(); // The keyboard goes, the results get its place.
   } else if (event.target.id === 'wave-artist-form') {
     event.preventDefault();
     const input = event.target.querySelector('input');
@@ -1347,7 +1517,13 @@ window.addEventListener('hashchange', onRouteChange, { signal });
 window.addEventListener('focus', () => { void refreshPlaylists({ includeCurrent: true }); }, { signal });
 window.addEventListener('luna:lang', () => render(), { signal });
 
-const backButtonHandler = () => history.back();
+const backButtonHandler = () => {
+  if (uncover()) return;
+  const { hash } = location;
+  history.back();
+  // Someone who came straight to this page has nothing to go back to.
+  setTimeout(() => { if (location.hash === hash) navigate('#/home'); }, 120);
+};
 try { telegram?.BackButton?.onClick?.(backButtonHandler); } catch { /* Optional API. */ }
 cleanups.push(() => { try { telegram?.BackButton?.offClick?.(backButtonHandler); } catch { /* Optional API. */ } });
 

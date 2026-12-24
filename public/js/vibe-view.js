@@ -23,6 +23,8 @@ export function cleanVibeSettings(saved) {
 export function renderVibe({ tr }) {
   const groups = Object.entries(VIBE_OPTIONS).map(([group, options]) => `<fieldset class="wave-group"><legend>${esc(tr(`vibe_${group}`))}</legend>${options.map(option =>
     `<button type="button" class="chip" data-action="vibe-option" data-group="${group}" data-option="${option}" aria-pressed="false">${esc(tr(`vibe_${group}_${option}`))}</button>`).join('')}</fieldset>`).join('');
+  // On a phone both panels open as sheets, with this on top.
+  const head = (title, action) => `<div class="panel-head only-phone"><h2>${esc(title)}</h2><button type="button" class="icon-button" data-action="${action}" aria-label="${esc(tr('close'))}">${icon('close')}</button></div>`;
   return `<section class="wave" id="wave">
     <div class="wave-art" aria-hidden="true"><i></i><i></i><i></i></div>
     <div class="wave-body">
@@ -37,10 +39,11 @@ export function renderVibe({ tr }) {
       <div class="wave-tools">
         <button type="button" class="wave-tool" id="wave-artists-open" data-action="vibe-artists" aria-controls="wave-artists">${icon('artists')}<span>${esc(tr('vibeArtists'))}</span></button>
         <button type="button" class="wave-tool" id="wave-tune" data-action="vibe-tune" aria-controls="wave-settings">${icon('tune')}<span></span></button>
-        <button type="button" class="wave-tool" id="wave-reset" data-action="vibe-reset">${esc(tr('vibeReset'))}</button>
+        <button type="button" class="wave-tool" id="wave-reset" data-action="vibe-reset" aria-label="${esc(tr('vibeReset'))}">${icon('close')}<span>${esc(tr('vibeReset'))}</span></button>
       </div>
-      <div class="wave-settings" id="wave-settings">${groups}</div>
+      <div class="wave-settings" id="wave-settings">${head(tr('vibeSettings'), 'vibe-tune')}${groups}</div>
       <div class="wave-settings wave-artists" id="wave-artists" hidden>
+        ${head(tr('vibeArtists'), 'vibe-artists')}
         <div class="wave-artists-head"><h2>${esc(tr('vibeArtistsTitle'))}</h2><p>${esc(tr('vibeArtistsCopy'))}</p></div>
         <div id="wave-artist-list"></div>
         <form class="search-form" id="wave-artist-form"><input id="wave-artist-input" maxlength="60" autocomplete="off" placeholder="${esc(tr('vibeArtistsOther'))}" aria-label="${esc(tr('vibeArtistsOther'))}"><button type="submit" class="button">${esc(tr('vibeArtistsAdd'))}</button></form>

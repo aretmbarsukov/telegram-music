@@ -5,7 +5,7 @@ import { test } from 'node:test';
 const read = path => readFile(path, 'utf8');
 const miniAppScripts = [
   'public/js/main.js', 'public/js/player-queue.js', 'public/js/media-keys.js',
-  'public/js/keyboard.js', 'public/js/telegram-bridge.js', 'public/js/theme-boot.js', 'public/js/format.js', 'public/js/api.js', 'public/js/vibe-view.js', 'public/js/vibe-light.js', 'public/js/track-colours.js', 'public/js/turns.js', 'public/js/play-line.js',
+  'public/js/keyboard.js', 'public/js/gestures.js', 'public/js/telegram-bridge.js', 'public/js/theme-boot.js', 'public/js/format.js', 'public/js/api.js', 'public/js/vibe-view.js', 'public/js/vibe-light.js', 'public/js/track-colours.js', 'public/js/turns.js', 'public/js/play-line.js',
 ];
 
 test('Mini App has the desktop layout: sidebar, main view, queue pane and sticky player bar', async () => {
@@ -21,6 +21,30 @@ test('Mini App has the desktop layout: sidebar, main view, queue pane and sticky
   assert.match(html, /<input id="volume"[^>]*type="range"/);
   assert.doesNotMatch(html, /<iframe|<audio/i, 'audio elements and the fallback player are created by script');
   assert.match(html, /src="\/js\/main\.js\?v=34"/);
+});
+
+test('a phone gets a menu within reach of the thumb, a player over the whole screen and sheets from below', async () => {
+  const [html, main, view, css, tokens] = await Promise.all(['public/index.html', 'public/js/main.js', 'public/js/vibe-view.js', 'public/css/app.css', 'public/css/tokens.css'].map(read));
+  assert.match(html, /<meta name="viewport" content="[^"]*viewport-fit=cover/, 'the page may use the edges and keeps clear of them itself');
+  const menu = html.match(/<nav[^>]*id="tabbar"[\s\S]*?<\/nav>/)?.[0] ?? '';
+  assert.deepEqual([...menu.matchAll(/data-nav="(\w+)"/g)].map(([, name]) => name), ['home', 'vibe', 'search', 'library']);
+  for (const id of ['menu-sheet', 'settings-sheet', 'player-cover', 'player-from']) assert.ok(html.includes(`id="${id}"`), `missing #${id}`);
+  // Language and look have no room in the bar at the top, the buttons of a row none beside its title.
+  const settings = html.match(/<dialog[^>]*id="settings-sheet"[\s\S]*?<\/dialog>/)?.[0] ?? '';
+  for (const value of ['ru', 'uk', 'fr']) assert.match(settings, new RegExp(`data-set-lang="${value}"`));
+  for (const value of ['light', 'dark', 'system']) assert.match(settings, new RegExp(`data-theme="${value}"`));
+  assert.match(main, /data-action="track-menu"|'track-menu'/);
+  assert.match(main, /bindSwipe\(/);
+  assert.match(main, /bindReorder\(/);
+  assert.match(main, /BackButton/);
+  assert.match(view, /panel-head only-phone/);
+  // Nothing may depend on a pointer that hovers, and no field may make an iPhone zoom in.
+  assert.match(css, /@media \(hover: none\), \(max-width: 760px\)/);
+  assert.match(css, /\.field, \.search-form input \{ font-size: 16px; \}/);
+  assert.match(css, /@media \(max-width: 760px\), \(max-height: 500px\) and \(hover: none\)/);
+  assert.match(css, /@media \(max-height: 500px\) and \(min-width: 560px\) and \(hover: none\)/, 'a phone held sideways');
+  assert.match(tokens, /--safe-top:.*--tg-content-safe-area-inset-top/);
+  assert.match(tokens, /--safe-bottom:.*safe-area-inset-bottom/);
 });
 
 test('every element main.js looks up by id exists in the served HTML', async () => {
