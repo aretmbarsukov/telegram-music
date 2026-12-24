@@ -9,7 +9,7 @@
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { delimiter, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const VERSION = '1.0.0';
@@ -35,12 +35,14 @@ mkdirSync(dirname(output), { recursive: true });
 const work = mkdtempSync(join(tmpdir(), 'luna-tv-'));
 try {
   const at = name => join(work, name);
-  for (const name of ['gen', 'classes', 'dex', 'res/values']) mkdirSync(at(name), { recursive: true });
+  for (const name of ['gen', 'classes', 'stubs', 'dex', 'res/values']) mkdirSync(at(name), { recursive: true });
   writeFileSync(at('res/values/origin.xml'), `<?xml version="1.0" encoding="utf-8"?>\n<resources><string name="origin" translatable="false">${origin}</string><bool name="cleartext">${origin.startsWith('http:')}</bool></resources>\n`);
   run(tool('aapt'), 'package', '-f', '-m', '--auto-add-overlay', '-J', at('gen'), '-F', at('raw.apk'), '-M', join(here, 'AndroidManifest.xml'),
     '-S', join(here, 'res'), '-S', at('res'), '-I', platform, '--min-sdk-version', MIN_SDK, '--target-sdk-version', TARGET_SDK,
     '--version-code', VERSION_CODE, '--version-name', VERSION);
-  run('javac', '-nowarn', '-Xlint:-options', '--release', '8', '-encoding', 'UTF-8', '-cp', platform, '-d', at('classes'),
+  const javac = (...args) => run('javac', '-nowarn', '-Xlint:-options', '--release', '8', '-encoding', 'UTF-8', ...args);
+  javac('-d', at('stubs'), join(here, 'stubs/android/webkit/RenderProcessGoneDetail.java'));
+  javac('-cp', [platform, at('stubs')].join(delimiter), '-d', at('classes'),
     join(here, 'src/MainActivity.java'), at('gen/ai/tgcloud/luna/tv/R.java'));
   if (tools && existsSync(join(sdk, 'build-tools', tools, 'd8'))) {
     const classes = readdirSync(at('classes'), { recursive: true }).filter(name => name.endsWith('.class')).map(name => join(at('classes'), name));

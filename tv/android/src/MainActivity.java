@@ -5,6 +5,7 @@ import android.content.Context;
 import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.os.Bundle;
+import android.os.SystemClock;
 import android.view.Gravity;
 import android.view.KeyEvent;
 import android.view.View;
@@ -13,6 +14,7 @@ import android.view.WindowManager;
 import android.view.inputmethod.InputMethodManager;
 import android.webkit.CookieManager;
 import android.webkit.JavascriptInterface;
+import android.webkit.RenderProcessGoneDetail;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceError;
 import android.webkit.WebResourceRequest;
@@ -36,6 +38,9 @@ public class MainActivity extends Activity {
     /** What the page is built for (tv/build.mjs). */
     private static final int OLDEST_CHROME = 68;
 
+    /** A page that falls over again within this time waits for OK. */
+    private static final long CRASH_PAUSE_MS = 60_000;
+
     private FrameLayout root;
     private WebView web;
     private View message;
@@ -44,6 +49,7 @@ public class MainActivity extends Activity {
     private Button retry;
     private boolean ready;
     private boolean failed;
+    private long lastCrash = -CRASH_PAUSE_MS;
 
     @Override
     protected void onCreate(Bundle state) {
@@ -82,7 +88,7 @@ public class MainActivity extends Activity {
         });
         // Frames inside the page (YouTube) can call this too, so it may hold nothing that matters.
         web.addJavascriptInterface(new Bridge(), "lunaAndroid");
-        root.addView(web, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        root.addView(web, 0, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         web.requestFocus();
     }
 
@@ -224,6 +230,20 @@ public class MainActivity extends Activity {
             failed = true;
             ready = false;
             say(R.string.offline_title, R.string.offline_text, true);
+        }
+
+        // Called since Android 8. Without it a television short of memory would close the app.
+        public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) {
+            root.removeView(view);
+            view.destroy();
+            createWeb();
+            getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+            long now = SystemClock.elapsedRealtime();
+            boolean again = now - lastCrash < CRASH_PAUSE_MS;
+            lastCrash = now;
+            if (again) fail();
+            else load();
+            return true;
         }
 
         @Override
