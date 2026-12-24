@@ -10,7 +10,7 @@ export const VIBE_OPTIONS = {
   activity: ['wake', 'road', 'work', 'workout', 'sleep'],
   character: ['favorite', 'unfamiliar', 'popular'],
   mood: ['energetic', 'happy', 'calm', 'sad'],
-  language: ['uk', 'ru', 'foreign', 'instrumental'],
+  language: ['uk', 'ru', 'es', 'foreign', 'instrumental'],
 };
 
 /** Both signs of a play button, the same as in index.html; the class is-on shows the pause. */

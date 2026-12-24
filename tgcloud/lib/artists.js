@@ -61,7 +61,55 @@ const OFFERED = {
     ['Travis Scott', 'UCtxdfwb9wfkoGocVUAJ-Bmg'],
     ['Taylor Swift', 'UCqECaJ8Gagnn7YCbPEzWH6g'],
   ],
+  es: [
+    ['Bad Bunny', 'UCmBA_wu8xGg1OfOkfW13Q0Q'],
+    ['KAROL G', 'UCZuPJZ2kGFdlbQu1qotZaHw'],
+    ['Quevedo', 'UCYEmGiiM21tGuCEtDJTfP1w'],
+    ['Feid', 'UCoMlNw7o21I7LqL4OsjSYAg'],
+    ['Rauw Alejandro', 'UC_Av98lDjf5KvFib5elhpYg'],
+    ['ROSALÍA', 'UCQt9awGIFZeldFsATZNeJag'],
+    ['Aitana', 'UCtakZatUqY-XaihWfMnz07w'],
+    ['Shakira', 'UCYLNGLIzMhRTi6ZOLjAPSmw'],
+    ['Anuel AA', 'UCRI7hheejBbWS6etTNwMT0g'],
+    ['Myke Towers', 'UCLk8IJ1TwI7Xl7UUfAD8xPQ'],
+    ['Ozuna', 'UCjIA3wwhi0QjSOXAZwOXbPA'],
+    ['J Balvin', 'UCt-k6JwNWHMXDBGm9IYHdsg'],
+    ['Romeo Santos', 'UCyxbZF7_PK4nLiexj0kkCNg'],
+    ['Peso Pluma', 'UCzrM_068Odho89mTRrrxqbA'],
+    ['Bizarrap', 'UCmS75G-98QihSusY7NfCZtw'],
+    ['Morat', 'UCvQwfdlOR55OO82gFWJCnWQ'],
+    ['Lola Indigo', 'UCX-dnA-fM_Udj_XyUY1XNnA'],
+    ['Ana Mena', 'UCL2Z6dm0rDoV_er7y30TuRw'],
+    ['Omar Montes', 'UC-1BnbAPgInTpJiEi3z2d4A'],
+    ['JC Reyes', 'UCca7FqUEssNMZueJT8Jn4KA'],
+    ['Dellafuente', 'UCwNXmdL8oVfJgXXHE6gk7_Q'],
+    ['Maluma', 'UCFkoPRmuxqr37jvGmmpzhzQ'],
+    ['Sebastián Yatra', 'UCssFxr-IdIa-wpG3jUXYrmw'],
+    ['Manuel Turizo', 'UC5Jn-9jqrVvKm9Hx0WW8Pgw'],
+    ['Beéle', 'UCYAQgXVSRzUeNo34-RJOWUw'],
+    ['Kapo', 'UCMuUGNq6D6FJXVss3yayfpQ'],
+    ['Blessd', 'UCb164jMdHd94O34bASFbI3Q'],
+    ['Ryan Castro', 'UCU4Zw6BTodIqGYUpvlaLD5A'],
+    ['Eladio Carrion', 'UC0_95MpNlRz9x7JmsXBClZA'],
+    ['Mora', 'UCv0Gdfwyin6w3vbpZnEpmrQ'],
+    ['Omar Courtz', 'UCNE09tmvAQYCixy5cY_zo9A'],
+    ['De La Rose', 'UCjT-0Qw3dMkqh5a1-9FC3fg'],
+    ['Young Miko', 'UCcsuP-RU90LNZBluSJNJXiQ'],
+    ['Emilia', 'UC4osEqmcQL5d1UYJVft-klA'],
+    ['TINI', 'UCJusEPcWIH9EyYSCqGP-1ew'],
+    ['Maria Becerra', 'UCEcb76oxfjpX5eGysQCHvcA'],
+    ['Nicki Nicole', 'UCEMoAW9Qk0HrZqLxV5BFhDw'],
+    ['Duki', 'UCJUYcEdvnYFGajHBW0Nao3w'],
+    ['Trueno', 'UCR8xLrhLmZoMirYnjj4zEWg'],
+    ['Fuerza Regida', 'UCFLI6KAjrKRtydD7KqiYvAw'],
+    ['Natanael Cano', 'UCW2_ESwKrYgSjqQjrR09n0g'],
+    ['Junior H', 'UCRRmSKkhOKEO6vIBaxG-ejA'],
+    ['Tito Double P', 'UCj1EfO3tUyVxOPnWlyKCBBQ'],
+    ['Grupo Frontera', 'UCKsN6xyJ2w8g7p4p9apXkYQ'],
+  ],
 };
+/** So many of a language are offered; of the others only the songs are looked up. */
+const SHOWN = 16;
 
 const known = new Map(Object.entries(OFFERED).flatMap(([language, artists]) =>
   artists.map(([name, channelId = null]) => [nameKey(name), { language, channelId }])));
@@ -76,7 +124,7 @@ export const channelsIn = language => (OFFERED[language] ?? OFFERED.en).flatMap(
 /** The offer, the listener's own language first. */
 export function offeredArtists(language) {
   const first = OFFERED[language] ? language : 'en';
-  return [first, ...Object.keys(OFFERED).filter(key => key !== first)].map(key => ({ language: key, names: OFFERED[key].map(([name]) => name) }));
+  return [first, ...Object.keys(OFFERED).filter(key => key !== first)].map(key => ({ language: key, names: OFFERED[key].slice(0, SHOWN).map(([name]) => name) }));
 }
 
 export const MAX_ARTISTS = 12;

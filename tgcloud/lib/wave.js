@@ -1,7 +1,9 @@
 import { describeTrack } from './listening.js';
 import { FITS, MOOD_OF } from './moods.js';
 import { isFamiliar, KNOWN, RARE_VIEWS, searchLanguage, trackWeight } from './recommendations.js';
-import { artistKeys, isHolidaySong, isSong, nameParts, scriptOf, seasonOf, songKey, songKeysOf, versionOf } from './songs.js';
+import { artistKeys, isHolidaySong, isReissue, isSong, nameParts, scriptOf, seasonOf, songKey, songKeysOf, versionOf } from './songs.js';
+import { isSpanish } from './spanish.js';
+import { DAY } from './util.js';
 
 /**
  * My Vibe, the endless stream: which seeds to look at and which tracks play
@@ -14,7 +16,7 @@ export const SETTINGS = {
   activity: ['wake', 'road', 'work', 'workout', 'sleep'],
   character: ['favorite', 'unfamiliar', 'popular'],
   mood: ['energetic', 'happy', 'calm', 'sad'],
-  language: ['uk', 'ru', 'foreign', 'instrumental'],
+  language: ['uk', 'ru', 'es', 'foreign', 'instrumental'],
 };
 
 export function cleanSettings(input) {
@@ -27,6 +29,7 @@ const popularity = views => Math.min(1, Math.max(0, (Math.log10(Math.max(1, view
 const fromCandidate = candidate => ({
   videoId: candidate.youtubeVideoId, title: candidate.title, channel: candidate.artist, channelId: candidate.channelId,
   thumbnail: candidate.thumbnailUrl, duration: candidate.duration, views: candidate.views, genres: candidate.genres,
+  language: candidate.language, published: candidate.published,
 });
 
 // ---------- seeds ----------
@@ -44,14 +47,19 @@ const WORDS = {
     wake: 'утренние', road: 'в дорогу', work: 'для работы', workout: 'для тренировки', sleep: 'для сна',
     energetic: 'энергичные', happy: 'весёлые', calm: 'спокойные', sad: 'грустные',
   },
+  es: {
+    wake: 'para despertar', road: 'para viajar', work: 'para trabajar', workout: 'para entrenar', sleep: 'para dormir',
+    energetic: 'energéticas', happy: 'alegres', calm: 'tranquilas', sad: 'tristes',
+  },
 };
 const NOUNS = {
   en: { any: 'songs', Hip_hop_music: 'rap songs', Rock_music: 'rock songs', Electronic_music: 'electronic music' },
   uk: { any: 'українські пісні', Hip_hop_music: 'український реп', Rock_music: 'український рок', Electronic_music: 'український електропоп' },
   ru: { any: 'русские песни', Hip_hop_music: 'русский рэп', Rock_music: 'русский рок', Electronic_music: 'русский электропоп' },
+  es: { any: 'canciones', Hip_hop_music: 'rap', Rock_music: 'rock', Electronic_music: 'electrónica' },
 };
-/** "спокойные" (песни) -> "спокойный" (рэп), "спокійні" -> "спокійний"; other words stay. */
-const singular = word => word?.replace(/е$/u, 'й').replace(/і$/u, 'ий');
+/** "спокойные" (песни) -> "спокойный" (рэп), "спокійні" -> "спокійний", "tristes" -> "triste"; other words stay. */
+const singular = word => word?.replace(/е$/u, 'й').replace(/і$/u, 'ий').replace(/as$/, 'o').replace(/es$/, 'e');
 
 /** The genre at least 40 % of the loved tracks share, or 'any'. */
 const mainGenre = genres => Object.keys(genres ?? {}).find(genre => genres[genre] >= 0.4 && NOUNS.en[genre]) ?? 'any';
@@ -72,14 +80,16 @@ export function topicTiers({ activity, mood, language }, profile, genres) {
     const query = parts.filter(Boolean).join(' ');
     return { sourceKey: `mood:${short ? 'short:' : ''}${query}`, kind: 'topic', query, short, language: spoken, weight };
   };
+  // In Spanish every word follows the noun.
+  const phrase = (before, name, after) => (spoken === 'es' ? [noun(name), before, after, 'en español'] : [before, noun(name), after]);
   const pair = (before, after, weight) => [
-    seed([words[before], noun('any'), words[after]], weight),
-    ...(genre === 'any' ? [] : [seed([singular(words[before]), noun(genre), singular(words[after])], 0.9 * weight)]),
+    seed(phrase(words[before], 'any', words[after]), weight),
+    ...(genre === 'any' ? [] : [seed(phrase(singular(words[before]), genre, singular(words[after])), 0.9 * weight)]),
   ];
   const tiers = mood && activity ? [pair(mood, null, 1), pair(null, activity, 0.8)]
     : activity ? [pair(null, activity, 1), pair(MOOD_OF[activity], null, 0.7)]
       : [pair(mood, null, 1)];
-  tiers.push([seed([words[mood ?? MOOD_OF[activity]], noun('any')], 0.6, false)]);
+  tiers.push([seed(phrase(words[mood ?? MOOD_OF[activity]], 'any'), 0.6, false)]);
   return tiers;
 }
 
@@ -93,6 +103,9 @@ function hash(text) {
   for (let index = 0; index < text.length; index++) value = Math.imul(value ^ text.charCodeAt(index), 16777619);
   return (value >>> 0) / 2 ** 32;
 }
+
+/** `count` of the values, others for every `moment`. */
+export const someOf = (values, count, moment) => values.map(value => [hash(`${moment}:${value}`), value]).sort(([a], [b]) => a - b).slice(0, count).map(([, value]) => value);
 
 /** A weighted choice of loved tracks to start from: stable within a day, new every day. */
 export function dailyAnchors(tasteTracks, day, count = 4) {
@@ -196,14 +209,15 @@ export function tasteMap({ anchors, lists, found, owned, heard = new Set(), prof
 const INSTRUMENTAL = /\b(?:instrumental|no vocals?|piano cover|guitar cover)\b|інструментал|инструментал|без слів|без слов/iu;
 
 /**
- * Whether a track fits the language, judged by the letters of its title.
- * `origin` settles unclear titles: 'topic' for a result of the search in that
- * language, 'similar' for a track similar to such a result.
+ * Whether a track fits the language, judged by the letters of its title; for
+ * Spanish see lib/spanish.js. `origin` settles unclear titles: 'topic' for a
+ * source of songs in that language, 'similar' for a track similar to such a one.
  */
 export function fitsLanguage(track, language, origin = null) {
   if (!language) return true;
   const text = `${track.title ?? ''} ${track.channel ?? ''}`;
   if (language === 'instrumental') return Boolean(origin) || INSTRUMENTAL.test(text);
+  if (language === 'es') return isSpanish(track, origin === 'topic');
   const cyrillic = /\p{Script=Cyrillic}/u.test(text);
   const ukrainian = /[іїєґ]/iu.test(text);
   const russian = /[ыэъё]/iu.test(text);
@@ -236,7 +250,20 @@ const USUAL_LANGUAGE = 0.35;
 /** A song known to have the wished mood goes before what only the search for it found. */
 const MOOD_WEIGHT = 1.5;
 
-const originOf = seed => (seed.kind === 'topic' ? 'topic' : seed.topic ? 'similar' : null);
+/** What many people play now goes first where the charts lead the stream, and what is new. Half of the newness is gone after so many days. */
+const HIT_WEIGHT = 2;
+const NEW_WEIGHT = 0.8;
+const NEW_DAYS = 90;
+/** The age of a song nobody knows the date of. */
+const LONG_AGO = 730;
+
+function hitValue(track, now) {
+  const age = track.published && !isReissue(track.title) ? Math.max(3, (now - track.published) / DAY) : LONG_AGO;
+  return HIT_WEIGHT * popularity(30 * track.views / age) + NEW_WEIGHT * 2 ** (-age / NEW_DAYS);
+}
+
+/** A seed with a language, like a chart, is a source of songs in it. */
+const originOf = seed => (seed.kind === 'topic' || seed.language ? 'topic' : seed.topic ? 'similar' : null);
 const cap = (value, max) => Math.min(max, Math.max(-max, value));
 
 /** Seeds whose tracks were skipped in this session fade, seeds of liked ones grow. */
@@ -267,7 +294,7 @@ function reasonFor(entry, profile, now, strict) {
   if (names.length) return `Бо ти слухаєш ${names.slice(0, 2).join(' & ')}`;
   const label = entry.seed?.kind === 'similar' ? entry.seed.label : entry.label;
   if (label) return `Схоже на «${label.slice(0, 80)}»`;
-  return entry.seed?.kind === 'trending' ? 'Популярне зараз' : 'Нове для тебе';
+  return entry.seed?.kind === 'trending' ? 'Популярне зараз' : entry.seed?.kind === 'latest' ? 'Новинка' : 'Нове для тебе';
 }
 
 /** From 10 December to the old New Year on 14 January. */
@@ -405,6 +432,7 @@ export function buildPool({ candidates, seeds, tasteTracks, map = [], genres = n
         // Among the loved tracks, those not heard for a while go first.
         ? 0.2 * cap(trackWeight(entry.taste), 4) + 0.4 * Math.min(1, (lastPlayed.get(key) ?? 300) / 300)
         : 0.5 * genreFit(track.genres, genres)
+          + (settings.language === 'es' && !strict ? hitValue(track, now) : 0)
           + (version ? 0.7 * fit(profile.versions[version] ?? 0) : 0)
           + (settings.character === 'popular' ? 3 : 0) * popularity(track.views)
           + (known ? 0 : strangerFit(track, profile, settings)));

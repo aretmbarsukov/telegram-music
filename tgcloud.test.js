@@ -396,7 +396,7 @@ test('a song in most lists of all listeners is held back in the stream too', asy
 test('a new listener names artists and My Vibe plays them and what is like them', async () => {
   assert.deepEqual((await call('getMyVibe')).coldStart, true);
   const { groups, chosen, max } = await call('getVibeArtists');
-  assert.ok(groups.length === 3 && groups.every(group => group.names.length > 10) && !chosen.length);
+  assert.ok(groups.length === 4 && groups.every(group => group.names.length > 10 && group.names.length <= 16) && !chosen.length);
   assert.deepEqual(await call('setVibeArtists', { artists: ['Neon Harbor', ' neon harbor ', 'Echo Garden'] }), { chosen: ['Neon Harbor', 'Echo Garden'] });
   await assert.rejects(call('setVibeArtists', { artists: [''] }), /Некоректне/);
   assert.deepEqual((await call('getVibeArtists')).chosen, ['Neon Harbor', 'Echo Garden']);
@@ -514,6 +514,10 @@ test('titles tell the artists, the song and the language', async () => {
   assert.deepEqual(artistKeys({ title: 'Кино - Пачка сигарет', channel: 'Various Artists - Topic' }), ['kino']);
   assert.deepEqual(artistKeys({ title: 'Матранг, Элвин Грей- Пошёл налево' }), artistKeys({ title: 'Матранг, Элвин Грей - Пошёл налево' }), 'a dash without its space');
   assert.deepEqual(artistKeys({ title: 'Hip-hop session', channel: 'Jam FM' }), ['jam fm']);
+  assert.equal(songKey({ title: 'ROSALÍA - DESPECHÁ (Video Oficial)' }), songKey({ title: 'Rosalia - Despecha Letra' }), 'with and without the accents');
+  assert.deepEqual(artistKeys({ title: 'Bad Bunny (ft. Chencho Corleone) - Me Porto Bonito (Official Video) | Un Verano Sin Ti' }), ['bad bunny', 'chencho corleone']);
+  assert.deepEqual(['Mix Reggaeton 2026', 'Enganchado de cumbia', 'Grandes éxitos', 'Cumbia mix'].map(isSong), [false, false, false, false]);
+  assert.equal(versionOf('Artista - Canción (En Vivo)'), 'live');
   assert.deepEqual(['Осень (Remix)', 'Song (slowed + reverb)', 'Alive'].map(versionOf), ['remix', 'edit', null]);
   assert.deepEqual(['Song (Karaoke)', '3 часа музыки', 'Echo Sax End [Looped]', 'Playlist', 'Самые популярные русские песни 2016 года', 'Андеграунд бит, Минус для рэпа', '[FREE] Лирический рэп минус'].map(isSong), [false, false, false, false, false, false, false]);
   assert.ok(isSong('плейлист твоего старшего брата') && isSong('Часы'));
@@ -837,6 +841,20 @@ test('the mood of a well-known song is known for every upload of it', async () =
   assert.ok(drives(' (slowed + reverb)') < -0.4 && drives(' (ｓｌｏｗｅｄ)') < -0.4 && Math.abs(drives('')) < 0.1 && drives(' (sped up)') > 0.4);
 });
 
+test('the moods of well-known Spanish songs are known, too', async () => {
+  const { moodReader } = await import('./tgcloud/lib/moods.js');
+  const moodOf = moodReader([], new Map());
+  const uploads = [
+    ['Bad Bunny (ft. Chencho Corleone) - Me Porto Bonito (Official Video) | Un Verano Sin Ti', 'Bad Bunny', 0, 1],
+    ['DtMF', 'Bad Bunny - Topic', 0, -1],
+    ['QUEVEDO || BZRP Music Sessions #52', 'Bizarrap', 1, 1],
+    ['Mau y Ricky, Wisin & Yandel - Rakata', 'x', 1, 1],
+    ['Rosalia - Despecha (Letra)', 'x', 1, 1],
+    ['Aitana - Vas a Quedarte', 'AitanaVEVO', -1, -1],
+  ];
+  for (const [title, channel, drive, joy] of uploads) assert.deepEqual(moodOf({ title, channel }), { drive, joy }, title);
+});
+
 test('every line of the known moods can be read, and no song has two moods', async () => {
   const { SONGS } = await import('./tgcloud/lib/song-moods.js');
   const { nameKey, songName, splitNames } = await import('./tgcloud/lib/songs.js');
@@ -950,6 +968,94 @@ test('a mood needs no search once the taste map has enough songs with it', async
   const page = await call('getMyVibe', { limit: 8, settings: { mood: 'sad' } });
   assert.ok(page.tracks.every(track => ids.includes(track.videoId)), page.tracks.map(track => track.title).join('; '));
   assert.ok(!youtube.calls.includes('search'), youtube.calls.join());
+});
+
+test('a Spanish song is known by its singer, its words or what YouTube says', async () => {
+  const { fitsLanguage } = await import('./tgcloud/lib/wave.js');
+  const verdict = track => [null, 'topic'].map(origin => fitsLanguage(track, 'es', origin));
+  for (const track of [
+    { title: 'Bad Bunny - DtMF' }, { title: 'WELTiTA', channel: 'Bad Bunny - Topic', language: 'en' }, { title: 'Drake, Bad Bunny - MIA' }, { title: 'Maria Becerra - TU BOTÍN' },
+    { title: 'Zeta - Contigo siempre' }, { title: 'Zeta - La Vida' }, { title: 'Zeta - Pequeño' }, { title: 'Zeta - Party', language: 'es-419' }, { title: 'PREGÚNTALE', channel: 'Zeta - Topic', language: 'en' },
+  ]) assert.deepEqual(verdict(track), [true, true], track.title);
+  // Nothing speaks for it but the place where it was found.
+  for (const track of [{ title: 'Zeta - Party' }, { title: 'GENOCIDA', channel: 'Zeta - Topic', language: 'en' }]) assert.deepEqual(verdict(track), [false, true], track.title);
+  for (const track of [
+    { title: 'Travis Scott - FE!N', language: 'en' }, { title: 'Shakira - Hips Don\'t Lie', language: 'en' }, { title: 'Coldplay - Viva La Vida', language: 'en' }, { title: 'Alguém - Você partiu meu coração' },
+    { title: 'Zeta - Luna', language: 'pt-BR' }, { title: 'Nessuno - Zitti e buoni', language: 'it' }, { title: 'MACAN - Останься образом' }, { title: 'Nobody - This Is What You Came For' },
+  ]) assert.deepEqual(verdict(track), [false, false], track.title);
+});
+
+/** Made-up Spanish songs: `count` artists with a song each in the chart of a country, the first one on top. */
+const addChart = (country, count, { ageDays = 10, views = 8e6 } = {}) => {
+  youtube.charts[country] = Array.from({ length: count }, (_, index) =>
+    youtube.addSong(`${country}chart${String(index).padStart(4, '0')}`, `Cantante ${country}${index} - Canción nueva`, `Cantante ${country}${index}`, views, { language: 'es', ageDays }));
+  return youtube.charts[country];
+};
+const COUNTRIES = ['ES', 'MX', 'AR', 'CO'];
+
+test('My Vibe in Spanish starts with the new hits of four countries', async () => {
+  for (const country of COUNTRIES) addChart(country, 8);
+  const everywhere = youtube.addSong('everywhere1', 'Estrella - Suena en todas partes', 'Estrella', 8e6, { language: 'es', ageDays: 10 });
+  const english = youtube.addSong('english0001', 'Travis Scott - FE!N', 'Travis Scott', 9e8, { language: 'en', ageDays: 10 });
+  const copy = youtube.addSong('copy0000001', 'Imitadora - Romeo Santos (Letra/Lyrics)', 'HyperTunes', 9e6, { language: 'es', ageDays: 5 });
+  const own = youtube.addSong('lyrics00001', 'Estrella Dos - Otra (Letra Oficial)', 'Estrella Dos', 8e6, { language: 'es', ageDays: 10 });
+  for (const country of COUNTRIES) youtube.charts[country].splice(3, 0, everywhere, english, copy);
+  youtube.charts.ES.splice(1, 0, own);
+  await love('song0000000');
+  youtube.calls.length = 0;
+  const page = await call('getMyVibe', { limit: 20, settings: { language: 'es' } });
+  const found = ids(page);
+  assert.equal(found[0], everywhere, 'what is in every chart comes first');
+  assert.ok(found.length === 20 && found.every(id => COUNTRIES.some(country => youtube.charts[country].includes(id))), found.join());
+  assert.ok(!found.includes(english) && !found.includes(copy) && found.includes(own), found.join());
+  assert.ok(COUNTRIES.every(country => found.filter(id => id.startsWith(country)).length >= 2), 'every country has its part');
+  assert.equal(page.tracks[0].reason, 'Популярне зараз');
+  assert.ok(!youtube.calls.includes('search') && youtube.calls.length <= 6, youtube.calls.join());
+  const until = (await db.select().from(schema.recommendationSeeds).all()).filter(row => row.sourceKey.startsWith('trending:')).map(row => row.expiresAt - Date.now());
+  assert.ok(until.length === 4 && until.every(left => left <= 86_400_000), 'tomorrow there are new ones');
+});
+
+test('after the charts My Vibe in Spanish goes on with the latest songs of the same artists, then with their old hits', async () => {
+  const [hit] = addChart('ES', 1);
+  const add = (id, title, ageDays, views) => youtube.addSong(id, `Cantante ES0 - ${title}`, 'Cantante ES0', views, { language: 'es', ageDays });
+  const [old, fresh] = [add('oldhit00000', 'Vieja', 3000, 4e8), add('freshsong00', 'Fresca', 20, 2e6)];
+  for (const country of COUNTRIES.slice(1)) youtube.charts[country] = [hit];
+  await kv.set(`youtube-quota:${new Date().toISOString().slice(0, 10)}`, 6_000); // No searches, which would find others.
+  const session = [];
+  const next = async () => {
+    cache.clear();
+    return ids(await call('getMyVibe', { limit: 1, settings: { language: 'es' }, session }))[0];
+  };
+  for (let round = 0; round < 5; round++) await next(); // A request may only ask YouTube for a few things.
+  while (session.length < 3) session.push(await next());
+  assert.deepEqual(session, [hit, fresh, old]);
+});
+
+test('My Vibe in Spanish learns which of the charts the listener skips', async t => {
+  steady(t);
+  for (const country of COUNTRIES) addChart(country, 10);
+  const mexican = async react => {
+    await db.delete(schema.playbackHistory).run();
+    return (await listen(16, { settings: { language: 'es' }, react })).filter(track => track.videoId.startsWith('MX')).length;
+  };
+  const [heard, skipped] = [await mexican(() => 'finish'), await mexican(track => (track.videoId.startsWith('MX') ? 'skip' : 'finish'))];
+  assert.ok(heard >= 3 && skipped <= 2, `${heard} for someone who hears them, ${skipped} for someone who skips them`);
+});
+
+test('a mood in Spanish asks in Spanish, and a Telegram in Spanish has the charts from the start', async () => {
+  const { topicTiers } = await import('./tgcloud/lib/wave.js');
+  const { buildPreferenceProfile, searchLanguage } = await import('./tgcloud/lib/recommendations.js');
+  const { offeredArtists } = await import('./tgcloud/lib/artists.js');
+  const queries = settings => topicTiers({ ...settings, language: 'es' }, { languages: { ru: 1 } }, { Hip_hop_music: 0.8 })[0].map(seed => seed.query);
+  assert.deepEqual(queries({ mood: 'sad' }), ['canciones tristes en español', 'rap triste en español']);
+  assert.deepEqual(queries({ activity: 'workout' }), ['canciones para entrenar en español', 'rap para entrenar en español']);
+  assert.equal(searchLanguage(buildPreferenceProfile([], { locale: 'es-MX' })), 'es');
+  assert.equal(offeredArtists('es')[0].language, 'es');
+  for (const country of COUNTRIES) addChart(country, 6);
+  const lucia = { id: 2222222, first_name: 'Lucía', language_code: 'es' };
+  await call('getMe', {}, lucia);
+  const page = await call('getMyVibe', { limit: 10 }, lucia);
+  assert.ok(page.tracks.length === 10 && page.tracks.every(track => /Canción nueva/.test(track.title)), page.tracks.map(track => track.title).join('; '));
 });
 
 test('the check of My Vibe tells what would play and records nothing', async () => {

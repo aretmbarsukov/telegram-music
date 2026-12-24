@@ -18,9 +18,12 @@ const songs = NAMES.flatMap((name, artist) => SONGS[artist < 4 ? 'uk' : artist <
 const everything = [...catalog, ...songs];
 const GENRES = ['Pop_music', 'Rock_music', 'Hip_hop_music'];
 const channelIdOf = title => `UC${title.replace(/\s/g, '')}`;
-const video = ([id, title, channelTitle, duration, views = 10_000 * (1 + (Number(id.slice(4, 7)) || 0) ** 3)]) => ({
+const video = ([id, title, channelTitle, duration, views = 10_000 * (1 + (Number(id.slice(4, 7)) || 0) ** 3), { language, ageDays } = {}]) => ({
   id,
-  snippet: { title, channelTitle, channelId: channelIdOf(channelTitle), liveBroadcastContent: 'none' },
+  snippet: {
+    title, channelTitle, channelId: channelIdOf(channelTitle), liveBroadcastContent: 'none',
+    ...(language ? { defaultAudioLanguage: language } : {}), ...(ageDays ? { publishedAt: new Date(Date.now() - ageDays * 86_400_000).toISOString() } : {}),
+  },
   contentDetails: { duration },
   status: { embeddable: true, privacyStatus: 'public' },
   statistics: { viewCount: String(views) },
@@ -38,9 +41,11 @@ export function createFakeYouTube() {
       return Array.from({ length: 48 }, (_, index) => songs[(start + 1 + index) % songs.length][0]);
     },
     playlist: ['60ItHLz5WEA', '9bZkp7q19f0', 'kJQP7kiw5Fk'],
-    /** One more video for a test; returns its id. */
-    addSong(id, title, channel, views) {
-      extra.push([id, title, channel, 'PT3M20S', views]);
+    /** Ids of the music charts by country; the others have the same one. */
+    charts: {},
+    /** One more video for a test; returns its id. `details`: { language, ageDays } */
+    addSong(id, title, channel, views, details) {
+      extra.push([id, title, channel, 'PT3M20S', views, details]);
       return id;
     },
     async fetch(raw) {
@@ -72,8 +77,11 @@ export function createFakeYouTube() {
           return respond(200, { items, ...(start + 50 < fake.playlist.length ? { nextPageToken: String(start + 50) } : {}) });
         }
         case 'videos': {
-          const ids = params.get('id')?.split(',');
-          return respond(200, { items: (ids ? [...everything, ...extra] : catalog).filter(entry => !ids || ids.includes(entry[0])).map(video) });
+          const chart = fake.charts[params.get('regionCode')];
+          const ids = params.get('id')?.split(',') ?? chart;
+          const found = (ids ? [...everything, ...extra] : catalog).filter(entry => !ids || ids.includes(entry[0]));
+          if (chart) found.sort((a, b) => chart.indexOf(a[0]) - chart.indexOf(b[0]));
+          return respond(200, { items: found.map(video) });
         }
         case 'search':
           return respond(200, { items: (/[а-яіїєґ]/i.test(params.get('q')) ? songs.slice(0, 24) : [...catalog, ...songs.slice(24, 68)]).map(([videoId]) => ({ id: { videoId } })) });

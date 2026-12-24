@@ -4,12 +4,12 @@ import { loadHistory, loadPerson, loadPlays, loadTasteTracks, loadTrack } from '
 import { describeTrack, learn } from './listening.js';
 import { saveMetadata } from './metadata.js';
 import { moodFit, moodReader } from './moods.js';
-import { artistSeed, buildPreferenceProfile, fallbackTiers, findChannel, isColdStart, isFamiliar, latestSeed, popularSeed, searchLanguage, trendingSeed } from './recommendations.js';
+import { artistSeed, buildPreferenceProfile, chartSeeds, fallbackTiers, findChannel, isColdStart, isFamiliar, latestSeed, popularSeed, searchLanguage } from './recommendations.js';
 import { LAST_WAVE_MS, loadSeedCandidates } from './seeds.js';
 import { artistNames, nameKey } from './songs.js';
 import { loadTasteMap, NO_TASTE } from './taste.js';
 import { chunks, DAY, MINUTE } from './util.js';
-import { buildPool, dailyAnchors, freshArtists, ownEvery, pickNext, similarSeed, strangerEvery, topicTiers, toTrack } from './wave.js';
+import { buildPool, dailyAnchors, fitsLanguage, freshArtists, ownEvery, pickNext, similarSeed, someOf, strangerEvery, topicTiers, toTrack } from './wave.js';
 import { hasSpareQuota } from './youtube.js';
 
 /** What one request may ask YouTube for: a search costs 100 quota units, the rest 1 or 2. */
@@ -30,10 +30,32 @@ const CAREFUL_AFTER = 4;
 /** Minutes ahead of UTC, for when the listener's own time is not known. */
 const KYIV = 120;
 
+/** So many big artists of a language show their latest songs at once: all of them would be too much to read. */
+const ARTISTS_AT_ONCE = 10;
+
+/**
+ * Seeds for new popular songs in Spanish: the charts of the day with the latest
+ * songs of some big artists, others after every track, then those of whoever is
+ * in the charts, then the most viewed ones.
+ */
+function* hitTiers({ profile, session, pool }, steer) {
+  const language = 'es';
+  const offered = channelsIn(language);
+  const loved = profile.artists.map(artist => artist.channelId).filter(channelId => offered.includes(channelId)).slice(0, ARTISTS_AT_ONCE / 2);
+  const some = [...new Set([...loved, ...someOf(offered, ARTISTS_AT_ONCE, session.at(-1))])];
+  const latest = channelId => ({ ...latestSeed({ channelId }), weight: 0.3, language });
+  yield [...chartSeeds(profile, language), ...steer(SIMILAR_WEIGHT), ...some.map(latest)];
+  const inCharts = [...new Set(pool().filter(entry => entry.seed?.kind === 'trending')
+    .map(({ artists: [key], track }) => findChannel({ key }, [{ artist: track.channel, channelId: track.channelId }])).filter(Boolean))];
+  yield* chunks(inCharts, LOOKUPS_PER_REQUEST).map(channels => channels.map(latest));
+  yield* chunks([...some, ...inCharts], LOOKUPS_PER_REQUEST).map(channels => channels.map(channelId => ({ ...popularSeed({ channelId }, 0.3), language })));
+  yield* fallbackTiers(profile, language);
+}
+
 /** Seeds in the order they are needed. `pool()` is what the previous tiers brought. */
-function* seedTiers({ settings, strict, start, taste, genres, plays, profile, now, pool }) {
+function* seedTiers({ settings, strict, start, taste, genres, plays, profile, session, now, pool }) {
   // The last tracks of this run the listener liked or heard lead the way.
-  const good = [...new Map(plays.filter(play => play.current && play.outcome > 0).map(play => [play.videoId, play])).values()].slice(-3).reverse();
+  const good = [...new Map(plays.filter(play => play.current && play.outcome > 0 && (settings.language !== 'es' || fitsLanguage(play, 'es'))).map(play => [play.videoId, play])).values()].slice(-3).reverse();
   const steer = weight => good.map(track => ({ ...similarSeed(track, weight), topic: strict }));
 
   if (start) {
@@ -49,12 +71,17 @@ function* seedTiers({ settings, strict, start, taste, genres, plays, profile, no
     yield others().map(entry => ({ ...similarSeed(entry.track, 0.5), topic: true }));
     return;
   }
+  if (settings.language === 'es' && !strict) {
+    yield* hitTiers({ profile, session, pool }, steer);
+    return;
+  }
   const topics = topicTiers(settings, profile, genres);
   if (topics.length) {
     if (hasMood(settings) && settings.language !== 'instrumental') {
       yield steer(1);
       // Of the artists everyone knows, the songs known to have the mood: two units each, against a hundred for a search.
-      yield* chunks(channelsIn(searchLanguage(profile, settings.language)), LOOKUPS_PER_REQUEST).map(channels => channels.map(channelId => popularSeed({ channelId }, 0.8)));
+      const language = searchLanguage(profile, settings.language);
+      yield* chunks(channelsIn(language), LOOKUPS_PER_REQUEST).map(channels => channels.map(channelId => ({ ...popularSeed({ channelId }, 0.8), ...(settings.language === 'es' ? { language } : {}) })));
     }
     yield [...topics[0], ...steer(strict ? 1 : SIMILAR_WEIGHT)];
     yield* topics.slice(1);
@@ -63,7 +90,7 @@ function* seedTiers({ settings, strict, start, taste, genres, plays, profile, no
     if (strict) return;
   }
   const anchors = dailyAnchors(taste, Math.floor(now / DAY)).map(track => similarSeed(track, 0.8 * SIMILAR_WEIGHT));
-  yield [...(topics.length ? [] : steer(SIMILAR_WEIGHT)), ...anchors, ...(settings.character === 'popular' ? [trendingSeed(profile)] : [])];
+  yield [...(topics.length ? [] : steer(SIMILAR_WEIGHT)), ...anchors, ...(settings.character === 'popular' ? chartSeeds(profile, settings.language) : [])];
   yield* fallbackTiers(profile, settings.language);
 }
 
@@ -120,13 +147,13 @@ export async function getMyVibe(userId, { limit = 5, settings = {}, session = []
   const loadedKeys = new Set();
   let tiers = 0;
   const local = time => time + utcOffset * MINUTE;
-  // The taste map knows in which lists its songs are, the seeds of today add theirs.
+  // The taste map knows in which lists its songs are, the seeds of today add theirs. A chart is such a list, too: some listeners skip a whole country.
   const near = new Map(Object.entries(stored));
   let model;
   const relearn = added => {
     for (const { sourceKey, youtubeVideoId, position } of added) {
       const [kind, id] = sourceKey.split(/:(.*)/s);
-      if (kind === 'similar') near.set(youtubeVideoId, [...(near.get(youtubeVideoId) ?? []).filter(([other]) => other !== id), [id, 1 - position / 100]]);
+      if (kind === 'similar' || kind === 'trending') near.set(youtubeVideoId, [...(near.get(youtubeVideoId) ?? []).filter(([other]) => other !== id), [id, 1 - position / 100]]);
     }
     model = learn(plays.map(play => ({ ...play, at: local(play.at), features: describeTrack(play, { near: near.get(play.videoId), own: play.own, known: play.known }) })), local(now));
   };
@@ -162,7 +189,7 @@ export async function getMyVibe(userId, { limit = 5, settings = {}, session = []
     rebuild();
     const ownOnly = wish.settings.character === 'favorite' && !strict;
     if (!ownOnly && !(index > 0 && isRich())) {
-      for (const tier of seedTiers({ settings: wish.settings, strict, start: wish.start, taste, genres, plays, profile, now, pool: () => pool })) {
+      for (const tier of seedTiers({ settings: wish.settings, strict, start: wish.start, taste, genres, plays, profile, session, now, pool: () => pool })) {
         const fresh = tier.filter(seed => !loadedKeys.has(seed.sourceKey) && loadedKeys.add(seed.sourceKey));
         if (fresh.length) {
           const loaded = await loadSeedCandidates(fresh, budget, now);
