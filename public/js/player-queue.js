@@ -255,6 +255,25 @@ export class PlayerQueue {
     return this.repeat;
   }
 
+  /** Shows the queue of another player, see remote.js. Listeners hear only of a change. */
+  mirror({ items, shuffle, repeat, context }) {
+    const next = { items, index: items.length ? 0 : -1, shuffle, repeat, context };
+    const { items: own, index, shuffle: wasShuffled, repeat: repeated, context: from } = this;
+    if (JSON.stringify(next) === JSON.stringify({ items: own, index, shuffle: wasShuffled, repeat: repeated, context: from })) return;
+    Object.assign(this, next, { original: [...items] });
+    this.emit();
+  }
+
+  /** What restore() needs to bring everything back. */
+  save() {
+    return { items: [...this.items], original: [...this.original], index: this.index, shuffle: this.shuffle, repeat: this.repeat, context: this.context, chosen: new Set(this.chosen) };
+  }
+
+  restore(saved) {
+    Object.assign(this, saved);
+    this.emit();
+  }
+
   markUnavailable(id) {
     if (!id) return;
     this.unavailable.add(id);

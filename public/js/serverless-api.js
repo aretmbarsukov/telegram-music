@@ -12,6 +12,9 @@ const ROUTES = [
   ['GET', /^\/api\/pc-app$/, 'getPcApp'],
   ['POST', /^\/api\/tv$/, 'connectTv'],
   ['DELETE', /^\/api\/tv$/, 'forgetTvs'],
+  ['GET', /^\/api\/players$/, 'listPlayers'],
+  ['POST', /^\/api\/players$/, 'reportPlayer'],
+  ['POST', /^\/api\/players\/([^/]+)\/commands$/, 'sendCommand', ['player']],
   ['GET', /^\/api\/playlists$/, 'listPlaylists'],
   ['POST', /^\/api\/playlists$/, 'createPlaylist'],
   ['GET', /^\/api\/playlists\/([^/]+)$/, 'getPlaylist', ['playlistId']],
@@ -69,6 +72,7 @@ async function call(telegram, name, input) {
   return data.result;
 }
 
+/** `options.quiet`: for what goes on in the background. A failure then neither asks to sign in again nor shows on the page. */
 export async function serverlessRequest(telegram, path, options, setConnection) {
   const { name, input } = resolveEndpoint(path, options);
   try {
@@ -77,10 +81,10 @@ export async function serverlessRequest(telegram, path, options, setConnection) 
     // An ENDPOINT_ERROR is an answer (a duplicate, a bad link) and brings its code, see tgcloud/lib/errors.js; the rest are outages.
     const answered = error?.type === 'ENDPOINT_ERROR';
     const expired = host && error?.status === 401;
-    if (expired) host.requestLogin();
+    if (expired && !options.quiet) host.requestLogin();
     const code = answered ? error.parameters?.code : expired ? 'PC_EXPIRED' : error?.type === 'OLD_TELEGRAM' ? 'OLD_TELEGRAM' : 'OFFLINE';
     const failure = Object.assign(new Error(error?.message || name, { cause: error }), { code });
-    if (!answered) setConnection?.(failure);
+    if (!answered && !options.quiet) setConnection?.(failure);
     throw failure;
   }
 }
